@@ -708,3 +708,45 @@ details.disclosure > summary {
 details.disclosure > summary:hover {
   color: var(--text);
 }
+
+/* Source upload: a label wrapping a hidden input so the whole block is the
+   click target, and an explicit hint that a zip is accepted. */
+.upload-drop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.upload-drop:hover {
+  border-color: var(--accent, #60a5fa);
+}
+
+.upload-drop.busy {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.upload-drop input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.upload-list {
+  margin-top: 6px;
+}
+
+.source-chip {
+  border-color: var(--accent, #60a5fa);
+}

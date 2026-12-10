@@ -239,8 +239,9 @@ ignore = [
 # Test doubles use fixture tokens/passwords and match a callee signature whose
 # args they intentionally ignore.
 "tests/test_viewer_auth.py" = ["S105", "S106", "ARG001"]
-# The console tests start a real HTTP server on a loopback port with a fixture token.
-"tests/test_webconsole.py" = ["S106", "S310"]
+# The console tests start a real HTTP server on a loopback port with a fixture
+# token, and assert on the temp workspace root the local backend uses.
+"tests/test_webconsole.py" = ["S106", "S108", "S310", "PLC0415"]
 "tests/test_cloud_cli.py" = ["S105", "ARG001"]
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.

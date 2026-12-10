@@ -58,6 +58,7 @@ from strix.core.inputs import (
     build_scan_targets,
     build_scope_context,
     make_model_settings,
+    workspace_root_of,
 )
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
@@ -712,7 +713,11 @@ async def run_strix_scan(
             "interactive": interactive,
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
-            "approval_execution_facts": build_execution_facts(scope_context, local_sources or []),
+            "approval_execution_facts": build_execution_facts(
+                scope_context,
+                local_sources or [],
+                workspace_root=workspace_root_of(scan_config),
+            ),
             "max_context_images": settings.runtime.max_context_images,
             "supports_images": supports_images,
             "coverage_tools": coverage_tools,

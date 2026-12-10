@@ -142,6 +142,14 @@ class WebScanRuntime:
         self.phase = sanitize_terminal_text(str(phase))[:120]
         self.notify_changed()
 
+    def _workspace_root(self) -> str | None:
+        """Where this run's sources landed, when it is not the container path."""
+        if self.backend != "unix_local":
+            return None
+        from strix.interface.webconsole.local_backend import agent_workspace_root
+
+        return agent_workspace_root()
+
     def init_run_state(self) -> None:
         """Mirror the TUI's report-state wiring for this run."""
         self.scan_config = {
@@ -160,6 +168,10 @@ class WebScanRuntime:
             "resume_instruction": getattr(self.args, "user_explicit_instruction", "") or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
             "workspace_subdir": getattr(self.args, "workspace_subdir", None) or "",
+            # A local (Docker-less) sandbox has no /workspace; telling the agent
+            # where its sources actually are keeps white-box scans pointed at the
+            # uploaded code instead of a directory that does not exist.
+            "workspace_root": self._workspace_root(),
         }
         self.report_state = ReportState(self.scan_config["run_name"])
         self.report_state.hydrate_from_run_dir()

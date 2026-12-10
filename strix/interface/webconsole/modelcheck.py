@@ -27,45 +27,146 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Curated starting points, mapped to the LiteLLM model ids the engine resolves.
-# The list is a convenience for the picker; any LiteLLM id is accepted.
-MODEL_CATALOG: tuple[dict[str, str], ...] = (
+# Providers the console offers. The list is a convenience for the picker: any
+# LiteLLM id is accepted, and a provider is only the default model id + the
+# endpoint the operator would otherwise have to type into LLM_API_BASE.
+PROVIDERS: tuple[dict[str, Any], ...] = (
     {
-        "id": "openai/gpt-5.1",
-        "label": "GPT-5.1",
-        "provider": "openai",
-        "note": "Strong general reasoning; needs an OpenAI key.",
+        "id": "openai",
+        "label": "OpenAI",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "sk-…",
+        "key_url": "https://platform.openai.com/api-keys",
+        "api_base": None,
+        "model_prefix": "openai",
+        "default_model": "openai/gpt-5.1",
+        "models": ("openai/gpt-5.1", "openai/gpt-5-mini"),
+        "note": "Strong general reasoning.",
     },
     {
-        "id": "anthropic/claude-sonnet-4-5",
-        "label": "Claude Sonnet 4.5",
-        "provider": "anthropic",
-        "note": "Long-horizon tool use; needs an Anthropic key.",
+        "id": "anthropic",
+        "label": "Anthropic",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "sk-ant-…",
+        "key_url": "https://console.anthropic.com/settings/keys",
+        "api_base": None,
+        "model_prefix": "anthropic",
+        "default_model": "anthropic/claude-sonnet-4-5",
+        "models": ("anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-1"),
+        "note": "Long-horizon tool use.",
     },
     {
-        "id": "gemini/gemini-2.5-pro",
-        "label": "Gemini 2.5 Pro",
-        "provider": "google",
-        "note": "Large context window; needs a Google AI key.",
+        "id": "google",
+        # LiteLLM routes Google models by their own prefix, which is not the
+        # provider id; the picker matches models against this, not the id.
+        "model_prefix": "gemini",
+        "label": "Google Gemini",
+        "key_env": "LLM_API_KEY",
+        "key_label": "Google AI Studio key",
+        "key_hint": "AIza…",
+        "key_url": "https://aistudio.google.com/apikey",
+        "api_base": None,
+        "default_model": "gemini/gemini-2.5-pro",
+        "models": ("gemini/gemini-2.5-pro", "gemini/gemini-2.5-flash"),
+        "note": "Large context window; key from Google AI Studio.",
     },
     {
-        "id": "openrouter/anthropic/claude-sonnet-4.5",
-        "label": "Claude Sonnet 4.5 (OpenRouter)",
-        "provider": "openrouter",
-        "note": "One OpenRouter key for many models.",
+        "id": "openrouter",
+        "label": "OpenRouter",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "sk-or-…",
+        "key_url": "https://openrouter.ai/keys",
+        "api_base": None,
+        "model_prefix": "openrouter",
+        "default_model": "openrouter/z-ai/glm-5.3",
+        "models": (
+            "openrouter/z-ai/glm-5.3",
+            "openrouter/anthropic/claude-sonnet-4.5",
+            "openrouter/google/gemini-2.5-pro",
+        ),
+        "note": "One key for many models.",
     },
     {
-        "id": "openrouter/z-ai/glm-5.3",
-        "label": "GLM 5.3 (OpenRouter)",
-        "provider": "openrouter",
-        "note": "The model the Strix docs use in examples.",
+        "id": "groq",
+        "label": "Groq",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "gsk_…",
+        "key_url": "https://console.groq.com/keys",
+        "api_base": None,
+        "model_prefix": "groq",
+        "default_model": "groq/llama-3.3-70b-versatile",
+        "models": ("groq/llama-3.3-70b-versatile",),
+        "note": "Very fast; smaller models.",
     },
     {
-        "id": "ollama/llama3",
-        "label": "llama3 (Ollama, local)",
-        "provider": "ollama",
-        "note": "Local model via Ollama; set LLM_API_BASE if not on :11434.",
+        "id": "mistral",
+        "label": "Mistral",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "…",
+        "key_url": "https://console.mistral.ai/api-keys",
+        "api_base": None,
+        "model_prefix": "mistral",
+        "default_model": "mistral/mistral-large-latest",
+        "models": ("mistral/mistral-large-latest", "mistral/mistral-medium-latest"),
+        "note": "EU-hosted models.",
     },
+    {
+        "id": "azure",
+        "label": "Azure OpenAI",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key",
+        "key_hint": "…",
+        "key_url": "https://portal.azure.com",
+        "api_base": "https://<resource>.openai.azure.com",
+        "model_prefix": "azure",
+        "default_model": "azure/<deployment-name>",
+        "models": ("azure/<deployment-name>",),
+        "note": "Needs the deployment name as the model and your endpoint as the base.",
+    },
+    {
+        "id": "ollama",
+        "label": "Ollama (local, no key)",
+        "key_env": None,
+        "key_label": "No key needed",
+        "key_hint": "",
+        "key_url": "https://ollama.com",
+        "api_base": "http://localhost:11434",
+        "model_prefix": "ollama",
+        "default_model": "ollama/llama3",
+        "models": ("ollama/llama3", "ollama/qwen2.5-coder"),
+        "note": "Runs on this machine. Weaker at long tool-use, but free and offline.",
+    },
+    {
+        "id": "custom",
+        "label": "Other / self-hosted (OpenAI-compatible)",
+        "key_env": "LLM_API_KEY",
+        "key_label": "API key (if required)",
+        "key_hint": "…",
+        "key_url": "",
+        "api_base": "http://localhost:8000/v1",
+        "model_prefix": "openai",
+        "default_model": "openai/<model-name>",
+        "models": ("openai/<model-name>",),
+        "note": "vLLM, LM Studio, LiteLLM proxy, a gateway — anything OpenAI-compatible.",
+    },
+)
+
+# Flat model list for the picker's datalist; derived from PROVIDERS so there is
+# one place to add a model.
+MODEL_CATALOG: tuple[dict[str, str], ...] = tuple(
+    {
+        "id": model,
+        "label": model.split("/", 1)[-1],
+        "provider": provider["id"],
+        "note": provider["note"],
+    }
+    for provider in PROVIDERS
+    for model in provider["models"]
 )
 
 _API_KEY_ENV = ("LLM_API_KEY", "OPENAI_API_KEY")
@@ -105,6 +206,7 @@ def model_status() -> dict[str, Any]:
         "reasoning_effort": settings.llm.reasoning_effort,
         "effort_models": list(settings.llm.effort_models),
         "catalog": list(MODEL_CATALOG),
+        "providers": [dict(provider) for provider in PROVIDERS],
     }
 
 
@@ -187,4 +289,10 @@ def iter_env_names() -> Iterator[str]:
     yield from ("STRIX_LLM", "LLM_API_KEY", "LLM_API_BASE", "STRIX_API_TYPE")
 
 
-__all__ = ["MODEL_CATALOG", "check_connection", "iter_env_names", "model_status"]
+__all__ = [
+    "MODEL_CATALOG",
+    "PROVIDERS",
+    "check_connection",
+    "iter_env_names",
+    "model_status",
+]

@@ -22,6 +22,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strix.core.paths import RUNS_DIR_NAME, runs_base_dir
@@ -38,7 +39,6 @@ from strix.interface.webconsole.runtime import WebScanRuntime, resolve_backend
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,8 @@ class ChatSession:
     max_budget_usd: float | None = None
     max_turns: int = 500
     skills: list[str] = field(default_factory=list)
+    # Paths of source the operator uploaded instead of typing a host path.
+    uploads: list[dict[str, Any]] = field(default_factory=list)
     runtime: WebScanRuntime | None = None
     # A chat whose first message names no target is still a valid request: the
     # agent gets the instruction with no scope, which the engine supports.
@@ -188,6 +190,7 @@ class Console:
             "created_at": session.created_at,
             "run": run,
             "targets": session.targets,
+            "uploads": list(session.uploads),
             "scan_mode": session.scan_mode,
             "scope_mode": session.scope_mode,
             "max_budget_usd": session.max_budget_usd,
@@ -315,6 +318,53 @@ class Console:
             raise ConsoleError("invalid_request", f"{name} is longer than {maximum} characters.")
         return value
 
+    def attach_upload(
+        self,
+        *,
+        session_id: str,
+        files: list[dict[str, Any]],
+        pasted: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Store uploaded source and add it to this chat's scan targets.
+
+        A browser cannot hand over a directory, so an archive is extracted into
+        ``strix_runs/uploads/…`` and the *extracted tree* becomes the target —
+        the engine treats it as white-box source exactly like ``--target ./dir``.
+        A single file becomes a target in its own right.
+        """
+        session = self.get_session(session_id)
+        if session is None:
+            raise ConsoleError("unknown_session", "That chat session has expired.", status=404)
+        if session.runtime is not None and session.runtime.scan_state not in _TERMINAL_STATES:
+            raise ConsoleError("scan_running", "Files cannot be added while a scan is running.")
+        from strix.interface.webconsole import sources
+
+        base = self.base_dir or Path.cwd() / "strix_runs"
+        result = sources.ingest_uploads(base_dir=base, files=files, pasted=pasted)
+        path = str(result["path"])
+        entry = {
+            "path": path,
+            "display": result["display"],
+            "files": result["files"],
+            "kind": "source",
+        }
+        session.uploads.append(entry)
+        if path not in session.targets:
+            session.targets.append(path)
+        session.chat_message(
+            "system",
+            f"Added {result['display']} as source. It will be mounted read-only for the agent "
+            "to review.",
+            kind="notice",
+            upload=path,
+        )
+        return self.session_payload(session)
+
+    def _drop_upload(self, session: ChatSession, path: str) -> dict[str, Any]:
+        session.uploads = [item for item in session.uploads if item["path"] != path]
+        session.targets = [target for target in session.targets if target != path]
+        return self.session_payload(session)
+
     async def _composer_update(self, payload: dict[str, Any]) -> dict[str, Any]:
         session = self._require(payload)
         if session.runtime is not None and session.runtime.scan_state not in _TERMINAL_STATES:
@@ -350,6 +400,10 @@ class Console:
             session.max_turns = turns
         if "targets" in payload:
             session.targets = _clean_targets(payload.get("targets"))
+            known = {item["path"] for item in session.uploads}
+            session.uploads = [item for item in session.uploads if item["path"] in session.targets]
+            if known - {item["path"] for item in session.uploads}:
+                logger.debug("upload target removed from session %s", session.id)
         return self.session_payload(session)
 
     async def _chat_send(self, payload: dict[str, Any]) -> dict[str, Any]:

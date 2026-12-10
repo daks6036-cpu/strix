@@ -104,11 +104,24 @@ def _render_workspace_files(scan_config: dict[str, Any]) -> list[str]:
     ]
 
 
+def workspace_root_of(scan_config: dict[str, Any]) -> str:
+    """Where this scan's workspace really is.
+
+    A container mounts sources at ``/workspace``; a Docker-less local session
+    materialises them under a temporary directory on the host and records it in
+    the scan config. Naming a path the sandbox does not have would send the agent
+    exploring nothing, so every rendered workspace path goes through here.
+    """
+    root = str(scan_config.get("workspace_root") or "").strip()
+    return root or "/workspace"
+
+
 def build_root_task(scan_config: dict[str, Any]) -> str:
     targets = scan_config.get("targets", []) or []
     diff_scope = scan_config.get("diff_scope") or {}
     user_instructions = scan_config.get("user_instructions", "") or ""
 
+    workspace_root = workspace_root_of(scan_config)
     sections: dict[str, list[str]] = {
         "Repositories": [],
         "Local Codebases": [],
@@ -121,7 +134,9 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
         ttype = target.get("type")
         details = target.get("details") or {}
         workspace_subdir = details.get("workspace_subdir")
-        workspace_path = f"/workspace/{workspace_subdir}" if workspace_subdir else "/workspace"
+        workspace_path = (
+            f"{workspace_root}/{workspace_subdir}" if workspace_subdir else workspace_root
+        )
 
         if ttype == "repository":
             url = details.get("target_repo", "")
@@ -153,7 +168,7 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
     # listed apart from the targets so it never reads as scope.
     if workspace_mount := scan_config.get("workspace_mount") or "":
         subdir = scan_config.get("workspace_subdir") or ""
-        workspace_path = f"/workspace/{subdir}" if subdir else "/workspace"
+        workspace_path = f"{workspace_root}/{subdir}" if subdir else workspace_root
         parts.append("\n\nWorking Directory:")
         parts.append(
             f"- {workspace_mount} (available at: {workspace_path}; "
@@ -198,6 +213,7 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         "ip_address": "target_ip",
         "api_spec": "target_spec",
     }
+    workspace_root = workspace_root_of(scan_config)
     for target in scan_config.get("targets", []) or []:
         ttype = target.get("type", "unknown")
         details = target.get("details") or {}
@@ -205,7 +221,7 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         value = details.get(key, "") if key is not None else target.get("original", "")
 
         workspace_subdir = details.get("workspace_subdir")
-        workspace_path = f"/workspace/{workspace_subdir}" if workspace_subdir else ""
+        workspace_path = f"{workspace_root}/{workspace_subdir}" if workspace_subdir else ""
         authorized.append(
             {"type": ttype, "value": value, "workspace_path": workspace_path},
         )

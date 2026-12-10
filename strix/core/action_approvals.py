@@ -76,7 +76,10 @@ LLM_SYSTEM_PROMPT = (
 
 
 def build_execution_facts(
-    scope_context: dict[str, Any], local_sources: list[dict[str, Any]]
+    scope_context: dict[str, Any],
+    local_sources: list[dict[str, Any]],
+    *,
+    workspace_root: str = "/workspace",
 ) -> dict[str, Any]:
     return {
         "shell_and_file_edits": "separate_sandbox",
@@ -86,7 +89,7 @@ def build_execution_facts(
             if target.get("type") in {"repository", "local_code"} and target.get("workspace_path")
         ],
         "mounted_workspace_paths": [
-            f"/workspace/{source['workspace_subdir']}"
+            f"{workspace_root}/{source['workspace_subdir']}"
             for source in local_sources
             if source.get("source_path") and source.get("workspace_subdir")
         ],

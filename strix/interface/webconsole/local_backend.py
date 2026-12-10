@@ -32,6 +32,13 @@ logger = logging.getLogger(__name__)
 BACKEND_NAME = "unix_local"
 _WORKSPACE_ROOT = "/workspace"
 
+# Where a local (Docker-less) session materialises the workspace on this host.
+# The engine names sources as ``/workspace/<subdir>`` because that is where a
+# container puts them; a local session has no such path, so the console tells the
+# agent where its sources really are instead of letting it explore a directory
+# that does not exist.
+_CONSOLE_WORKSPACE_ROOT = "/tmp/strix-webconsole"  # noqa: S108 - per-run temp root, 0o700
+
 
 def _source_grants(entries: dict[Any, Any]) -> tuple[Any, ...]:
     """Path grants letting the sandbox read each host source tree.
@@ -70,7 +77,9 @@ def _remap_manifest(manifest: Any) -> Any:
     """
     import tempfile
 
-    root = tempfile.mkdtemp(prefix="strix-local-")
+    base = Path(_CONSOLE_WORKSPACE_ROOT)
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root = tempfile.mkdtemp(prefix="run-", dir=base)
     update: dict[str, Any] = {
         "root": root,
         # Host-only identity the local session refuses to provision.
@@ -135,4 +144,25 @@ def workspace_root_for(session: Any) -> Path | None:
     return Path(root)
 
 
-__all__ = ["BACKEND_NAME", "ensure_registered", "workspace_root_for"]
+def agent_workspace_root() -> str | None:
+    """The directory a local session exposes to the agent, if one was created.
+
+    The most recent session root is the one the running scan uses. ``None`` means
+    the workspace is where a container puts it (``/workspace``), which is the only
+    value OpenSandbox and the Docker backend ever see.
+    """
+    base = Path(_CONSOLE_WORKSPACE_ROOT)
+    if not base.is_dir():
+        return None
+    roots = sorted(
+        (path for path in base.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime
+    )
+    return str(roots[-1]) if roots else None
+
+
+__all__ = [
+    "BACKEND_NAME",
+    "agent_workspace_root",
+    "ensure_registered",
+    "workspace_root_for",
+]

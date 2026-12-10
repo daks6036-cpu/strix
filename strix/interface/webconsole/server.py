@@ -25,6 +25,7 @@ import json
 import logging
 import mimetypes
 import queue
+import re
 import secrets
 import threading
 import time
@@ -45,10 +46,14 @@ COOKIE_NAME = "strix_console_edge"
 _RATE_LIMIT = 40
 _RATE_WINDOW = 1.0
 _MAX_BODY_BYTES = 512 * 1024
+# Uploads are the one request that is not a small JSON document. The limit lives
+# in sources.MAX_UPLOAD_BYTES; this is the multipart envelope around it.
+_MAX_UPLOAD_BODY_BYTES = 96 * 1024 * 1024
 _POST_ROUTES = {
     "/api/command",
     "/api/model/check",
     "/api/session",
+    "/api/upload",
 }
 
 
@@ -176,6 +181,76 @@ class ConsoleState:
         self.engine.stop()
 
 
+_BOUNDARY_RE = re.compile(r'boundary="?([^";]+)"?', re.IGNORECASE)
+_NAME_RE = re.compile(r'name="([^"]*)"')
+
+
+def _parse_multipart(
+    raw: bytes, content_type: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split a ``multipart/form-data`` body into file uploads and pasted text.
+
+    ``cgi`` was removed in Python 3.13, so the boundary walk is done here: split
+    on the delimiter, read each part's headers, and keep parts with a
+    ``filename=`` as files and plain fields as text. A pasted snippet arrives as
+    ``pasted_<n>`` with its filename in ``pasted_<n>_name`` so one form can carry
+    both files and pastes. Only what the console expects is returned; unknown
+    fields are ignored rather than rejected.
+    """
+    match = _BOUNDARY_RE.search(content_type)
+    if not match:
+        raise ValueError("multipart/form-data without a boundary")
+    delimiter = b"--" + match.group(1).encode("latin-1")
+
+    files: list[dict[str, Any]] = []
+    fields: dict[str, str] = {}
+    for chunk in raw.split(delimiter):
+        if not chunk.strip(b"-\r\n"):
+            continue
+        head, sep, body = chunk.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        headers = head.decode("latin-1", "replace")
+        payload = body[:-2] if body.endswith(b"\r\n") else body
+        dispositions = [
+            line for line in headers.splitlines() if line.lower().startswith("content-disposition")
+        ]
+        if not dispositions:
+            continue
+        disposition = dispositions[0]
+        filename = _filename_of(disposition)
+        name_match = _NAME_RE.search(disposition)
+        field = name_match.group(1) if name_match else ""
+        if filename is not None:
+            files.append({"filename": filename, "data": payload, "field": field})
+        elif field:
+            fields[field] = payload.decode("utf-8", "replace")
+
+    pasted: list[dict[str, Any]] = []
+    for field, text in fields.items():
+        if field.startswith("pasted_") and not field.endswith("_name"):
+            index = field[len("pasted_") :]
+            name = fields.get(f"pasted_{index}_name") or f"pasted-{index}.txt"
+            pasted.append({"filename": name, "text": text})
+        elif field in {"text", "pasted", "pasted_text"}:
+            pasted.append({"filename": "pasted.txt", "text": text})
+    return files, pasted
+
+
+def _filename_of(disposition: str) -> str | None:
+    """The ``filename`` of a disposition, or None when the part is a plain field."""
+    marker = "filename="
+    lowered = disposition.lower()
+    index = lowered.find(marker)
+    if index == -1:
+        return None
+    rest = disposition[index + len(marker) :].strip()
+    if rest.startswith('"'):
+        end = rest.find('"', 1)
+        return rest[1:end] if end != -1 else rest[1:]
+    return rest.split(";", 1)[0].strip()
+
+
 def _authorized(state: ConsoleState, cookies: dict[str, str], query: dict[str, list[str]]) -> bool:
     """Whether a request may drive the console.
 
@@ -227,12 +302,12 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_body(self) -> dict[str, Any]:
+        def _read_body(self, limit: int = _MAX_BODY_BYTES) -> dict[str, Any]:
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 return {}
-            if length <= 0 or length > _MAX_BODY_BYTES:
+            if length <= 0 or length > limit:
                 return {}
             raw = self.rfile.read(length)
             try:
@@ -324,6 +399,9 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                 if not _authorized(state, self._cookies(), query):
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
                     return
+                if path == "/api/upload":
+                    self._handle_upload(query)
+                    return
                 body = self._read_body()
                 if path == "/api/command":
                     self._handle_command(body)
@@ -365,6 +443,76 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                 timeout=180,
             )
             self._send_json(HTTPStatus.OK, result)
+
+        def _handle_upload(self, query: dict[str, list[str]]) -> None:
+            """Accept a source upload for a session: files, or pasted text."""
+            from strix.interface.webconsole import sources
+            from strix.interface.webconsole.controller import ConsoleError
+
+            content_type = self.headers.get("Content-Type") or ""
+            session_id = (query.get("session") or [""])[0]
+            length = self._content_length(_MAX_UPLOAD_BODY_BYTES)
+            if length is None:
+                return
+            raw = self.rfile.read(length)
+
+            try:
+                if content_type.startswith("multipart/form-data"):
+                    files, pasted = _parse_multipart(raw, content_type)
+                else:
+                    body = json.loads(raw or b"{}")
+                    files = []
+                    pasted = [
+                        {"filename": item.get("filename"), "text": item.get("text")}
+                        for item in (body.get("pasted") or [])
+                        if isinstance(item, dict)
+                    ]
+                result = state.console.attach_upload(
+                    session_id=session_id, files=files, pasted=pasted
+                )
+            except sources.UploadError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "upload_rejected", "message": str(exc)}
+                )
+                return
+            except ConsoleError as exc:
+                self._send_json(HTTPStatus(exc.status), {"error": exc.code, "message": exc.message})
+                return
+            except (json.JSONDecodeError, ValueError) as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "invalid_request", "message": " ".join(str(exc).split())[:300]},
+                )
+                return
+            except Exception as exc:
+                logger.exception("console upload failed")
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": "internal_error", "message": " ".join(str(exc).split())[:400]},
+                )
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "result": result})
+
+        def _content_length(self, limit: int) -> int | None:
+            """The declared body length, or None once a rejection has been sent."""
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
+                return None
+            if length <= 0:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "empty_upload"})
+                return None
+            if length > limit:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {
+                        "error": "too_large",
+                        "message": f"The request is larger than {limit // (1024 * 1024)} MB.",
+                    },
+                )
+                return None
+            return length
 
         # -- SSE -------------------------------------------------------
 

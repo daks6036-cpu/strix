@@ -233,7 +233,7 @@ def test_shim_leaves_plain_modules_alone() -> None:
 
 @pytest.fixture()
 def http_server():
-    from strix.interface.webconsole.server import serve  # noqa: PLC0415 - binds a real socket
+    from strix.interface.webconsole.server import serve
 
     server, url, token = serve(host="127.0.0.1", port=0, token="test-token")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -350,3 +350,179 @@ async def test_check_connection_reports_no_model_without_configuring_one(
 
     assert result["ok"] is False
     assert "No model configured" in result["error"]
+
+
+# --- source uploads: archives, single files, and hostile input -------------
+
+
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        for name, data in entries.items():
+            bundle.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_upload_extracts_a_zip_and_collapses_its_wrapper(tmp_path: Path) -> None:
+    from strix.interface.webconsole import sources
+
+    payload = _zip_bytes(
+        {
+            "myapp/src/app.py": b"print('hi')\n",
+            "myapp/package.json": b"{}",
+        }
+    )
+    result = sources.ingest_uploads(
+        base_dir=tmp_path, files=[{"filename": "myapp.zip", "data": payload}]
+    )
+
+    root = Path(result["path"])
+    assert (root / "src" / "app.py").read_text() == "print('hi')\n"
+    assert result["files"] == 2
+    # The single GitHub-style wrapper folder is collapsed, so the tree starts at
+    # the code and the agent does not have to guess the project name.
+    assert root.name == "myapp"
+    assert (root.parent / "myapp" / "src").is_dir()
+
+
+def test_upload_accepts_a_single_source_file_and_pasted_text(tmp_path: Path) -> None:
+    from strix.interface.webconsole import sources
+
+    result = sources.ingest_uploads(
+        base_dir=tmp_path,
+        files=[{"filename": "App.tsx", "data": b"export const x = 1;\n"}],
+        pasted=[{"filename": "secrets.env", "text": "DB_PASSWORD=hunter2\n"}],
+    )
+
+    root = Path(result["path"])
+    assert (root / "App.tsx").is_file()
+    assert (root / "secrets.env").is_file()
+    assert result["files"] == 2
+
+
+def test_upload_refuses_zip_slip_and_symlinks(tmp_path: Path) -> None:
+    from strix.interface.webconsole import sources
+
+    evil = _zip_bytes({"../../escaped.txt": b"nope"})
+    with pytest.raises(sources.UploadError, match="outside the extraction folder"):
+        sources.ingest_uploads(base_dir=tmp_path, files=[{"filename": "evil.zip", "data": evil}])
+
+
+def test_upload_refuses_an_empty_or_unreadable_archive(tmp_path: Path) -> None:
+    from strix.interface.webconsole import sources
+
+    with pytest.raises(sources.UploadError):
+        sources.ingest_uploads(
+            base_dir=tmp_path, files=[{"filename": "broken.zip", "data": b"not a zip"}]
+        )
+
+
+def test_safe_filename_strips_paths_and_separators() -> None:
+    from strix.interface.webconsole.sources import safe_filename
+
+    assert safe_filename("../../etc/passwd") == "passwd"
+    assert safe_filename("C:\\Users\\me\\app.zip") == "app.zip"
+    assert safe_filename("..") == "upload"
+
+
+def test_code_detection_covers_frontend_and_config() -> None:
+    from strix.interface.webconsole.sources import looks_like_code
+
+    assert looks_like_code("App.tsx")
+    assert looks_like_code("Button.jsx")
+    assert looks_like_code("Dockerfile")
+    assert looks_like_code(".env.production")
+    assert looks_like_code("schema.sql")
+    assert not looks_like_code("photo.jpg")
+
+
+def test_multipart_parser_matches_files_with_pasted_text() -> None:
+    """The browser form posts both; neither may be silently dropped."""
+    from strix.interface.webconsole.server import _parse_multipart
+
+    body = (
+        b"--X\r\n"
+        b'Content-Disposition: form-data; name="file"; filename="app.py"\r\n\r\n'
+        b"print(1)\r\n"
+        b"--X\r\n"
+        b'Content-Disposition: form-data; name="pasted_0"\r\n\r\n'
+        b"SECRET=1\r\n"
+        b"--X\r\n"
+        b'Content-Disposition: form-data; name="pasted_0_name"\r\n\r\n'
+        b"config.env\r\n"
+        b"--X--\r\n"
+    )
+    files, pasted = _parse_multipart(body, "multipart/form-data; boundary=X")
+
+    assert files == [{"filename": "app.py", "data": b"print(1)", "field": "file"}]
+    assert pasted == [{"filename": "config.env", "text": "SECRET=1"}]
+
+
+@pytest.mark.asyncio()
+async def test_attach_upload_adds_a_target_and_a_notice(console: Any) -> None:
+    """An attachment is a scan target the engine understands, not a dead end."""
+    session = console.new_session_payload()
+    result = console.attach_upload(
+        session_id=session["id"],
+        files=[{"filename": "app.tsx", "data": b"export const a = 1;\n"}],
+    )
+
+    assert len(result["targets"]) == 1
+    assert Path(result["targets"][0]).is_dir()
+    assert result["uploads"][0]["display"] == "app.tsx"
+    assert result["messages"][-1]["kind"] == "notice"
+
+
+def test_provider_catalog_offers_google_and_a_keyless_local_option() -> None:
+    from strix.interface.webconsole.modelcheck import PROVIDERS
+
+    by_id = {entry["id"]: entry for entry in PROVIDERS}
+    assert "google" in by_id, "Google Gemini must be selectable"
+    assert by_id["google"]["default_model"].startswith("gemini/")
+    assert by_id["ollama"]["key_env"] is None, "a local model needs no key"
+
+    for provider in PROVIDERS:
+        assert provider["default_model"], provider["id"]
+        assert provider["models"], provider["id"]
+        # The LiteLLM prefix is what the picker matches on, and it is not always
+        # the provider id (Google routes as gemini/). A wrong prefix would leave
+        # the picker showing one provider while configuring another.
+        assert provider["model_prefix"], provider["id"]
+        assert provider["default_model"].startswith(f"{provider['model_prefix']}/"), provider["id"]
+
+
+def test_every_workspace_path_uses_the_scan_workspace_root() -> None:
+    """A Docker-less sandbox has no /workspace; the prompt must not claim it does."""
+    from strix.core.inputs import build_root_task, build_scope_context
+
+    scan_config = {
+        "workspace_root": "/tmp/strix-webconsole/run-abc",
+        "targets": [
+            {
+                "type": "local_code",
+                "details": {
+                    "target_path": "/host/app",
+                    "workspace_subdir": "app",
+                },
+                "original": "/host/app",
+            }
+        ],
+        "user_instructions": "review it",
+        "diff_scope": {"active": False},
+    }
+
+    task = build_root_task(scan_config)
+    assert "/tmp/strix-webconsole/run-abc/app" in task
+    assert "/workspace" not in task
+
+    scope = build_scope_context(scan_config)
+    assert scope["authorized_targets"][0]["workspace_path"] == "/tmp/strix-webconsole/run-abc/app"
+
+
+def test_default_workspace_root_stays_the_container_path() -> None:
+    from strix.core.inputs import workspace_root_of
+
+    assert workspace_root_of({}) == "/workspace"

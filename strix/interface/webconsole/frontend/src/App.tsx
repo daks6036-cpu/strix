@@ -8,10 +8,12 @@ import {
   fetchTranscript,
   sendCommand,
   subscribeChanges,
+  uploadSources,
   type Bootstrap,
   type HistoryEntry,
   type RunDetail,
   type SessionPayload,
+  type UploadedSource,
   type Transcript,
 } from "./api";
 import { buildRows, severityCounts } from "./transcript";
@@ -57,6 +59,7 @@ export default function App() {
   const [budget, setBudget] = useState<string>("");
   const [maxTurns, setMaxTurns] = useState<string>("500");
   const [modelOpen, setModelOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [selectedVuln, setSelectedVuln] = useState<Vulnerability | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyRun, setHistoryRun] = useState<RunDetail | null>(null);
@@ -256,6 +259,34 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * Send source files to the session. Archives are extracted server-side and
+   * the result becomes a scan target, so a zip or a single .tsx is enough to
+   * start a white-box review.
+   */
+  const addFiles = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return;
+      const sessionId = sessionIdRef.current;
+      if (!sessionId) {
+        setError("The chat session is still loading. Try again in a moment.");
+        return;
+      }
+      setUploading(true);
+      setError(null);
+      try {
+        const updated = await uploadSources(sessionId, Array.from(files));
+        setSession(updated);
+        setTargets(updated.targets);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Could not upload the file.");
+      } finally {
+        setUploading(false);
+      }
+    },
+    [],
+  );
+
   const addTarget = useCallback(() => {
     const value = targetDraft.trim();
     if (!value) return;
@@ -342,6 +373,38 @@ export default function App() {
               Add
             </button>
           </div>
+
+          <label className={`upload-drop${uploading ? " busy" : ""}`} htmlFor="source-upload">
+            <input
+              id="source-upload"
+              type="file"
+              multiple
+              disabled={uploading || running}
+              accept=".zip,.tar,.gz,.tgz,.jar,.whl,.py,.js,.jsx,.ts,.tsx,.vue,.svelte,.go,.rb,.php,.java,.cs,.c,.cpp,.h,.json,.yaml,.yml,.env,.md,.txt,.html,.css,.sql,.sh"
+              onChange={(event) => {
+                void addFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
+            <span>{uploading ? "Uploading…" : "Upload code"}</span>
+            <span className="muted small">zip, tar.gz, or single files</span>
+          </label>
+          {(session?.uploads ?? []).length > 0 ? (
+            <div className="upload-list">
+              {(session?.uploads ?? []).map((item: UploadedSource) => (
+                <div key={item.path} className="target-chip source-chip">
+                  <span title={item.path}>{item.display}</span>
+                  <button onClick={() => removeTarget(item.path)} title="Remove source">
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="muted small" style={{ marginTop: 6 }}>
+              Drop a repository zip or a single file to review it as source.
+            </div>
+          )}
         </div>
 
         <div className="section">
@@ -660,11 +723,32 @@ function ModelModal({
   onClose: () => void;
   onSaved: (status: Bootstrap["model"]) => void;
 }) {
-  const [model, setModel] = useState(boot.model.model ?? "");
+  const providers = boot.model.providers ?? [];
+  const initialProvider =
+    providers.find((entry) => boot.model.model?.startsWith(`${entry.model_prefix}/`)) ??
+    providers.find((entry) => entry.id === "openai") ??
+    providers[0];
+
+  const [providerId, setProviderId] = useState(initialProvider?.id ?? "openai");
+  const provider = providers.find((entry) => entry.id === providerId) ?? initialProvider;
+  const [model, setModel] = useState(boot.model.model ?? provider?.default_model ?? "");
   const [apiKey, setApiKey] = useState("");
-  const [apiBase, setApiBase] = useState(boot.model.api_base ?? "");
+  const [apiBase, setApiBase] = useState(boot.model.api_base ?? provider?.api_base ?? "");
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const chooseProvider = (id: string) => {
+    const next = providers.find((entry) => entry.id === id);
+    setProviderId(id);
+    setResult(null);
+    if (!next) return;
+    // Keep a model the operator typed for this provider; otherwise start from
+    // the provider's default so the field is never empty.
+    setModel((current) =>
+      current.startsWith(`${next.model_prefix}/`) ? current : next.default_model,
+    );
+    setApiBase(next.api_base ?? "");
+  };
 
   const check = async () => {
     setBusy(true);
@@ -706,33 +790,68 @@ function ModelModal({
             requests in this process only — it is never written to disk. Choosing a model sends one
             real request to verify it.
           </p>
+
           <div className="field">
-            <label htmlFor="model-id">Model (LiteLLM id)</label>
-            <input
-              id="model-id"
-              value={model}
-              placeholder="openrouter/z-ai/glm-5.3"
-              onChange={(event) => setModel(event.target.value)}
-              list="model-catalog"
-            />
-            <datalist id="model-catalog">
-              {boot.model.catalog.map((entry) => (
+            <label htmlFor="provider">Provider</label>
+            <select
+              id="provider"
+              value={providerId}
+              onChange={(event) => chooseProvider(event.target.value)}
+            >
+              {providers.map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.label}
                 </option>
               ))}
+            </select>
+            {provider ? <div className="muted small">{provider.note}</div> : null}
+          </div>
+
+          <div className="field">
+            <label htmlFor="model-id">Model</label>
+            <input
+              id="model-id"
+              value={model}
+              placeholder={provider?.default_model ?? "openai/gpt-5.1"}
+              onChange={(event) => setModel(event.target.value)}
+              list="model-catalog"
+            />
+            <datalist id="model-catalog">
+              {(provider?.models.length ? provider.models : boot.model.catalog.map((entry) => entry.id)).map(
+                (id) => (
+                  <option key={id} value={id} />
+                ),
+              )}
             </datalist>
           </div>
+
           <div className="field">
-            <label htmlFor="api-key">API key</label>
+            <label htmlFor="api-key">{provider?.key_label ?? "API key"}</label>
             <input
               id="api-key"
               type="password"
               value={apiKey}
-              placeholder={boot.model.key_hint ? `configured (${boot.model.key_hint})` : "paste a key"}
+              placeholder={
+                provider?.key_env === null
+                  ? "not required"
+                  : boot.model.key_hint
+                    ? `configured (${boot.model.key_hint})`
+                    : (provider?.key_hint ?? "paste a key")
+              }
+              disabled={provider?.key_env === null}
               onChange={(event) => setApiKey(event.target.value)}
+              autoComplete="off"
             />
+            {provider?.key_url ? (
+              <div className="muted small">
+                Get a key at{" "}
+                <a href={provider.key_url} target="_blank" rel="noreferrer">
+                  {provider.key_url.replace("https://", "")}
+                </a>
+              </div>
+            ) : null}
           </div>
+
           <div className="field">
             <label htmlFor="api-base">API base (optional)</label>
             <input
@@ -742,6 +861,7 @@ function ModelModal({
               onChange={(event) => setApiBase(event.target.value)}
             />
           </div>
+
           {result ? (
             <div className={`banner ${result.ok ? "ok" : "error"}`}>{result.message}</div>
           ) : null}

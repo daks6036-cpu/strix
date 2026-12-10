@@ -83,11 +83,19 @@ export interface ComposerState {
   backend: string;
 }
 
+export interface UploadedSource {
+  path: string;
+  display: string;
+  files: number;
+  kind: string;
+}
+
 export interface SessionPayload {
   id: string;
   created_at: number;
   run: { name: string | null; state: ScanState; phase: string; error: string | null; backend: string } | null;
   targets: string[];
+  uploads: UploadedSource[];
   scan_mode: string;
   scope_mode: string;
   max_budget_usd: number | null;
@@ -108,6 +116,21 @@ export interface Transcript {
   report_ready: boolean;
 }
 
+export interface ProviderInfo {
+  id: string;
+  /** LiteLLM prefix for this provider's models (Google routes as "gemini"). */
+  model_prefix: string;
+  label: string;
+  key_env: string | null;
+  key_label: string;
+  key_hint: string;
+  key_url: string;
+  api_base: string | null;
+  default_model: string;
+  models: string[];
+  note: string;
+}
+
 export interface ModelStatus {
   model: string | null;
   api_base: string | null;
@@ -117,6 +140,7 @@ export interface ModelStatus {
   reasoning_effort: string | null;
   effort_models: string[];
   catalog: { id: string; label: string; provider: string; note: string }[];
+  providers: ProviderInfo[];
 }
 
 export interface Bootstrap {
@@ -222,6 +246,54 @@ export function checkModel(input: {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export interface UploadResult {
+  ok: boolean;
+  result: SessionPayload;
+}
+
+/**
+ * Send files (any mix of archives and loose source files) to a session.
+ *
+ * The body is real multipart/form-data so the browser streams the file rather
+ * than reading it into a JSON string; the server extracts archives and turns the
+ * result into scan targets.
+ */
+export async function uploadSources(
+  sessionId: string,
+  files: File[],
+  pasted: { filename: string; text: string }[] = [],
+): Promise<SessionPayload> {
+  const form = new FormData();
+  for (const file of files) form.append("file", file, file.name);
+  for (const [index, item] of pasted.entries()) {
+    form.append(`pasted_${index}`, item.text);
+    form.append(`pasted_${index}_name`, item.filename);
+  }
+  const response = await fetch(
+    `/api/upload?session=${encodeURIComponent(sessionId)}`,
+    { method: "POST", body: form, credentials: "same-origin" },
+  );
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+  }
+  if (!response.ok) {
+    const body = (payload ?? {}) as { error?: string; message?: string };
+    throw new ApiError(
+      body.error ?? "upload_failed",
+      body.message ?? body.error ?? `Upload failed (${response.status})`,
+      response.status,
+    );
+  }
+  const body = payload as UploadResult;
+  return body.result;
 }
 
 export function fetchHistory(): Promise<{ runs: HistoryEntry[] }> {

@@ -25,6 +25,26 @@ Preparation, repository cloning, API-spec handling, diff scope, sandbox setup, f
 The console is a local operator surface, not a multi-tenant service. Sessions, runs, and the model connection live in one process, and `strix_runs/` is read from the directory you started it in.
 </Note>
 
+## Reviewing uploaded code
+
+The console reviews source you hand it, without you copying files by hand:
+
+- **Upload a repository zip** (`.zip`, `.jar`, `.whl`, `.tar.gz`, `.tgz`). It is extracted into `strix_runs/uploads/<stamp>/` and the extracted tree becomes the scan target — the same white-box mode as `--target ./repo`, so the agent reads the code and looks for loopholes rather than probing a URL.
+- **Upload single files** — a `.tsx`, a controller, a `.env`, an SQL schema, a config file. They are accepted on their own; several files in one upload land side by side so a scan covers all of them.
+- **Removing** an uploaded source from the sidebar removes it from the scan targets.
+
+Supported source file types include frontend and backend code (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.py`, `.go`, `.rb`, `.php`, `.java`, `.cs`, `.c`, `.cpp`, `.sql`, …), config and secrets files (`.env`, `.yaml`, `.toml`, `.ini`, `.pem`, …), and docs.
+
+Uploads are untrusted input, so extraction refuses absolute paths and `..` traversal (zip-slip), skips symlinks and device entries, and enforces entry-count and uncompressed-size limits; a 64 MB compressed upload is the ceiling.
+
+<Note>
+On the Docker-less `unix_local` backend there is no `/workspace`, so the console tells the agent where its sources actually live (`/tmp/strix-webconsole/run-…/<subdir>`). With Docker, sources are at `/workspace/<subdir>` as usual.
+</Note>
+
+## Choosing a provider
+
+**Configure model** lists the providers Strix can drive: OpenAI, Anthropic, **Google Gemini**, OpenRouter, Groq, Mistral, Azure OpenAI, Ollama (local, no key), and any OpenAI-compatible endpoint (vLLM, LM Studio, a LiteLLM proxy). Picking one fills in its default model, the right key hint, and a link to that provider's key page; **Save and verify** sends one real request and reports exactly what the provider said.
+
 ## Options
 
 <ParamField path="--port" type="int" default="3000">
