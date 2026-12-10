@@ -7,7 +7,7 @@ import json
 import os
 import time
 import urllib.request
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 
@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from caido_sdk_client import Client as CaidoClient
     from caido_sdk_client.types import ConnectionInfoInput
 
+
+# See the note in strix/tools/web_search/tool.py: 3.11 needs explicit TypeVars.
+T = TypeVar("T")
 
 RequestPart = Literal["request", "response"]
 SortBy = Literal[
@@ -104,7 +107,7 @@ async def get_client() -> Client:
         return client
 
 
-async def call_with_client[T](fn: Callable[[Client], Awaitable[T]]) -> T:
+async def call_with_client(fn: Callable[[Client], Awaitable[T]]) -> T:  # noqa: UP047 - PEP 695 syntax does not parse on Python 3.11
     """Run ``fn`` against the shared client, serialized through ``_CLIENT_LOCK``.
 
     The Caido GraphQL transport is not safe for concurrent use: two in-flight

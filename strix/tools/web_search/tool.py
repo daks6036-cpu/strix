@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -16,6 +16,11 @@ from strix.config import load_settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+# PEP 695 type parameters (``def f[T]``) used by the upstream sources are not
+# parseable on Python 3.11; a module-level TypeVar keeps both interpreters happy.
+T = TypeVar("T")
 
 
 logger = logging.getLogger(__name__)
@@ -196,7 +201,9 @@ def _not_configured_error(missing: str) -> dict[str, Any]:
     }
 
 
-def _guarded_call[T](  # noqa: PLR0911 - each error class needs its own sanitized return
+# Each error class needs its own sanitized return (PLR0911); PEP 695 type
+# parameters do not parse on Python 3.11 (UP047).
+def _guarded_call(  # noqa: PLR0911, UP047
     tool: str,
     rejected_hint: str,
     fetch: Callable[[], T],

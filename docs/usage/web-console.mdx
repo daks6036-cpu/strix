@@ -1,0 +1,88 @@
+---
+title: "Web Console"
+description: "Drive Strix from a browser chat"
+---
+
+`strix web` serves a browser chat interface over the same engine the CLI and TUI use. You describe a target in a message; Strix runs a real scan on the local sandbox and streams agent activity, tool calls, findings, and the final report into the transcript.
+
+```bash
+export STRIX_LLM="openrouter/z-ai/glm-5.3"
+export LLM_API_KEY="…"
+strix web --port 3000
+```
+
+Open the printed URL. Nothing else is needed: no extra service, database, or container beyond the sandbox backend already used by the CLI.
+
+## How a chat turn becomes a scan
+
+- **The first message starts the scan.** Targets come from the composer's target list; if it is empty they are inferred from the message itself (`https://app.example.com`, `api.example.com`, `10.0.0.5`, `./backend`, `postman://<id>`). They are passed to the engine as real targets and named in the instruction, so what you see and what gets tested are the same scope.
+- **Later messages steer the running scan.** They are delivered to the root agent through the same coordinator the TUI's steering uses, and echoed in the transcript.
+- **After the scan ends**, the next message starts a new scan.
+
+Preparation, repository cloning, API-spec handling, diff scope, sandbox setup, findings, and the report writer are the CLI's own code paths — the console chooses the arguments, then calls `run_strix_scan`.
+
+<Note>
+The console is a local operator surface, not a multi-tenant service. Sessions, runs, and the model connection live in one process, and `strix_runs/` is read from the directory you started it in.
+</Note>
+
+## Options
+
+<ParamField path="--port" type="int" default="3000">
+  Port to serve on. `$PORT` is honoured; `0` picks a free port.
+</ParamField>
+
+<ParamField path="--host" type="string" default="0.0.0.0">
+  Interface to bind. Narrow it to `127.0.0.1` when the console should be reachable only from this machine.
+</ParamField>
+
+<ParamField path="--workdir" type="string">
+  Directory containing `strix_runs/`. Defaults to the current directory, like the CLI.
+</ParamField>
+
+<ParamField path="--auth" type="boolean">
+  Require a generated access token. The printed link carries it and mints an `HttpOnly`, `SameSite=Strict` cookie; every API route and the event stream require it.
+</ParamField>
+
+<ParamField path="--token" type="string">
+  Use a specific access token instead of a generated one (env: `STRIX_CONSOLE_TOKEN`).
+</ParamField>
+
+<ParamField path="--open" type="boolean">
+  Open the console in your default browser once it is listening.
+</ParamField>
+
+## Sandbox backends
+
+The backend is chosen at startup and shown in the sidebar:
+
+- **docker** — the full Kali image with the pentesting toolset and the Caido interception proxy. Use this for live web targets.
+- **unix_local / local** — no Docker: commands run on the host inside an isolated temporary workspace, with local sources copied in. Intended for code review on a machine without Docker. It runs as your user, so do not point it at untrusted targets.
+
+Force one with `STRIX_RUNTIME_BACKEND=docker` or `STRIX_RUNTIME_BACKEND=unix_local`.
+
+## Model configuration
+
+The console reads the same settings as the CLI (`STRIX_LLM`, `LLM_API_KEY`, `LLM_API_BASE`, `STRIX_API_TYPE`). You can also set them from **Configure model** in the UI, which sends one real request through Strix's own preflight and reports exactly what the provider said, for example a rejected key or an unreachable endpoint. A key entered there is written into the server process's environment for the life of the process and is never written to disk or sent back to the browser.
+
+If no model is configured the console still starts and states that plainly; starting a scan without one fails immediately with the engine's own "No LLM model configured" error instead of hanging.
+
+## What the transcript shows
+
+Agent messages, tool calls and their results, findings as they are recorded, human-approval prompts (the same tool-approval policy as the CLI), token/cost usage, the run's phase and state, and the generated report. Past runs are listed in the sidebar and open with `strix view`.
+
+## Security
+
+The console can launch scans and run commands, so treat the port as privileged:
+
+- Bind to loopback unless you intend remote access.
+- Use `--auth` whenever the port is reachable by anything but you.
+- Do not expose it to the public internet; put it behind a VPN or an authenticating proxy.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| "The web console bundle is not built" | Rebuild the UI: `make web-build`. |
+| "The endpoint could not be reached" | The provider host is unreachable from this machine, or the key/base URL is wrong. The full provider error is shown. |
+| "No LLM model configured" | Start `strix web` with `STRIX_LLM` and `LLM_API_KEY`, or set them in the model panel. |
+| Scan state `failed` with a sandbox error | No Docker daemon and no local backend available; set `STRIX_RUNTIME_BACKEND` explicitly. |

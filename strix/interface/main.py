@@ -63,6 +63,7 @@ _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
+  strix web                Serve the chat console (real scans, in the browser)
   strix view [RUN]         View a completed or running scan
   strix completions SHELL  Generate zsh, bash, or fish tab completion
 """
@@ -440,6 +441,14 @@ def main() -> None:
         except SystemExit as exc:
             Console().print(_ROOT_SUBCOMMAND_HELP.strip(), markup=False)
             raise SystemExit(exc.code) from None
+
+    # `strix web` serves the chat console: it needs a server, not a target, and
+    # it launches scans itself, so it is dispatched before scan setup.
+    if len(sys.argv) > 1 and sys.argv[1] == "web":
+        from strix.interface.webconsole.cli import run_web
+
+        run_web(sys.argv[2:])
+        return
 
     # `strix view [<run>]` is a viewer-only subcommand, dispatched before the
     # scan argument parser (which requires a target) and before any scan setup.

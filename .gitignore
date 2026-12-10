@@ -3,6 +3,8 @@
 node_modules/
 strix/interface/viewer/frontend/node_modules/
 strix/interface/viewer/frontend/.vite/
+strix/interface/webconsole/frontend/node_modules/
+strix/interface/webconsole/frontend/.vite/
 
 # Python
 __pycache__/

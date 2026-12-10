@@ -91,6 +91,11 @@ packages = ["strix"]
 exclude = [
   "strix/interface/viewer/frontend",
   "strix/interface/viewer/frontend/**",
+  # The web console's Vite SOURCE (and its lockfile/node_modules) is development
+  # only; the built bundle under strix/interface/webconsole/static/ ships.
+  "strix/interface/webconsole/frontend",
+  "strix/interface/webconsole/frontend/**",
+  "strix/interface/webconsole/frontend/node_modules/**",
   # Go TUI SOURCE lives under the package dir but must never ship in the wheel;
   # the compiled sidecar is force-included as strix/bin/strix-tui instead.
   "strix/interface/tui/cmd/**",
@@ -234,6 +239,8 @@ ignore = [
 # Test doubles use fixture tokens/passwords and match a callee signature whose
 # args they intentionally ignore.
 "tests/test_viewer_auth.py" = ["S105", "S106", "ARG001"]
+# The console tests start a real HTTP server on a loopback port with a fixture token.
+"tests/test_webconsole.py" = ["S106", "S310"]
 "tests/test_cloud_cli.py" = ["S105", "ARG001"]
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.
@@ -328,6 +335,21 @@ ignore = [
 "strix/interface/main.py" = ["BLE001", "PLC0415", "PLR0912", "PLR0915"]
 "strix/interface/cli_args.py" = ["BLE001", "PLC0415", "PLR0912", "PLR0915"]
 "strix/interface/environment.py" = ["BLE001", "PLC0415", "PLR0912", "PLR0915"]
+# The web console imports its engine pieces lazily: the HTTP server starts
+# before any scan exists, and importing the agent SDK (or the report pipeline)
+# at module scope would put seconds on the time-to-first-paint.
+"strix/interface/webconsole/*.py" = ["PLC0415", "PLR0915", "PLR0912"]
+"strix/interface/webconsole/cli.py" = ["PLC0415", "PLR0915"]
+"strix/interface/webconsole/controller.py" = ["PLC0415", "PLR0912"]
+# The 3.11 compatibility shim is a one-off maintenance command: it reports on
+# stdout and must run on an interpreter older than the project's minimum.
+"strix/interface/webconsole/_py311_compat.py" = [
+    "T201",
+    "UP036",
+    "PLC0415",
+    "S110",
+    "PLR0915",
+]
 # The Go TUI runtime and backend controller import interface modules lazily so
 # the sidecar entry point stays fast and avoids circular imports.
 "strix/interface/interactive.py" = ["PLC0415"]

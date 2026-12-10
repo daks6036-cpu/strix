@@ -10,7 +10,7 @@ import logging
 import re
 from dataclasses import is_dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from agents import RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
@@ -21,6 +21,9 @@ from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy import caido_api
 
+
+# See the note in strix/tools/web_search/tool.py: 3.11 needs explicit TypeVars.
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -72,13 +75,13 @@ async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
     if isinstance(client, CaidoBootstrapHandle):
         try:
             return await client.get()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("Caido bootstrap failed; proxy tools unavailable", exc_info=True)
             return None
     return client
 
 
-async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
+async def _call(client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:  # noqa: UP047 - PEP 695 syntax does not parse on Python 3.11
     """Run ``fn`` against the shared client, serialized under ``_CAIDO_CALL_LOCK``."""
     async with _CAIDO_CALL_LOCK:
         return await fn(client)

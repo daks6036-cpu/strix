@@ -1,4 +1,4 @@
-.PHONY: help install dev-install format lint format-check lint-check type-check security check-all clean pre-commit setup-dev dev viewer wheel tui-build tui-test tui-lint
+.PHONY: help install dev-install format lint format-check lint-check type-check security check-all clean pre-commit setup-dev dev viewer web web-build wheel tui-build tui-test tui-lint
 
 TUI_BINARY := build/sidecar/strix-tui$(if $(filter Windows_NT,$(OS)),.exe)
 
@@ -20,6 +20,8 @@ help:
 	@echo "Development:"
 	@echo "  pre-commit    - Run pre-commit hooks on all files"
 	@echo "  viewer        - Rebuild the local-viewer SPA (commit the output)"
+	@echo "  web-build     - Rebuild the web-console chat UI (commit the output)"
+	@echo "  web           - Serve the web console on :3000 (needs a model key)"
 	@echo "  wheel         - Build a platform wheel with the bundled Go sidecar"
 	@echo "  clean         - Clean up cache files and artifacts"
 	@echo "  tui-build     - Build the Bubble Tea TUI"
@@ -85,6 +87,15 @@ viewer:
 	@echo "🖥️  Building the local-viewer SPA..."
 	cd strix/interface/viewer/frontend && npm ci && npm run build
 	@echo "✅ Viewer built to strix/interface/viewer/static/ (commit the changes)."
+
+web-build:
+	@echo "🌐 Building the web-console chat UI..."
+	cd strix/interface/webconsole/frontend && npm ci && npm run build
+	@echo "✅ Console built to strix/interface/webconsole/static/ (commit the changes)."
+
+web:
+	@echo "🌐 Serving the web console (Ctrl-C to stop)..."
+	uv run strix web --port 3000 --workdir "$$(pwd)"
 
 wheel:
 	uv build --wheel

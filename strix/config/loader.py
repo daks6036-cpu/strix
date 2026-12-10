@@ -53,6 +53,16 @@ def load_settings() -> Settings:
     return _cached
 
 
+def invalidate_cache() -> None:
+    """Drop the memoized :class:`Settings` so the next load re-reads env + file.
+
+    Needed when a long-lived process (the web console) changes its own provider
+    settings after startup: env vars are re-read on every load, the cache is not.
+    """
+    global _cached  # noqa: PLW0603
+    _cached = None
+
+
 def apply_config_override(path: Path) -> None:
     """Switch the JSON source to ``path`` and invalidate the cache."""
     global _override, _cached  # noqa: PLW0603
