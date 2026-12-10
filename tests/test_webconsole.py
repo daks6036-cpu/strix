@@ -526,3 +526,43 @@ def test_default_workspace_root_stays_the_container_path() -> None:
     from strix.core.inputs import workspace_root_of
 
     assert workspace_root_of({}) == "/workspace"
+
+
+def test_console_prompts_for_a_key_when_none_is_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The browser must be told what is missing, not left to a failed scan.
+
+    `/api/model` reports the resolved model and whether a key is present; the UI
+    gates on that. If this reported a model when nothing was configured, the
+    console would let a scan start and fail inside the engine instead.
+    """
+    from strix.config import invalidate_cache
+    from strix.interface.webconsole import modelcheck
+
+    for name in ("STRIX_LLM", "LLM_API_KEY", "OPENAI_API_KEY", "LLM_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    invalidate_cache()
+
+    status = modelcheck.model_status()
+    assert status["model"] is None
+    assert status["key_hint"] is None
+    payload = controller.Console(base_dir=tmp_path).new_session_payload()
+    assert payload["composer"]["has_key"] is False
+    assert payload["composer"]["model"] is None
+
+
+def test_provider_key_metadata_names_the_right_thing() -> None:
+    """Each provider must describe its own key, so the prompt is actionable."""
+    from strix.interface.webconsole.modelcheck import PROVIDERS
+
+    by_id = {entry["id"]: entry for entry in PROVIDERS}
+    google = by_id["google"]
+    assert "AI Studio" in google["key_label"]
+    assert "aistudio.google.com" in google["key_url"]
+    for provider in PROVIDERS:
+        if provider["key_env"] is None:
+            continue
+        assert provider["key_label"], provider["id"]
+        https = provider["key_url"].startswith("https://")
+        assert https or provider["id"] == "custom", provider["id"]

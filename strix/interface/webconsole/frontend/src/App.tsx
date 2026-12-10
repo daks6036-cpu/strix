@@ -59,6 +59,7 @@ export default function App() {
   const [budget, setBudget] = useState<string>("");
   const [maxTurns, setMaxTurns] = useState<string>("500");
   const [modelOpen, setModelOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [selectedVuln, setSelectedVuln] = useState<Vulnerability | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -82,6 +83,9 @@ export default function App() {
         setScanMode(payload.session.scan_mode);
         setScopeMode(payload.session.scope_mode);
         sessionIdRef.current = payload.session.id;
+        // First run with no key: ask before the user types a request that
+        // cannot run. The model panel doubles as the setup form.
+        if (!payload.model.model) setSetupOpen(true);
         const restored = await fetchTranscript(payload.session.id);
         if (!cancelled) setTranscript(restored);
         void refreshHistory();
@@ -179,6 +183,12 @@ export default function App() {
   const send = useCallback(async () => {
     const body = text.trim();
     if (!body || busy) return;
+    // A scan cannot run without a model, and failing after the request only
+    // hides the reason in the transcript. Ask for the key instead.
+    if (!boot?.model.model) {
+      setSetupOpen(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     setThinking(true);
@@ -478,9 +488,15 @@ export default function App() {
           <div className="muted small" style={{ marginTop: 4 }}>
             {boot?.model.key_hint ? `key ${boot.model.key_hint}` : "no key configured"}
           </div>
-          <button className="ghost" style={{ paddingLeft: 0 }} onClick={() => setModelOpen(true)}>
-            Configure model →
-          </button>
+          {!boot?.model.model ? (
+            <button className="primary" style={{ marginTop: 6 }} onClick={() => setSetupOpen(true)}>
+              Add API key
+            </button>
+          ) : (
+            <button className="ghost" style={{ paddingLeft: 0 }} onClick={() => setModelOpen(true)}>
+              Configure model →
+            </button>
+          )}
         </div>
 
         <div className="section">
@@ -558,21 +574,61 @@ export default function App() {
         <div className="chat" ref={chatRef}>
           {!hasContent ? (
             <div className="empty">
-              <h2>Describe a target. Strix runs the scan.</h2>
-              <p>
-                This console is the same engine as the CLI: real agents, real tools, real findings.
-                Your first message starts the scan; anything you send after that goes to the running
-                lead agent.
-              </p>
+              <h2>What do you want to test?</h2>
+
+              {!boot?.model.model ? (
+                <div className="banner warn setup-callout">
+                  <div>
+                    <strong>A model is required before a scan can run.</strong> Add your API key
+                    (OpenAI, Anthropic, Google, OpenRouter, …) or point at a local Ollama model.
+                  </div>
+                  <button className="primary" onClick={() => setSetupOpen(true)}>
+                    Add API key
+                  </button>
+                </div>
+              ) : null}
+
+              <p>Point Strix at any of these — type it, or upload the code:</p>
+              <div className="target-grid">
+                <div className="target-card">
+                  <div className="target-card-title">Your app&apos;s live URL</div>
+                  <div className="mono small">https://staging.myapp.com</div>
+                  <div className="muted small">
+                    Black-box testing of the running app: login, APIs, auth bypass, injection.
+                  </div>
+                </div>
+                <div className="target-card">
+                  <div className="target-card-title">Upload your source code</div>
+                  <div className="mono small">myapp.zip · App.tsx · .env · schema.sql</div>
+                  <div className="muted small">
+                    Use <strong>Upload code</strong> in the sidebar. A zip is unpacked and reviewed
+                    file by file: hardcoded secrets, SQL injection, missing auth checks, debug mode.
+                  </div>
+                </div>
+                <div className="target-card">
+                  <div className="target-card-title">A private repository</div>
+                  <div className="mono small">https://github.com/me/myapp.git</div>
+                  <div className="muted small">Cloned into the sandbox and reviewed as source.</div>
+                </div>
+                <div className="target-card">
+                  <div className="target-card-title">A local folder or an API spec</div>
+                  <div className="mono small">./backend · openapi.yaml · postman://&lt;id&gt;</div>
+                  <div className="muted small">
+                    Source on this machine, or an OpenAPI/Postman contract.
+                  </div>
+                </div>
+              </div>
+
+              <p className="small">Then say what matters, for example:</p>
               <ul>
                 <li>
-                  <span className="mono">Assess https://staging.example.com for auth bypass</span>
+                  <span className="mono">Find injection and auth bypass in my uploaded code</span>
                 </li>
                 <li>
-                  <span className="mono">Review ./backend and find injection bugs</span>
+                  <span className="mono">Test https://staging.myapp.com, focus on IDOR</span>
                 </li>
                 <li>
-                  <span className="mono">Pentest api.example.com, focus on IDOR</span>
+                  <span className="mono">Review ./backend for secrets and unsafe queries</span>
                 </li>
               </ul>
               <p className="small">
@@ -670,10 +726,14 @@ export default function App() {
         </div>
       </aside>
 
-      {modelOpen && boot ? (
+      {(modelOpen || setupOpen) && boot ? (
         <ModelModal
           boot={boot}
-          onClose={() => setModelOpen(false)}
+          firstRun={setupOpen && !modelOpen}
+          onClose={() => {
+            setModelOpen(false);
+            setSetupOpen(false);
+          }}
           onSaved={(next) => {
             setBoot((previous) => (previous ? { ...previous, model: next } : previous));
           }}
@@ -718,10 +778,12 @@ function ModelModal({
   boot,
   onClose,
   onSaved,
+  firstRun = false,
 }: {
   boot: Bootstrap;
   onClose: () => void;
   onSaved: (status: Bootstrap["model"]) => void;
+  firstRun?: boolean;
 }) {
   const providers = boot.model.providers ?? [];
   const initialProvider =
@@ -779,16 +841,20 @@ function ModelModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(event) => event.stopPropagation()}>
         <div className="modal-head">
-          <strong style={{ flex: 1 }}>Model configuration</strong>
+          <strong style={{ flex: 1 }}>
+            {firstRun ? "Add an API key to start" : "Model configuration"}
+          </strong>
           <button className="ghost" onClick={onClose}>
             Close
           </button>
         </div>
         <div className="modal-body">
           <p>
-            Scans run on this machine with the provider you configure here. The key is used for
-            requests in this process only — it is never written to disk. Choosing a model sends one
-            real request to verify it.
+            {firstRun
+              ? "Strix needs a model to think with. Pick a provider and paste its key — or choose Ollama to run a local model with no key at all."
+              : "Scans run on this machine with the provider you configure here."}{" "}
+            The key is used for requests in this process only — it is never written to disk.
+            Choosing a model sends one real request to verify it.
           </p>
 
           <div className="field">

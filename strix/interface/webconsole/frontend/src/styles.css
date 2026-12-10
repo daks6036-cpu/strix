@@ -750,3 +750,51 @@ details.disclosure > summary:hover {
 .source-chip {
   border-color: var(--accent, #60a5fa);
 }
+
+/* First-run callout: the one thing a new operator must do before anything
+   works, so it sits above the examples rather than inside a side panel. */
+.banner.warn {
+  background: rgba(234, 179, 8, 0.1);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  color: var(--text);
+}
+
+.setup-callout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 18px;
+  text-align: left;
+}
+
+.setup-callout button {
+  flex: none;
+}
+
+/* What can be targeted: four concrete options instead of a prose paragraph. */
+.target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 10px 0 4px;
+  text-align: left;
+}
+
+.target-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  padding: 10px 12px;
+}
+
+.target-card-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+
+.target-card .mono {
+  margin: 2px 0 6px;
+  color: var(--accent, #60a5fa);
+  word-break: break-all;
+}
