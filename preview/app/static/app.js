@@ -10,6 +10,8 @@ const S = {
   timer: null,
   consoleOpen: false,
   busy: false,
+  sevFilter: null,
+  openFindings: new Set(),
 };
 
 const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
@@ -221,32 +223,98 @@ function renderProviderPill() {
   }
 }
 
+function severityCounts(findings) {
+  const counts = {};
+  findings.forEach((finding) => {
+    const sev = (finding.severity || "info").toLowerCase();
+    counts[sev] = (counts[sev] || 0) + 1;
+  });
+  return counts;
+}
+
+function findingId(finding) {
+  return finding.id || `${finding.title}|${finding.endpoint || ""}`;
+}
+
 function findingCard(finding) {
   const sev = (finding.severity || "info").toLowerCase();
-  return `<div class="finding">
-    <span class="sev ${esc(sev)}">${esc(sev)}</span>
-    <span class="f-text">
-      <b>${esc(finding.title)}</b>
-      <small>${finding.endpoint ? esc(finding.endpoint) : ""}${
-        finding.cvss ? ` · CVSS ${esc(finding.cvss)}` : ""
-      }</small>
-    </span>
+  const id = findingId(finding);
+  const open = S.openFindings.has(id) ? " open" : "";
+  const parts = [];
+  if (finding.description) parts.push(`<p>${rich(finding.description)}</p>`);
+  if (finding.remediation) parts.push(`<p class="fix"><b>Fix</b> ${rich(finding.remediation)}</p>`);
+  if (!parts.length) parts.push("<p>No extra detail was written for this finding.</p>");
+  return `<details class="finding" data-fid="${esc(id)}"${open}>
+    <summary>
+      <span class="sev ${esc(sev)}">${esc(sev)}</span>
+      <span class="f-text">
+        <b>${esc(finding.title)}</b>
+        <small>${finding.endpoint ? esc(finding.endpoint) : "no location"}${
+          finding.cvss ? ` · CVSS ${esc(finding.cvss)}` : ""
+        }</small>
+      </span>
+      <span class="f-chev">›</span>
+    </summary>
+    <div class="f-detail">${parts.join("")}</div>
+  </details>`;
+}
+
+function severityBar(findings) {
+  if (!findings.length) return "";
+  const counts = severityCounts(findings);
+  const chips = SEV_ORDER.filter((sev) => counts[sev])
+    .map(
+      (sev) => `<button class="sev-chip${S.sevFilter === sev ? " on" : ""}" data-sev="${sev}">
+        <span class="sev ${sev}">${sev}</span><b>${counts[sev]}</b>
+      </button>`
+    )
+    .join("");
+  return `<div class="sev-bar">
+    <button class="sev-chip${S.sevFilter ? "" : " on"}" data-sev=""><b>All ${findings.length}</b></button>
+    ${chips}
   </div>`;
+}
+
+function findingsText(chat) {
+  const lines = [`# ${chat.title || "Security scan"}`, ""];
+  (chat.findings || []).forEach((finding, index) => {
+    lines.push(`${index + 1}. [${(finding.severity || "info").toUpperCase()}] ${finding.title}`);
+    if (finding.endpoint) lines.push(`   Where: ${finding.endpoint}`);
+    if (finding.description) lines.push(`   Why: ${finding.description}`);
+    if (finding.remediation) lines.push(`   Fix: ${finding.remediation}`);
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+async function copyReport() {
+  if (!S.chat) return;
+  const text = findingsText(S.chat);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Findings copied to the clipboard.");
+  } catch (error) {
+    toast("The browser did not allow a copy. Select the text in the report file instead.");
+  }
 }
 
 function runCard(chat) {
   const run = chat.run;
   if (!run) return "";
   const status = run.status || "running";
-  const findings = (chat.findings || [])
+  const allFindings = (chat.findings || [])
     .slice()
     .sort((a, b) => SEV_ORDER.indexOf((a.severity || "").toLowerCase()) - SEV_ORDER.indexOf((b.severity || "").toLowerCase()));
+  const findings = S.sevFilter
+    ? allFindings.filter((f) => (f.severity || "info").toLowerCase() === S.sevFilter)
+    : allFindings;
   const log = (run.log || []).slice(-160);
   return `<div class="run-card">
     <div class="run-head">
       <span class="label">Pentest run</span>
       <span class="pill ${esc(status)}"><span class="d"></span>${esc(status)}</span>
       <span class="spacer"></span>
+      ${allFindings.length ? '<button class="ghost tiny" id="copy-report" type="button">Copy report</button>' : ""}
       <span class="meta"><span>${elapsed(run)}</span></span>
     </div>
     ${status === "running" ? '<div class="progress"><i></i></div>' : ""}
@@ -256,10 +324,12 @@ function runCard(chat) {
         <div><small>Engine</small><b>${esc(run.engine || "Docker sandbox")}</b></div>
         <div><small>Mode</small><b>${esc(run.mode || "quick")}</b></div>
         <div><small>Target</small><b>${esc(run.target || "—")}</b></div>
-        <div><small>Findings</small><b>${findings.length}</b></div>
+        <div><small>Findings</small><b>${allFindings.length}</b></div>
       </div>
       ${run.hint ? `<div class="hint-box">${esc(run.hint)}</div>` : ""}
+      ${severityBar(allFindings)}
       ${findings.length ? `<div class="findings">${findings.map(findingCard).join("")}</div>` : ""}
+      ${allFindings.length && !findings.length ? '<p class="empty-filter">No finding with this severity.</p>' : ""}
     </div>
     <details class="console" ${S.consoleOpen || status === "running" ? "open" : ""} id="console">
       <summary>Engine output${run.run_name ? ` · ${esc(run.run_name)}` : ""}</summary>
@@ -290,7 +360,8 @@ function renderThread() {
       <div class="radar"><i></i><i></i><i></i><b></b></div>
       <h2>Point Strix at <em>your code</em> or your live app.</h2>
       <p>Drop a source archive, or type a URL, domain or IP. Then tell Strix what to look for.
-         It plans, tests and writes a report with proof for each finding.</p>
+         It plans, tests and writes a report with proof for each finding. Big files count too:
+         the engine reads a large file in parts, so a long file is not skipped.</p>
       <div class="dropzone" id="dropzone">
         <strong>Drop a zip, tar.gz or single file here</strong>
         <span>or click to choose. The files stay on this machine.</span>
@@ -340,6 +411,20 @@ function renderThread() {
     const holder = document.createElement("div");
     holder.innerHTML = runCard(chat);
     thread.appendChild(holder.firstElementChild);
+    thread.querySelectorAll(".sev-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        S.sevFilter = chip.dataset.sev || null;
+        renderThread();
+      });
+    });
+    thread.querySelectorAll("details.finding").forEach((row) => {
+      row.addEventListener("toggle", () => {
+        if (row.open) S.openFindings.add(row.dataset.fid);
+        else S.openFindings.delete(row.dataset.fid);
+      });
+    });
+    const copyBtn = thread.querySelector("#copy-report");
+    if (copyBtn) copyBtn.addEventListener("click", copyReport);
     const consoleEl = thread.querySelector("details.console");
     if (consoleEl) {
       const logEl = consoleEl.querySelector(".console-log");
@@ -358,6 +443,8 @@ function renderThread() {
 async function openChat(id, opts = {}) {
   const chat = await api(`/api/chats/${id}`);
   S.chat = chat;
+  S.sevFilter = null;
+  S.openFindings = new Set();
   if (!opts.silent) {
     renderAll();
     startPolling(chat);

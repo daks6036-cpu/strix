@@ -622,6 +622,12 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
         model_label = "rules only (no AI provider)"
 
     if mode in {"sandbox", "host"}:
+        # A long file must not be judged from its first page.
+        instruction = (
+            instruction
+            + "\n\nRead every file fully, including large files. If a tool shows only the"
+            " start of a large file, read the rest in parts before you report."
+        )
         uv = uv_binary()
         if uv is None:
             return {"ok": False, "reason": "no-uv"}

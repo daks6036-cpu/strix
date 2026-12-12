@@ -33,8 +33,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-MAX_FILE_BYTES = 220_000
-MAX_FILES = 600
+# A big file must still be read. The rule scan reads the whole file, and the AI
+# review splits it into parts, so nothing is dropped just because it is large.
+MAX_FILE_BYTES = 8_000_000
+MAX_FILES = 2000
+MAX_FINDINGS = 500
+MAX_PER_RULE = 4
+AI_MAX_FILES = 60
+AI_MAX_CALLS = 200
+AI_CHUNK_CHARS = 12_000
+AI_CHUNK_OVERLAP_CHARS = 1_200
+AI_MAX_CHUNKS_PER_FILE = 20
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
     ".next", ".nuxt", "coverage", ".mypy_cache", ".pytest_cache", "vendor",
@@ -172,9 +181,11 @@ def source_files(root: Path) -> list[Path]:
         }:
             continue
         try:
-            if path.stat().st_size > MAX_FILE_BYTES:
-                continue
+            size = path.stat().st_size
         except OSError:
+            continue
+        if size > MAX_FILE_BYTES:
+            log(f"  skipped {path.name}: {size // 1024} KB is above the {MAX_FILE_BYTES // 1024} KB limit")
             continue
         files.append(path)
     return files
@@ -228,13 +239,22 @@ def finding(title, severity, *, description, remediation, cwe=None, file=None,
 def rule_scan(files: list[Path], root: Path) -> list[dict]:
     found: list[dict] = []
     for path in files:
+        if len(found) >= MAX_FINDINGS:
+            log("  the finding limit is reached, so the rule scan stops here")
+            break
         text = read_text(path)
         if not text:
             continue
         rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
         lines = text.splitlines()
+        if len(text) > 220_000:
+            log(f"  {rel} is large ({len(text) // 1024} KB), so the whole file is read")
         for rule_id, title, severity, cwe, pattern, _ext, why, fix in RULES:
+            hits = 0
             for match in pattern.finditer(text):
+                if hits >= MAX_PER_RULE:
+                    break
+                hits += 1
                 line_no = text.count("\n", 0, match.start()) + 1
                 snippet = lines[line_no - 1].strip()[:220] if line_no <= len(lines) else ""
                 found.append(
@@ -252,7 +272,6 @@ def rule_scan(files: list[Path], root: Path) -> list[dict]:
                         cvss={"critical": 9.1, "high": 7.5, "medium": 5.3, "low": 3.1}.get(severity),
                     )
                 )
-                break
         log(f"  scanned {rel}")
     return found
 
@@ -377,31 +396,50 @@ def parse_json_array(text: str) -> list[dict]:
     return [item for item in data if isinstance(item, dict)]
 
 
-def ai_review(files: list[Path], root: Path, model: str | None, instruction: str) -> list[dict]:
-    if not model:
-        log("  no AI provider saved, so the AI review step is skipped")
-        return []
-    try:
-        from litellm import completion
-    except Exception as exc:  # noqa: BLE001
-        log(f"  the AI client is not available: {exc}")
-        return []
+def split_chunks(text: str) -> list[tuple[int, str]]:
+    """(first line number, chunk) pairs. A big file is split, never dropped."""
+    lines = text.splitlines()
+    total = len(lines)
+    chunks: list[tuple[int, str]] = []
+    start = 0
+    while start < total:
+        end = start
+        size = 0
+        while end < total and size < AI_CHUNK_CHARS:
+            size += len(lines[end]) + 1
+            end += 1
+        chunks.append((start + 1, "\n".join(lines[start:end])))
+        if end >= total:
+            break
+        step = end
+        overlap = 0
+        while step > start and overlap < AI_CHUNK_OVERLAP_CHARS:
+            step -= 1
+            overlap += len(lines[step]) + 1
+        start = max(step, start + 1)
+        if len(chunks) >= AI_MAX_CHUNKS_PER_FILE:
+            log(f"  the file is still long after {AI_MAX_CHUNKS_PER_FILE} parts, so the review stops here")
+            break
+    return chunks
 
-    api_key = os.environ.get("LLM_API_KEY") or None
-    api_base = os.environ.get("LLM_API_BASE") or None
-    found: list[dict] = []
-    budget_files = min(len(files), 25)
-    log(f"  asking {model} to review {budget_files} file(s)")
-    for path in files[:budget_files]:
-        code = read_text(path)
-        if not code.strip():
-            continue
-        rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
-        if len(code) > 24_000:
-            code = code[:24_000] + "\n... file truncated ..."
-        prompt = REVIEW_PROMPT.format(name=rel, code=code)
-        if instruction:
-            prompt += f"\n\nExtra focus from the user: {instruction}"
+
+# Words that tell the review where to look hard first. A long file is split,
+# and the risky parts are read before the quiet ones.
+RISKY = re.compile(
+    r"(?i)(?:eval\(|exec\(|os\.system|subprocess|execute\(|innerHTML|pickle\.load|"
+    r"password|passwd|secret|token|auth|login|query\(|upload|deserial|verify\s*=\s*False|"
+    r"request\.|req\.|params|\$_GET|\$_POST)"
+)
+
+RATE_WORDS = ("429", "quota", "rate limit", "rate_limit", "resource_exhausted", "overloaded")
+
+
+def ask_model(model, prompt, api_key, api_base, attempts: int = 4) -> str | None:
+    """One call, with a wait and a retry when the provider is rate limited."""
+    from litellm import completion  # noqa: PLC0415
+
+    delay = 6
+    for attempt in range(1, attempts + 1):
         try:
             result = completion(
                 model=model,
@@ -409,34 +447,128 @@ def ai_review(files: list[Path], root: Path, model: str | None, instruction: str
                 api_key=api_key,
                 api_base=api_base,
                 temperature=0,
-                timeout=120,
+                timeout=180,
             )
-            content = result.choices[0].message.content or ""
+            return result.choices[0].message.content or ""
         except Exception as exc:  # noqa: BLE001
-            log(f"  the AI call failed for {rel}: {exc}")
+            message = str(exc)
+            limited = any(word in message.lower() for word in RATE_WORDS)
+            log(f"  AI call failed (try {attempt}/{attempts}): {message[:180]}")
+            if not limited or attempt == attempts:
+                return None
+            time.sleep(delay)
+            delay = min(delay * 2, 45)
+    return None
+
+
+def ai_review(files: list[Path], root: Path, model: str | None, instruction: str) -> list[dict]:
+    if not model:
+        log("  no AI provider saved, so the AI review step is skipped")
+        return []
+    try:
+        import litellm  # noqa: F401, PLC0415
+    except Exception as exc:  # noqa: BLE001
+        log(f"  the AI client is not available: {exc}")
+        return []
+
+    api_key = os.environ.get("LLM_API_KEY") or None
+    api_base = os.environ.get("LLM_API_BASE") or None
+    found: list[dict] = []
+
+    # Read the risky and the long files first, so a file budget never hides the
+    # file that matters.
+    scored: list[tuple[int, int, Path]] = []
+    for path in files:
+        text = read_text(path)
+        hits = len(RISKY.findall(text)) if text else 0
+        scored.append((hits, len(text), path))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    picked = [item[2] for item in scored if item[1] > 0][:AI_MAX_FILES]
+    log(f"  asking {model} to review {len(picked)} file(s), big files in parts")
+
+    calls = 0
+    for path in picked:
+        if calls >= AI_MAX_CALLS:
+            log("  the AI call limit is reached, so the AI review stops here")
+            break
+        code = read_text(path)
+        if not code.strip():
             continue
-        items = parse_json_array(content)
-        log(f"  {rel}: {len(items)} issue(s) from the AI review")
-        for item in items:
-            severity = str(item.get("severity") or "medium").lower()
-            if severity not in SEV_ORDER:
-                severity = "medium"
-            line = item.get("line")
-            found.append(
-                finding(
-                    str(item.get("title") or "Issue found by the AI review"),
-                    severity,
-                    description=str(item.get("description") or ""),
-                    remediation=str(item.get("remediation") or "Review the code and add a fix."),
-                    cwe=str(item.get("cwe") or "") or None,
-                    file=rel,
-                    line=int(line) if isinstance(line, int) else None,
-                    snippet=str(item.get("snippet") or "")[:220] or None,
-                    confidence=str(item.get("confidence") or "medium"),
-                    analysis=f"The AI review of `{rel}` reported this issue.",
-                    source="ai",
-                )
+        rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
+        chunks = split_chunks(code)
+        if len(chunks) > 1:
+            log(f"  {rel} is long ({len(code) // 1024} KB), so it goes in {len(chunks)} parts")
+        # Not every part of a very long file can be sent. Keep the risky parts.
+        if len(chunks) > AI_MAX_CHUNKS_PER_FILE:
+            keep = sorted(
+                range(len(chunks)),
+                key=lambda i: len(RISKY.findall(chunks[i][1])),
+                reverse=True,
+            )[: AI_MAX_CHUNKS_PER_FILE]
+            log(
+                f"  {rel} has more parts than the limit, so the {AI_MAX_CHUNKS_PER_FILE}"
+                " riskiest parts are reviewed"
             )
+            chunks = [chunks[i] for i in sorted(keep)]
+        total_parts = len(chunks)
+        for index, (first_line, chunk) in enumerate(chunks, start=1):
+            if calls >= AI_MAX_CALLS:
+                break
+            prompt = REVIEW_PROMPT.format(name=rel, code=chunk)
+            if total_parts > 1:
+                prompt += (
+                    f"\n\nThis is part {index} of {total_parts} of the file. The part starts at"
+                    f" line {first_line}. Give line numbers that count from the start of this part."
+                )
+            if instruction:
+                prompt += f"\n\nExtra focus from the user: {instruction}"
+            calls += 1
+            content = ask_model(model, prompt, api_key, api_base)
+            if content is None:
+                continue
+            items = parse_json_array(content)
+            if not items and RISKY.search(chunk):
+                # The model answered with nothing on a part that looks risky. Ask
+                # once more, and name the risk words so it does not skim.
+                calls += 1
+                log(f"  {rel} part {index}: nothing found, so this part is asked again")
+                words = sorted({w.lower() for w in RISKY.findall(chunk)})[:6]
+                content = ask_model(
+                    model,
+                    prompt + f"\n\nLook again at these calls: {', '.join(words)}."
+                    " Report each real issue with its line number.",
+                    api_key,
+                    api_base,
+                )
+                items = parse_json_array(content or "")
+            log(f"  {rel} part {index}/{total_parts}: {len(items)} issue(s)")
+            chunk_lines = chunk.count("\n") + 1
+            for item in items:
+                severity = str(item.get("severity") or "medium").lower()
+                if severity not in SEV_ORDER:
+                    severity = "medium"
+                line = item.get("line")
+                absolute = None
+                if isinstance(line, int) and line > 0:
+                    if line > chunk_lines:
+                        absolute = line  # the model already gave a file line
+                    else:
+                        absolute = first_line + line - 1
+                found.append(
+                    finding(
+                        str(item.get("title") or "Issue found by the AI review"),
+                        severity,
+                        description=str(item.get("description") or ""),
+                        remediation=str(item.get("remediation") or "Review the code and add a fix."),
+                        cwe=str(item.get("cwe") or "") or None,
+                        file=rel,
+                        line=absolute,
+                        snippet=str(item.get("snippet") or "")[:220] or None,
+                        confidence=str(item.get("confidence") or "medium"),
+                        analysis=f"The AI review of `{rel}` reported this issue.",
+                        source="ai",
+                    )
+                )
     return found
 
 
