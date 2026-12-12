@@ -12,6 +12,7 @@ const S = {
   busy: false,
   sevFilter: null,
   openFindings: new Set(),
+  sideSig: "",
 };
 
 const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
@@ -112,7 +113,17 @@ function renderAll() {
   renderProviderPill();
 }
 
+function sidebarSig() {
+  const rows = S.chats.map(
+    (chat) => `${chat.id}:${chat.title}:${chat.status}:${chat.files}:${chat.findings}:${Math.round((chat.updated_at || 0) / 60)}`
+  );
+  return rows.join("|") + "|" + (S.chat ? S.chat.id : "");
+}
+
 function renderSidebar() {
+  const sig = sidebarSig();
+  if (sig === S.sideSig) return;
+  S.sideSig = sig;
   const list = $("#chat-list");
   list.innerHTML = "";
   S.chats.forEach((chat, index) => {
@@ -244,7 +255,7 @@ function findingCard(finding) {
   if (finding.description) parts.push(`<p>${rich(finding.description)}</p>`);
   if (finding.remediation) parts.push(`<p class="fix"><b>Fix</b> ${rich(finding.remediation)}</p>`);
   if (!parts.length) parts.push("<p>No extra detail was written for this finding.</p>");
-  return `<details class="finding" data-fid="${esc(id)}"${open}>
+  return `<details class="finding sev-${esc(sev)}" data-fid="${esc(id)}"${open}>
     <summary>
       <span class="sev ${esc(sev)}">${esc(sev)}</span>
       <span class="f-text">
@@ -257,6 +268,27 @@ function findingCard(finding) {
     </summary>
     <div class="f-detail">${parts.join("")}</div>
   </details>`;
+}
+
+function severityMeter(findings) {
+  if (!findings.length) return "";
+  const counts = severityCounts(findings);
+  const segs = SEV_ORDER.filter((sev) => counts[sev])
+    .map(
+      (sev) =>
+        `<span class="meter-seg ${sev}" style="flex:${counts[sev]}" title="${counts[sev]} ${sev}"></span>`
+    )
+    .join("");
+  const legend = SEV_ORDER.filter((sev) => counts[sev])
+    .map((sev) => `<span class="legend-item"><i class="sev-dot ${sev}"></i>${counts[sev]} ${sev}</span>`)
+    .join("");
+  return `<div class="summary">
+    <div class="score"><b>${findings.length}</b><small>${findings.length === 1 ? "finding" : "findings"}</small></div>
+    <div class="summary-main">
+      <div class="sev-meter">${segs}</div>
+      <div class="legend">${legend}</div>
+    </div>
+  </div>`;
 }
 
 function severityBar(findings) {
@@ -327,13 +359,14 @@ function runCard(chat) {
         <div><small>Findings</small><b>${allFindings.length}</b></div>
       </div>
       ${run.hint ? `<div class="hint-box">${esc(run.hint)}</div>` : ""}
+      ${severityMeter(allFindings)}
       ${severityBar(allFindings)}
       ${findings.length ? `<div class="findings">${findings.map(findingCard).join("")}</div>` : ""}
       ${allFindings.length && !findings.length ? '<p class="empty-filter">No finding with this severity.</p>' : ""}
     </div>
     <details class="console" ${S.consoleOpen || status === "running" ? "open" : ""} id="console">
       <summary>Engine output${run.run_name ? ` · ${esc(run.run_name)}` : ""}</summary>
-      <div class="console-log">${
+      <div class="console-log" data-count="${log.length}">${
         log.length
           ? log.map((line) => `<div>${esc(line)}</div>`).join("")
           : "<div>Waiting for the engine…</div>"
@@ -362,6 +395,11 @@ function renderThread() {
       <p>Drop a source archive, or type a URL, domain or IP. Then tell Strix what to look for.
          It plans, tests and writes a report with proof for each finding. Big files count too:
          the engine reads a large file in parts, so a long file is not skipped.</p>
+      <div class="feat-row">
+        <div class="feat"><b>Reads big files</b><span>Long files are split and read in parts.</span></div>
+        <div class="feat"><b>Proof per bug</b><span>Each finding names the file, line and fix.</span></div>
+        <div class="feat"><b>Live run log</b><span>Watch each engine step as it works.</span></div>
+      </div>
       <div class="dropzone" id="dropzone">
         <strong>Drop a zip, tar.gz or single file here</strong>
         <span>or click to choose. The files stay on this machine.</span>
@@ -558,6 +596,43 @@ async function stopScan() {
   await refreshChats();
 }
 
+function threadSig(chat) {
+  if (!chat) return "";
+  return [
+    (chat.messages || []).length,
+    chat.run ? chat.run.status : "-",
+    (chat.findings || []).length,
+    S.sevFilter || "-",
+    chat.title || "",
+  ].join("|");
+}
+
+/** Update the live parts of the run card in place. Rebuilding the whole thread
+ * every few seconds makes a long scan feel slow. */
+function patchLive(chat) {
+  const card = document.querySelector(".run-card");
+  if (!card || !chat.run) {
+    renderThread();
+    return;
+  }
+  const timeEl = card.querySelector(".run-head .meta span");
+  if (timeEl) timeEl.textContent = elapsed(chat.run);
+  const logEl = card.querySelector(".console-log");
+  if (logEl) {
+    const log = (chat.run.log || []).slice(-160);
+    const shown = Number(logEl.dataset.count || 0);
+    if (log.length > shown) {
+      for (let i = shown; i < log.length; i += 1) {
+        const row = document.createElement("div");
+        row.textContent = log[i];
+        logEl.appendChild(row);
+      }
+      logEl.dataset.count = String(log.length);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+  }
+}
+
 function startPolling(chat) {
   clearInterval(S.timer);
   if (!chat || !chat.run || chat.run.status !== "running") return;
@@ -566,17 +641,20 @@ function startPolling(chat) {
     try {
       const fresh = await api(`/api/chats/${S.chat.id}`);
       const running = fresh.run && fresh.run.status === "running";
+      const before = threadSig(S.chat);
       S.chat = fresh;
-      renderThread();
+      if (threadSig(fresh) !== before) renderThread();
+      else patchLive(fresh);
       renderSidebar();
       if (!running) {
         clearInterval(S.timer);
+        renderThread();
         await refreshChats();
       }
     } catch (error) {
       /* keep polling on a blip */
     }
-  }, 1600);
+  }, 2500);
 }
 
 /* -------------------------------------------------------------------- drawer */
@@ -652,6 +730,7 @@ function selectProvider(id) {
 
   $("#field-mode").value = (S.settings && S.settings.scan_mode) || "quick";
   $("#field-budget").value = (S.settings && S.settings.max_budget) || 10;
+  $("#field-engine").value = (S.settings && S.settings.engine) || "auto";
   const note = $("#form-note");
   note.className = "form-note";
   note.textContent = provider.note || "";
@@ -696,6 +775,7 @@ async function saveProvider(event) {
         api_base: $("#field-base").value.trim(),
         scan_mode: $("#field-mode").value,
         max_budget: Number($("#field-budget").value),
+        engine: $("#field-engine").value,
       }),
     });
     S.settings = data.settings;

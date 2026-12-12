@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import mimetypes
 import os
@@ -140,6 +141,7 @@ def load_settings() -> dict:
     settings.setdefault("providers", {})
     settings.setdefault("scan_mode", "quick")
     settings.setdefault("max_budget", 10)
+    settings.setdefault("engine", "auto")
     return settings
 
 
@@ -160,6 +162,7 @@ def public_settings() -> dict:
         "providers": saved,
         "scan_mode": settings.get("scan_mode", "quick"),
         "max_budget": settings.get("max_budget", 10),
+        "engine": settings.get("engine", "auto"),
     }
 
 
@@ -455,12 +458,15 @@ def run_mode() -> str:
     """``sandbox``, ``host`` (full agent, no Docker) or ``local`` (fallback)."""
     if docker_check()["ok"]:
         return "sandbox"
+    wanted = load_settings().get("engine", "auto")
+    if wanted == "local":
+        return "local"
     if host_check()["ok"]:
         return "host"
     return "local"
 
 
-def preflight() -> dict:
+def _preflight_now() -> dict:
     route = active_route()
     mode = run_mode()
     engine_ok = python_binary() is not None and LOCAL_ENGINE.is_file() or engine_binary() is not None
@@ -507,6 +513,44 @@ def preflight() -> dict:
         "mode": mode,
         "engine_setup": {"status": ENGINE["status"], "log": ENGINE["log"][-40:]},
     }
+
+
+# The setup checks start a child process (it imports the engine), so they cost
+# about a second. The page must not wait for that on every load: keep the last
+# answer and refresh it in the background.
+PREFLIGHT_TTL = 45.0
+_PREFLIGHT: dict = {"at": 0.0, "value": None, "busy": False}
+
+
+def _refresh_preflight() -> None:
+    if _PREFLIGHT["busy"]:
+        return
+    _PREFLIGHT["busy"] = True
+
+    def worker() -> None:
+        try:
+            value = _preflight_now()
+            _PREFLIGHT.update({"at": time.time(), "value": value})
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _PREFLIGHT["busy"] = False
+
+    threading.Thread(target=worker, name="preflight", daemon=True).start()
+
+
+def preflight(wait: bool = False) -> dict:
+    """The cached setup state. A stale answer is still better than a wait."""
+    cached = _PREFLIGHT["value"]
+    fresh = cached is not None and time.time() - _PREFLIGHT["at"] < PREFLIGHT_TTL
+    if fresh and not wait:
+        return cached
+    if cached is None or wait:
+        value = _preflight_now()
+        _PREFLIGHT.update({"at": time.time(), "value": value})
+        return value
+    _refresh_preflight()
+    return cached
 
 
 def install_engine() -> None:
@@ -701,7 +745,7 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
                 current = load_chat(chat_id)
                 if current and current.get("run"):
                     current["run"]["log"].append(text)
-                    del current["run"]["log"][:-400]
+                    del current["run"]["log"][:-260]
                     save_chat(current)
             if time.time() - last_probe > 2.0:
                 last_probe = time.time()
@@ -871,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/api/preflight":
-                self._json(HTTPStatus.OK, preflight())
+                self._json(HTTPStatus.OK, preflight(wait=True))
                 return
             match = re.fullmatch(r"/api/chats/([a-f0-9]{12})", path)
             if match:
@@ -900,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/engine/install":
                 install_engine()
-                self._json(HTTPStatus.OK, preflight())
+                self._json(HTTPStatus.OK, preflight(wait=True))
                 return
             if path == "/api/provider/test":
                 self._test_provider()
@@ -968,6 +1012,9 @@ class Handler(BaseHTTPRequestHandler):
         mode = str(body.get("scan_mode") or "").strip()
         if mode in {"quick", "standard", "deep"}:
             settings["scan_mode"] = mode
+        engine = str(body.get("engine") or "").strip()
+        if engine in {"auto", "host", "local"}:
+            settings["engine"] = engine
         try:
             budget = float(body.get("max_budget"))
             if budget > 0:
@@ -975,7 +1022,10 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             pass
         _write_json(SETTINGS_PATH, settings)
-        self._json(HTTPStatus.OK, {"settings": public_settings(), "preflight": preflight()})
+        self._json(
+            HTTPStatus.OK,
+            {"settings": public_settings(), "preflight": preflight(wait=True)},
+        )
 
     def _test_provider(self) -> None:
         """Send one small request so the user knows the key works."""
@@ -1133,8 +1183,13 @@ class Handler(BaseHTTPRequestHandler):
         ctype, _ = mimetypes.guess_type(str(candidate))
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype or "application/octet-stream")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-cache")
+        if "gzip" in (self.headers.get("Accept-Encoding") or "") and len(body) > 1024:
+            body = gzip.compress(body, 6)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
@@ -1148,6 +1203,10 @@ def main() -> None:
     for folder in (CHATS_DIR, SOURCES_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     prune_empty_chats()
+
+    # Warm the setup checks before the first browser request, so the page opens
+    # with the checks already in place.
+    threading.Thread(target=lambda: preflight(wait=True), name="warmup", daemon=True).start()
 
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     httpd.daemon_threads = True

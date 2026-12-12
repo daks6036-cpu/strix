@@ -461,7 +461,13 @@ def ask_model(model, prompt, api_key, api_base, attempts: int = 4) -> str | None
     return None
 
 
-def ai_review(files: list[Path], root: Path, model: str | None, instruction: str) -> list[dict]:
+def ai_review(
+    files: list[Path],
+    root: Path,
+    model: str | None,
+    instruction: str,
+    progress=None,
+) -> list[dict]:
     if not model:
         log("  no AI provider saved, so the AI review step is skipped")
         return []
@@ -542,6 +548,9 @@ def ai_review(files: list[Path], root: Path, model: str | None, instruction: str
                 )
                 items = parse_json_array(content or "")
             log(f"  {rel} part {index}/{total_parts}: {len(items)} issue(s)")
+            if progress is not None:
+                # Publish at once, so the app shows findings during a long run.
+                progress(found)
             chunk_lines = chunk.count("\n") + 1
             for item in items:
                 severity = str(item.get("severity") or "medium").lower()
@@ -587,6 +596,17 @@ def finalize(reports: list[dict]) -> list[dict]:
         report["id"] = f"vuln-{len(out) + 1:04d}"
         out.append(report)
     return out
+
+
+def publish(run_dir: Path, reports: list[dict]) -> None:
+    """Write the findings found so far. The app reads this file while the run goes."""
+    try:
+        ordered = finalize([dict(report) for report in reports]) if reports else []
+        (run_dir / "vulnerabilities.json").write_text(
+            json.dumps(ordered, indent=2), encoding="utf-8"
+        )
+    except OSError:
+        pass
 
 
 def write_with_strix(run_dir: Path, reports: list[dict], run_record: dict) -> bool:
@@ -698,7 +718,13 @@ def main() -> int:
             log("nothing to scan: the folder holds no readable source files")
         reports.extend(rule_scan(files, root))
         log(f"rule scan finished with {len(reports)} finding(s)")
-        reports.extend(ai_review(files, root, model, args.instruction))
+        publish(run_dir, reports)
+        rule_reports = list(reports)
+
+        def progress(ai_found: list[dict]) -> None:
+            publish(run_dir, rule_reports + ai_found)
+
+        reports.extend(ai_review(files, root, model, args.instruction, progress))
 
     reports = finalize(reports)
     log(f"scan complete: {len(reports)} unique finding(s)")

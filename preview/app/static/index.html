@@ -123,6 +123,15 @@
           <input id="field-budget" type="number" min="1" step="1" value="10" />
         </label>
       </div>
+      <label class="field">
+        <span>Engine</span>
+        <select id="field-engine">
+          <option value="auto">Auto</option>
+          <option value="host">Full agent (host)</option>
+          <option value="local">Fast review (no agent)</option>
+        </select>
+        <small>Fast review reads every file in parts. Use it on very large sources.</small>
+      </label>
       <div class="form-actions">
         <button class="primary" type="submit" id="save-provider">Save provider</button>
         <button class="ghost" type="button" id="test-provider">Test connection</button>
