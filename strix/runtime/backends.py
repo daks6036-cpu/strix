@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,76 @@ logger = logging.getLogger(__name__)
 
 
 SandboxBackend = Callable[..., Awaitable[tuple[Any, Any]]]
+
+
+async def _host_backend(
+    *,
+    image: str,
+    manifest: Manifest,
+    exposed_ports: tuple[int, ...],
+    bind_mounts: list[dict[str, Any]] | None = None,
+) -> tuple[Any, Any]:
+    """Bring up a session that runs on this machine, with no container.
+
+    Uses the SDK's ``UnixLocalSandboxClient``: commands run as the current
+    user inside an isolated temporary workspace, and manifest entries (the
+    uploaded sources) are materialized into it. ``image`` is ignored because
+    there is no container to start. Caido, the browser daemon and the scanner
+    binaries in the sandbox image are not available here, so the caller runs
+    without the proxy and with a smaller tool set.
+    """
+    del image  # no container image on the host
+    from pathlib import Path
+
+    from agents.sandbox.sandboxes.unix_local import (
+        UnixLocalSandboxClient,
+        UnixLocalSandboxClientOptions,
+        UnixLocalSandboxSession,
+    )
+
+    class _HostWorkspaceSession(UnixLocalSandboxSession):
+        """Host session that also accepts the ``/workspace/...`` agent paths.
+
+        The agent and the scan context address files as ``/workspace/<name>``
+        (the container layout). On the host the workspace is a temporary
+        directory, so those paths are mapped onto it instead of being refused.
+        """
+
+        def normalize_path(self, path: Path | str, *, for_write: bool = False) -> Path:
+            target = Path(path)
+            root = Path(self.state.manifest.root).resolve()
+            if target.is_absolute() and root not in target.parents and target.parts[:2] == (
+                "/",
+                "workspace",
+            ):
+                target = Path(*target.parts[2:]) if len(target.parts) > 2 else Path(".")
+            return super().normalize_path(target, for_write=for_write)
+
+        def _prepare_exec_command(
+            self,
+            *command: str | Path,
+            shell: bool | list[str],
+            user: str | Any | None,
+        ) -> list[str]:
+            parts = super()._prepare_exec_command(*command, shell=shell, user=user)
+            root = str(Path(self.state.manifest.root).resolve())
+            return [
+                re.sub(r"/workspace(?=/|$)", root, part)
+                if "/workspace" in part and root not in part
+                else part
+                for part in parts
+            ]
+
+    client = UnixLocalSandboxClient()
+    options = UnixLocalSandboxClientOptions(exposed_ports=exposed_ports)
+    session = await client.create(options=options, manifest=manifest)
+    inner = session._inner  # noqa: SLF001 - swap in the path-mapping session
+    if isinstance(inner, UnixLocalSandboxSession) and not isinstance(
+        inner, _HostWorkspaceSession
+    ):
+        session._inner = _HostWorkspaceSession.from_state(inner.state)  # noqa: SLF001
+    await session.start()
+    return client, session
 
 
 async def _docker_backend(
@@ -53,6 +124,7 @@ async def _docker_backend(
 
 _BACKENDS: dict[str, SandboxBackend] = {
     "docker": _docker_backend,
+    "host": _host_backend,
 }
 
 _BIND_MOUNT_BACKENDS: set[str] = {"docker"}

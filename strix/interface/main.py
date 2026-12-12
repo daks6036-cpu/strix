@@ -483,8 +483,11 @@ def main() -> None:
     if args.resume_picker:
         _pick_run_to_resume(args)
 
-    check_docker_installed()
-    pull_docker_image()
+    # Docker is only needed by the docker runtime backend. The host backend
+    # runs the same agent on this machine, with no container.
+    if load_settings().runtime.backend == "docker":
+        check_docker_installed()
+        pull_docker_image()
     validate_environment()
 
     # Everything below imports the scan engine; do not race the warm-up thread.

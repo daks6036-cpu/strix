@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents.sandbox.entries import BaseEntry, LocalDir
 from agents.sandbox.manifest import Environment, Manifest
+from agents.sandbox.workspace_paths import SandboxPathGrant
 
 from strix.config import load_settings
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
@@ -346,6 +347,11 @@ async def create_or_reuse(
     backend_name = load_settings().runtime.backend
     backend = get_backend(backend_name)
 
+    # Caido runs as a sidecar inside the sandbox image. A backend with no image
+    # (the host backend) has no Caido and no proxy script, so it runs direct.
+    if backend_name != "docker":
+        proxy = False
+
     if backend_supports_bind_mounts(backend_name):
         bind_mounts = build_bind_mounts(local_sources)
         entries: dict[str | Path, BaseEntry] = {}
@@ -359,8 +365,24 @@ async def create_or_reuse(
     # agent-browser CDP daemon's localhost traffic from looping back
     # through Caido.
     container_caido_url = f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+    # With no bind mounts, the sources are uploaded as manifest entries. The
+    # host backend reads them straight from this machine, so each source path
+    # needs an explicit grant outside the sandbox workspace.
+    grants: tuple[SandboxPathGrant, ...] = ()
+    if backend_name != "docker":
+        grants = tuple(
+            SandboxPathGrant(
+                path=str(Path(src.get("source_path") or "").expanduser().resolve()),
+                read_only=bool(src.get("read_only")),
+                description="scan source",
+            )
+            for src in local_sources
+            if src.get("source_path")
+        )
+
     manifest = Manifest(
         entries=entries,
+        extra_path_grants=grants,
         environment=Environment(
             value={
                 "PYTHONUNBUFFERED": "1",
