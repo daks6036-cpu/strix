@@ -1,0 +1,710 @@
+const $ = (sel) => document.querySelector(sel);
+
+const S = {
+  chats: [],
+  chat: null,
+  settings: null,
+  providers: [],
+  preflight: null,
+  provider: null,
+  timer: null,
+  consoleOpen: false,
+  busy: false,
+};
+
+const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
+
+/* ------------------------------------------------------------------- utils */
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const res = await fetch(path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function esc(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function rich(text) {
+  return esc(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function timeAgo(ts) {
+  if (!ts) return "";
+  const diff = Math.max(0, Date.now() / 1000 - ts);
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  return `${Math.floor(diff / 86400)} d ago`;
+}
+
+function elapsed(run) {
+  if (!run || !run.started_at) return "";
+  const end = run.finished_at || Date.now() / 1000;
+  const secs = Math.max(0, Math.round(end - run.started_at));
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
+
+function bytes(n) {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+let toastTimer = null;
+function toast(message, ms = 3200) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
+}
+
+/* ---------------------------------------------------------------- bootstrap */
+
+async function bootstrap() {
+  const data = await api("/api/bootstrap");
+  S.chats = data.chats;
+  S.settings = data.settings;
+  S.providers = data.providers;
+  S.preflight = data.preflight;
+  if (!S.chats.length) {
+    const chat = await api("/api/chats", { method: "POST" });
+    S.chats = [{ id: chat.id, title: chat.title, updated_at: chat.updated_at, status: "idle", files: 0, findings: 0 }];
+    S.chat = chat;
+  } else {
+    await openChat(S.chats[0].id, { silent: true });
+  }
+  renderAll();
+}
+
+async function refreshChats() {
+  const data = await api("/api/bootstrap");
+  S.chats = data.chats;
+  S.settings = data.settings;
+  S.preflight = data.preflight;
+  renderSidebar();
+  renderChecks();
+  renderProviderPill();
+}
+
+/* ------------------------------------------------------------------ render */
+
+function renderAll() {
+  renderSidebar();
+  renderHeader();
+  renderThread();
+  renderChecks();
+  renderProviderPill();
+}
+
+function renderSidebar() {
+  const list = $("#chat-list");
+  list.innerHTML = "";
+  S.chats.forEach((chat, index) => {
+    const item = document.createElement("button");
+    item.className = "chat-item" + (S.chat && chat.id === S.chat.id ? " active" : "");
+    item.style.animationDelay = `${Math.min(index * 25, 300)}ms`;
+    item.innerHTML = `
+      <span class="status ${esc(chat.status || "idle")}"></span>
+      <span class="txt">
+        <b>${esc(chat.title || "New scan")}</b>
+        <small>${timeAgo(chat.updated_at)}${chat.files ? ` · ${chat.files} files` : ""}${
+          chat.findings ? ` · ${chat.findings} findings` : ""
+        }</small>
+      </span>
+      <span class="del" role="button" title="Delete chat">✕</span>`;
+    item.addEventListener("click", (event) => {
+      if (event.target.classList.contains("del")) {
+        event.stopPropagation();
+        removeChat(chat.id);
+        return;
+      }
+      openChat(chat.id);
+      closeSidebarOnMobile();
+    });
+    list.appendChild(item);
+  });
+}
+
+function renderHeader() {
+  const chat = S.chat;
+  $("#chat-title").textContent = chat ? chat.title || "New scan" : "New scan";
+  const bits = [];
+  if (chat && chat.target) bits.push(`<span>${esc(chat.target)}</span>`);
+  if (chat && chat.source && chat.source.files) {
+    bits.push(`<span>${chat.source.files} files · ${bytes(chat.source.bytes)}</span>`);
+  }
+  const route = S.settings && S.settings.active ? S.settings.providers[S.settings.active] : null;
+  if (route) bits.push(`<span>${esc(route.model)}</span>`);
+  if (S.settings) {
+    const mode = S.preflight && S.preflight.mode;
+    const label = mode === "local" ? "local engine" : mode === "host" ? "host engine" : `${S.settings.scan_mode} mode`;
+    bits.push(`<span>${esc(label)}</span>`);
+  }
+  const hint = $("#hintline");
+  if (hint && S.preflight) {
+    hint.textContent = {
+      local: "This machine has no Docker, so scans use the local engine and write Strix run files. Test only systems you are allowed to test.",
+      host: "This machine has no Docker, so the full agent runs on the host in its own workspace. Test only systems you are allowed to test.",
+      sandbox: "Scans use the Docker sandbox and your AI provider. Test only systems you are allowed to test.",
+    }[S.preflight.mode] || "Test only systems you are allowed to test.";
+  }
+  $("#chat-meta").innerHTML = bits.join("");
+  const running = chat && chat.run && chat.run.status === "running";
+  $("#btn-stop").hidden = !running;
+  $("#btn-send").disabled = !!running || S.busy;
+  if (document.activeElement !== $("#target")) {
+    $("#target").value = (chat && chat.target) || "";
+  }
+  const chip = $("#source-chip");
+  if (chat && chat.source && chat.source.files) {
+    chip.hidden = false;
+    chip.textContent = `${chat.source.files} file(s) ready`;
+  } else {
+    chip.hidden = true;
+  }
+}
+
+function renderChecks() {
+  const box = $("#checks");
+  box.innerHTML = "";
+  if (!S.preflight) return;
+  S.preflight.checks.forEach((check) => {
+    const row = document.createElement("div");
+    row.className =
+      "check " + (check.ok ? "ok" : check.required === false ? "warn" : "bad");
+    row.innerHTML = `<span class="dot"></span><b>${esc(check.label)}</b>`;
+    if (!check.ok && check.action === "install") {
+      const btn = document.createElement("button");
+      btn.textContent = S.preflight.engine_setup && S.preflight.engine_setup.status === "running"
+        ? "Installing…"
+        : "Install";
+      btn.addEventListener("click", installEngine);
+      row.appendChild(btn);
+    }
+    if (!check.ok && check.action === "provider") {
+      const btn = document.createElement("button");
+      btn.textContent = "Set up";
+      btn.addEventListener("click", openDrawer);
+      row.appendChild(btn);
+    }
+    row.title = check.detail || "";
+    box.appendChild(row);
+  });
+}
+
+function renderProviderPill() {
+  const dot = $("#provider-dot");
+  const text = $("#provider-text");
+  const active = S.settings && S.settings.active;
+  const saved = S.settings && S.settings.providers[active];
+  if (active && saved) {
+    const provider = S.providers.find((p) => p.id === active);
+    dot.classList.add("ok");
+    text.textContent = `${provider ? provider.name : active} · ${saved.model}`;
+  } else {
+    dot.classList.remove("ok");
+    text.textContent = "No provider set up";
+  }
+}
+
+function findingCard(finding) {
+  const sev = (finding.severity || "info").toLowerCase();
+  return `<div class="finding">
+    <span class="sev ${esc(sev)}">${esc(sev)}</span>
+    <span class="f-text">
+      <b>${esc(finding.title)}</b>
+      <small>${finding.endpoint ? esc(finding.endpoint) : ""}${
+        finding.cvss ? ` · CVSS ${esc(finding.cvss)}` : ""
+      }</small>
+    </span>
+  </div>`;
+}
+
+function runCard(chat) {
+  const run = chat.run;
+  if (!run) return "";
+  const status = run.status || "running";
+  const findings = (chat.findings || [])
+    .slice()
+    .sort((a, b) => SEV_ORDER.indexOf((a.severity || "").toLowerCase()) - SEV_ORDER.indexOf((b.severity || "").toLowerCase()));
+  const log = (run.log || []).slice(-160);
+  return `<div class="run-card">
+    <div class="run-head">
+      <span class="label">Pentest run</span>
+      <span class="pill ${esc(status)}"><span class="d"></span>${esc(status)}</span>
+      <span class="spacer"></span>
+      <span class="meta"><span>${elapsed(run)}</span></span>
+    </div>
+    ${status === "running" ? '<div class="progress"><i></i></div>' : ""}
+    <div class="run-body">
+      <div class="run-grid">
+        <div><small>Model</small><b>${esc(run.model || "—")}</b></div>
+        <div><small>Engine</small><b>${esc(run.engine || "Docker sandbox")}</b></div>
+        <div><small>Mode</small><b>${esc(run.mode || "quick")}</b></div>
+        <div><small>Target</small><b>${esc(run.target || "—")}</b></div>
+        <div><small>Findings</small><b>${findings.length}</b></div>
+      </div>
+      ${run.hint ? `<div class="hint-box">${esc(run.hint)}</div>` : ""}
+      ${findings.length ? `<div class="findings">${findings.map(findingCard).join("")}</div>` : ""}
+    </div>
+    <details class="console" ${S.consoleOpen || status === "running" ? "open" : ""} id="console">
+      <summary>Engine output${run.run_name ? ` · ${esc(run.run_name)}` : ""}</summary>
+      <div class="console-log">${
+        log.length
+          ? log.map((line) => `<div>${esc(line)}</div>`).join("")
+          : "<div>Waiting for the engine…</div>"
+      }</div>
+    </details>
+  </div>`;
+}
+
+function renderThread() {
+  const thread = $("#thread");
+  const chat = S.chat;
+  S.consoleOpen = !!document.querySelector("details.console")?.open;
+  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140;
+  thread.innerHTML = "";
+
+  if (!chat) return;
+
+  const messages = chat.messages || [];
+  const hasUser = messages.some((message) => message.role === "user");
+  if (!hasUser && !chat.run) {
+    const hero = document.createElement("div");
+    hero.className = "hero";
+    hero.innerHTML = `
+      <div class="radar"><i></i><i></i><i></i><b></b></div>
+      <h2>Point Strix at <em>your code</em> or your live app.</h2>
+      <p>Drop a source archive, or type a URL, domain or IP. Then tell Strix what to look for.
+         It plans, tests and writes a report with proof for each finding.</p>
+      <div class="dropzone" id="dropzone">
+        <strong>Drop a zip, tar.gz or single file here</strong>
+        <span>or click to choose. The files stay on this machine.</span>
+      </div>
+      <div class="examples">
+        <button data-fill="Find injection and authentication bugs. Prove each one.">Injection and auth</button>
+        <button data-fill="Review this source for broken access control and secret leaks.">Access control</button>
+        <button data-fill="Test the API for IDOR and missing authorization.">API / IDOR</button>
+        <button data-fill="Run a quick OWASP Top 10 pass and rank what you find.">OWASP Top 10</button>
+      </div>`;
+    thread.appendChild(hero);
+    const zone = hero.querySelector("#dropzone");
+    zone.addEventListener("click", () => $("#file-input").click());
+    zone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      zone.classList.add("over");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+    zone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      zone.classList.remove("over");
+      uploadFiles(event.dataTransfer.files);
+    });
+    hero.querySelectorAll("[data-fill]").forEach((button) => {
+      button.addEventListener("click", () => {
+        $("#prompt").value = button.dataset.fill;
+        $("#prompt").focus();
+      });
+    });
+  }
+
+  messages.forEach((message, index) => {
+    const wrap = document.createElement("div");
+    wrap.className = `msg ${message.role}`;
+    wrap.style.animationDelay = `${Math.min(index * 35, 260)}ms`;
+    if (message.role === "system") {
+      wrap.innerHTML = `<div class="bubble">${rich(message.text)}</div>`;
+    } else if (message.role === "user") {
+      wrap.innerHTML = `<div class="avatar">▸</div><div class="bubble">${rich(message.text)}</div>`;
+    } else {
+      wrap.innerHTML = `<div class="avatar">◈</div><div class="bubble">${rich(message.text)}</div>`;
+    }
+    thread.appendChild(wrap);
+  });
+
+  if (chat.run) {
+    const holder = document.createElement("div");
+    holder.innerHTML = runCard(chat);
+    thread.appendChild(holder.firstElementChild);
+    const consoleEl = thread.querySelector("details.console");
+    if (consoleEl) {
+      const logEl = consoleEl.querySelector(".console-log");
+      logEl.scrollTop = logEl.scrollHeight;
+      consoleEl.addEventListener("toggle", () => {
+        S.consoleOpen = consoleEl.open;
+      });
+    }
+  }
+  if (nearBottom) thread.scrollTop = thread.scrollHeight;
+  renderHeader();
+}
+
+/* ------------------------------------------------------------------- actions */
+
+async function openChat(id, opts = {}) {
+  const chat = await api(`/api/chats/${id}`);
+  S.chat = chat;
+  if (!opts.silent) {
+    renderAll();
+    startPolling(chat);
+  } else {
+    renderThread();
+  }
+}
+
+async function newChat() {
+  const chat = await api("/api/chats", { method: "POST" });
+  S.chats.unshift({ id: chat.id, title: chat.title, updated_at: chat.updated_at, status: "idle", files: 0, findings: 0 });
+  S.chat = chat;
+  renderAll();
+  $("#prompt").focus();
+  closeDrawer();
+}
+
+async function removeChat(id) {
+  if (!confirm("Delete this chat and its uploaded source?")) return;
+  const data = await api(`/api/chats/${id}`, { method: "DELETE" });
+  S.chats = data.chats;
+  if (S.chat && S.chat.id === id) {
+    S.chat = null;
+    if (S.chats.length) await openChat(S.chats[0].id);
+    else await newChat();
+  }
+  renderAll();
+}
+
+async function installEngine() {
+  toast("Installing the engine. This can take a minute.");
+  try {
+    S.preflight = await api("/api/engine/install", { method: "POST" });
+    renderChecks();
+    const poll = setInterval(async () => {
+      S.preflight = await api("/api/preflight");
+      renderChecks();
+      if (S.preflight.engine_setup.status !== "running") {
+        clearInterval(poll);
+        toast(
+          S.preflight.engine_setup.status === "done"
+            ? "Engine installed."
+            : "Install failed. See the engine output."
+        );
+      }
+    }, 2500);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function sendMessage() {
+  const prompt = $("#prompt");
+  const text = prompt.value.trim();
+  if (!text || S.busy) return;
+  if (!S.chat) await newChat();
+  S.busy = true;
+  $("#btn-send").disabled = true;
+  $("#btn-send").classList.add("loading");
+  const target = $("#target").value.trim();
+  try {
+    const chat = await api(`/api/chats/${S.chat.id}/message`, {
+      method: "POST",
+      body: JSON.stringify({ text, target }),
+    });
+    S.chat = chat;
+    prompt.value = "";
+    prompt.style.height = "auto";
+    renderThread();
+    renderSidebar();
+    startPolling(chat);
+    await refreshChats();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    S.busy = false;
+    $("#btn-send").classList.remove("loading");
+    renderHeader();
+  }
+}
+
+async function uploadFiles(fileList) {
+  if (!fileList || !fileList.length) return;
+  if (!S.chat) await newChat();
+  for (const file of fileList) {
+    toast(`Adding ${file.name}…`, 4000);
+    try {
+      const res = await fetch(`/api/chats/${S.chat.id}/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      S.chat = data;
+    } catch (error) {
+      toast(`${file.name}: ${error.message}`, 5000);
+    }
+  }
+  renderAll();
+  await refreshChats();
+  if (S.chat && S.chat.source && S.chat.source.files) {
+    toast(`${S.chat.source.files} file(s) in the workspace.`);
+  }
+}
+
+async function stopScan() {
+  if (!S.chat) return;
+  await api(`/api/chats/${S.chat.id}/stop`, { method: "POST" });
+  await openChat(S.chat.id);
+  await refreshChats();
+}
+
+function startPolling(chat) {
+  clearInterval(S.timer);
+  if (!chat || !chat.run || chat.run.status !== "running") return;
+  S.timer = setInterval(async () => {
+    if (!S.chat) return;
+    try {
+      const fresh = await api(`/api/chats/${S.chat.id}`);
+      const running = fresh.run && fresh.run.status === "running";
+      S.chat = fresh;
+      renderThread();
+      renderSidebar();
+      if (!running) {
+        clearInterval(S.timer);
+        await refreshChats();
+      }
+    } catch (error) {
+      /* keep polling on a blip */
+    }
+  }, 1600);
+}
+
+/* -------------------------------------------------------------------- drawer */
+
+function openDrawer() {
+  renderProviderGrid();
+  selectProvider(S.settings && S.settings.active ? S.settings.active : "openrouter");
+  $("#drawer").hidden = false;
+  $("#drawer").setAttribute("aria-hidden", "false");
+  $("#scrim").hidden = false;
+}
+
+function closeDrawer() {
+  $("#drawer").hidden = true;
+  $("#drawer").setAttribute("aria-hidden", "true");
+  $("#scrim").hidden = true;
+}
+
+function renderProviderGrid() {
+  const grid = $("#provider-grid");
+  grid.innerHTML = "";
+  S.providers.forEach((provider) => {
+    const saved = S.settings && S.settings.providers[provider.id];
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "provider-card" + (S.provider === provider.id ? " sel" : "");
+    card.dataset.id = provider.id;
+    card.innerHTML = `
+      ${saved ? '<span class="saved"></span>' : ""}
+      <b>${esc(provider.name)}</b>
+      <small>${provider.kind === "local" ? "local" : "cloud"}</small>`;
+    card.addEventListener("click", () => selectProvider(provider.id));
+    grid.appendChild(card);
+  });
+}
+
+function selectProvider(id) {
+  const provider = S.providers.find((p) => p.id === id) || S.providers[0];
+  if (!provider) return;
+  S.provider = provider.id;
+  document.querySelectorAll(".provider-card").forEach((card) => {
+    card.classList.toggle("sel", card.dataset.id === provider.id);
+  });
+  const saved = (S.settings && S.settings.providers[provider.id]) || {};
+  $("#form-title").textContent = provider.name;
+  const tag = $("#form-tag");
+  tag.textContent = provider.kind === "local" ? "local" : "cloud";
+  tag.className = "tag" + (provider.kind === "local" ? " local" : "");
+
+  const model = $("#field-model");
+  model.value = saved.model || provider.default_model;
+  model.placeholder = provider.default_model;
+  $("#model-hint").textContent = provider.prefix
+    ? `Strix model id: ${provider.prefix}${saved.model || provider.default_model}`
+    : "Type the full LiteLLM model id.";
+
+  const keyWrap = $("#field-key-wrap");
+  keyWrap.hidden = !provider.needs_key;
+  if (provider.needs_key) {
+    const key = $("#field-key");
+    key.value = "";
+    key.placeholder = saved.has_key ? "A key is saved. Type a new one to replace it." : "Paste the key";
+    $("#key-hint").textContent = "The key stays on this machine. Use Test connection to check it.";
+  }
+
+  const baseWrap = $("#field-base-wrap");
+  baseWrap.hidden = !provider.needs_base;
+  if (provider.needs_base) {
+    $("#field-base").value = saved.api_base || "";
+    $("#field-base").placeholder = provider.base_hint || "http://localhost:11434";
+    $("#base-hint").textContent = provider.note || "";
+  }
+
+  $("#field-mode").value = (S.settings && S.settings.scan_mode) || "quick";
+  $("#field-budget").value = (S.settings && S.settings.max_budget) || 10;
+  const note = $("#form-note");
+  note.className = "form-note";
+  note.textContent = provider.note || "";
+}
+
+async function testProvider() {
+  if (!S.provider) return;
+  const note = $("#form-note");
+  note.className = "form-note";
+  note.textContent = "Sending one small request…";
+  try {
+    const data = await api("/api/provider/test", {
+      method: "POST",
+      body: JSON.stringify({
+        provider: S.provider,
+        model: $("#field-model").value.trim(),
+        api_key: $("#field-key").value,
+        api_base: $("#field-base").value.trim(),
+      }),
+    });
+    note.className = "form-note " + (data.ok ? "ok" : "err");
+    note.textContent = data.detail;
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+async function saveProvider(event) {
+  event.preventDefault();
+  if (!S.provider) return;
+  const note = $("#form-note");
+  note.className = "form-note";
+  note.textContent = "Saving…";
+  try {
+    const data = await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        provider: S.provider,
+        model: $("#field-model").value.trim(),
+        api_key: $("#field-key").value,
+        api_base: $("#field-base").value.trim(),
+        scan_mode: $("#field-mode").value,
+        max_budget: Number($("#field-budget").value),
+      }),
+    });
+    S.settings = data.settings;
+    S.preflight = data.preflight;
+    renderProviderGrid();
+    selectProvider(S.provider);
+    note.className = "form-note ok";
+    note.textContent = "Saved. This provider is active.";
+    renderChecks();
+    renderProviderPill();
+    renderHeader();
+    toast("Provider saved.");
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+/* --------------------------------------------------------------- responsive */
+
+function closeSidebarOnMobile() {
+  if (window.innerWidth <= 860) document.querySelector(".sidebar").classList.remove("open");
+}
+
+/* ---------------------------------------------------------------------- init */
+
+function wire() {
+  $("#new-chat").addEventListener("click", newChat);
+  $("#menu-btn").addEventListener("click", () => {
+    if (window.innerWidth <= 860) {
+      document.querySelector(".sidebar").classList.toggle("open");
+      return;
+    }
+    const shell = document.querySelector(".shell");
+    const hidden = shell.classList.toggle("collapsed");
+    localStorage.setItem("strix.sidebar", hidden ? "hidden" : "shown");
+  });
+  $("#test-provider").addEventListener("click", testProvider);
+  $("#btn-settings").addEventListener("click", openDrawer);
+  $("#provider-pill").addEventListener("click", openDrawer);
+  $("#drawer-close").addEventListener("click", closeDrawer);
+  $("#scrim").addEventListener("click", closeDrawer);
+  $("#provider-form").addEventListener("submit", saveProvider);
+  $("#btn-send").addEventListener("click", sendMessage);
+  $("#btn-stop").addEventListener("click", stopScan);
+  $("#btn-attach").addEventListener("click", () => $("#file-input").click());
+  $("#btn-files").addEventListener("click", () => $("#file-input").click());
+  $("#file-input").addEventListener("change", (event) => {
+    uploadFiles(event.target.files);
+    event.target.value = "";
+  });
+  $("#prompt").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendMessage();
+    }
+  });
+  $("#prompt").addEventListener("input", (event) => {
+    const el = event.target;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+  });
+  $("#target").addEventListener("change", async (event) => {
+    if (!S.chat) return;
+    const value = event.target.value.trim();
+    try {
+      S.chat = await api(`/api/chats/${S.chat.id}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ target: value }),
+      });
+      renderHeader();
+    } catch (error) {
+      toast(error.message);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeDrawer();
+    if ((event.metaKey || event.ctrlKey) && event.key === "k") {
+      event.preventDefault();
+      $("#prompt").focus();
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 860) document.querySelector(".sidebar").classList.remove("open");
+  });
+  document.querySelector(".brand").addEventListener("click", () => {
+    if (window.innerWidth <= 860) document.querySelector(".sidebar").classList.toggle("open");
+  });
+}
+
+wire();
+if (localStorage.getItem("strix.sidebar") === "hidden") {
+  document.querySelector(".shell").classList.add("collapsed");
+}
+bootstrap().catch((error) => {
+  document.body.innerHTML = `<pre style="padding:24px;color:#ff8a95">Could not load the app: ${esc(
+    error.message
+  )}</pre>`;
+});

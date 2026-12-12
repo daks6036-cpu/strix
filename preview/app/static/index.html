@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Strix — security chat</title>
+<link rel="stylesheet" href="/styles.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🛡️</text></svg>" />
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+<div class="grid-overlay" aria-hidden="true"></div>
+
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <span class="ring r1"></span><span class="ring r2"></span><span class="sweep"></span>
+        <span class="dot"></span>
+      </div>
+      <div class="brand-text">
+        <strong>Strix</strong>
+        <small>security chat</small>
+      </div>
+    </div>
+
+    <button class="new-chat" id="new-chat">
+      <span class="plus">+</span> New scan
+    </button>
+
+    <div class="side-label">Past chats</div>
+    <nav class="chat-list" id="chat-list" aria-live="polite"></nav>
+
+    <div class="side-foot">
+      <button class="provider-pill" id="provider-pill">
+        <span class="pdot" id="provider-dot"></span>
+        <span class="ptext" id="provider-text">No provider</span>
+        <span class="chev">›</span>
+      </button>
+      <div class="checks" id="checks"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menu-btn" aria-label="Show or hide the sidebar" title="Show or hide the sidebar">☰</button>
+      <div class="title-wrap">
+        <h1 id="chat-title">New scan</h1>
+        <div class="meta" id="chat-meta"></div>
+      </div>
+      <div class="top-actions">
+        <button class="ghost" id="btn-files">Add source</button>
+        <button class="ghost" id="btn-settings">AI provider</button>
+        <button class="ghost danger" id="btn-stop" hidden>Stop scan</button>
+      </div>
+    </header>
+
+    <section class="thread" id="thread"></section>
+
+    <footer class="composer" id="composer">
+      <div class="scope">
+        <button class="attach" id="btn-attach" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M16.5 6.5v9a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Source
+        </button>
+        <input id="target" class="target" placeholder="Target: URL, domain, IP or folder" autocomplete="off" spellcheck="false" />
+        <span class="chip" id="source-chip" hidden></span>
+      </div>
+      <div class="input-row">
+        <textarea id="prompt" rows="1" placeholder="Tell Strix what to test. For example: find authentication and injection bugs."></textarea>
+        <button class="send" id="btn-send" aria-label="Send">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h13M11 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <p class="hintline" id="hintline">Scans run without Docker. Test only systems you are allowed to test.</p>
+    </footer>
+  </main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-hidden="true">
+  <div class="drawer-head">
+    <div>
+      <h2>AI provider</h2>
+      <p>Keys stay on this machine. They are used only to start the engine.</p>
+    </div>
+    <button class="icon-btn" id="drawer-close" aria-label="Close">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="side-label">Pick a provider</div>
+    <div class="provider-grid" id="provider-grid"></div>
+    <form class="provider-form" id="provider-form">
+      <div class="form-head">
+        <strong id="form-title">Provider</strong>
+        <span class="tag" id="form-tag">cloud</span>
+      </div>
+      <label class="field">
+        <span>Model</span>
+        <input id="field-model" autocomplete="off" spellcheck="false" />
+        <small id="model-hint"></small>
+      </label>
+      <label class="field" id="field-key-wrap">
+        <span>API key</span>
+        <input id="field-key" type="password" autocomplete="off" placeholder="Paste the key" />
+        <small id="key-hint"></small>
+      </label>
+      <label class="field" id="field-base-wrap" hidden>
+        <span>Base URL</span>
+        <input id="field-base" autocomplete="off" spellcheck="false" />
+        <small id="base-hint"></small>
+      </label>
+      <div class="form-row">
+        <label class="field">
+          <span>Scan mode</span>
+          <select id="field-mode">
+            <option value="quick">quick</option>
+            <option value="standard">standard</option>
+            <option value="deep">deep</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Budget (USD)</span>
+          <input id="field-budget" type="number" min="1" step="1" value="10" />
+        </label>
+      </div>
+      <div class="form-actions">
+        <button class="primary" type="submit" id="save-provider">Save provider</button>
+        <button class="ghost" type="button" id="test-provider">Test connection</button>
+      </div>
+      <p class="form-note" id="form-note"></p>
+    </form>
+  </div>
+</aside>
+
+<input type="file" id="file-input" multiple hidden />
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
