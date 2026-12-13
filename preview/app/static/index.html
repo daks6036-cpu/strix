@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Strix — security chat</title>
 <link rel="stylesheet" href="/styles.css" />
+<link rel="preload" as="script" href="/app.js" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🛡️</text></svg>" />
 </head>
 <body>
@@ -49,7 +50,7 @@
         <div class="meta" id="chat-meta"></div>
       </div>
       <div class="top-actions">
-        <button class="ghost" id="btn-files">Add source</button>
+        <label class="ghost pick" id="btn-files" for="file-input" role="button" tabindex="0">Add source</label>
         <button class="ghost" id="btn-settings">AI provider</button>
         <button class="ghost danger" id="btn-stop" hidden>Stop scan</button>
       </div>
@@ -59,10 +60,10 @@
 
     <footer class="composer" id="composer">
       <div class="scope">
-        <button class="attach" id="btn-attach" type="button">
+        <label class="attach pick" id="btn-attach" for="file-input" role="button" tabindex="0">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M16.5 6.5v9a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           Source
-        </button>
+        </label>
         <input id="target" class="target" placeholder="Target: URL, domain, IP or folder" autocomplete="off" spellcheck="false" />
         <span class="chip" id="source-chip" hidden></span>
       </div>
@@ -148,9 +149,9 @@
   </div>
 </div>
 
-<input type="file" id="file-input" multiple hidden />
+<input type="file" id="file-input" class="visually-hidden" multiple tabindex="-1" />
 <div class="toast" id="toast" hidden></div>
 
-<script src="/app.js"></script>
+<script src="/app.js" defer></script>
 </body>
 </html>

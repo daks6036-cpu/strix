@@ -423,7 +423,7 @@ function renderThread() {
       event.stopPropagation();
       zone.classList.remove("over");
       showDropOverlay(false);
-      uploadFiles(event.dataTransfer.files);
+      uploadFiles(event.dataTransfer && event.dataTransfer.files);
     });
     hero.querySelectorAll("[data-fill]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -567,10 +567,18 @@ async function sendMessage() {
 }
 
 async function uploadFiles(fileList) {
-  if (!fileList || !fileList.length) return;
+  /* A FileList from an input or a DataTransfer is live: it becomes empty when
+   * the input resets or the drop event returns. Copy it before the first
+   * await, or the upload below sends nothing. */
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
   if (!S.chat) await newChat();
+  if (!S.chat) {
+    toast("Could not start a scan. Reload the page and try again.", 5000);
+    return;
+  }
   let added = 0;
-  for (const file of fileList) {
+  for (const file of files) {
     toast(`Adding ${file.name}…`, 4000);
     try {
       const res = await fetch(`/api/chats/${S.chat.id}/upload`, {
@@ -635,8 +643,7 @@ function wireDrop() {
     event.preventDefault();
     dragDepth = 0;
     showDropOverlay(false);
-    const files = event.dataTransfer && event.dataTransfer.files;
-    if (files && files.length) uploadFiles(files);
+    uploadFiles(event.dataTransfer && event.dataTransfer.files);
   });
   // A drop that ends on the address bar or outside the window leaves the
   // overlay on, so clear it when the window loses focus.
@@ -879,8 +886,16 @@ function wire() {
   $("#provider-form").addEventListener("submit", saveProvider);
   $("#btn-send").addEventListener("click", sendMessage);
   $("#btn-stop").addEventListener("click", stopScan);
-  $("#btn-attach").addEventListener("click", () => $("#file-input").click());
-  $("#btn-files").addEventListener("click", () => $("#file-input").click());
+  /* The two source buttons are labels for #file-input, so the browser opens
+   * the picker itself. This only adds the keyboard path. */
+  ["#btn-files", "#btn-attach"].forEach((sel) => {
+    $(sel).addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        $("#file-input").click();
+      }
+    });
+  });
   $("#file-input").addEventListener("change", (event) => {
     uploadFiles(event.target.files);
     event.target.value = "";

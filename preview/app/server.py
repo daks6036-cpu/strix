@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import mimetypes
 import os
@@ -883,6 +884,12 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(int(status))
         self.send_header("Content-Type", "application/json")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # A big chat with many findings is sent many times while a scan runs.
+        if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            body = gzip.compress(body, 6)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -1182,9 +1189,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = candidate.read_bytes()
         ctype, _ = mimetypes.guess_type(str(candidate))
+        # Answer 304 for a repeat visit, so a second load sends no body at all.
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")
         if "gzip" in (self.headers.get("Accept-Encoding") or "") and len(body) > 1024:
             body = gzip.compress(body, 6)
