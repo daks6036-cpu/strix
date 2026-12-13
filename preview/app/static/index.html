@@ -4,24 +4,22 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Strix — security chat</title>
+<meta name="color-scheme" content="light" />
 <link rel="stylesheet" href="/styles.css" />
 <link rel="preload" as="script" href="/app.js" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🛡️</text></svg>" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111a24'/><path d='M16 7l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9v-6z' fill='none' stroke='%23ff5a3c' stroke-width='2'/></svg>" />
 </head>
 <body>
-<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
-<div class="grid-overlay" aria-hidden="true"></div>
 
 <div class="shell">
   <aside class="sidebar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">
-        <span class="ring r1"></span><span class="ring r2"></span><span class="sweep"></span>
-        <span class="dot"></span>
-      </div>
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l7 3v6.2c0 4.1-3 7.3-7 8.8-4-1.5-7-4.7-7-8.8V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.7 12.2l2.2 2.2 4.4-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
       <div class="brand-text">
         <strong>Strix</strong>
-        <small>security chat</small>
+        <small>AI white hat</small>
       </div>
     </div>
 
@@ -50,7 +48,18 @@
         <div class="meta" id="chat-meta"></div>
       </div>
       <div class="top-actions">
-        <label class="ghost pick" id="btn-files" for="file-input" role="button" tabindex="0">Add source</label>
+        <label class="act act-file" for="file-input" role="button" tabindex="0" title="Add one or more files, or a zip">
+          <span class="act-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v6h6M12 12v6M9.5 15.5L12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="act-txt"><b>Add file</b><small>zip · tar · single</small></span>
+        </label>
+        <label class="act act-src" for="folder-input" role="button" tabindex="0" title="Add a whole source folder">
+          <span class="act-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10.5v5M9.8 12.7L12 10.5l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="act-txt"><b>Add source</b><small>whole folder</small></span>
+        </label>
         <button class="ghost" id="btn-settings">AI provider</button>
         <button class="ghost danger" id="btn-stop" hidden>Stop scan</button>
       </div>
@@ -60,9 +69,11 @@
 
     <footer class="composer" id="composer">
       <div class="scope">
-        <label class="attach pick" id="btn-attach" for="file-input" role="button" tabindex="0">
-          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M16.5 6.5v9a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          Source
+        <label class="mini pick" for="file-input" role="button" tabindex="0" title="Add a file or a zip">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v6h6M12 12v6M9.5 15.5L12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </label>
+        <label class="mini pick" for="folder-input" role="button" tabindex="0" title="Add a source folder">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
         </label>
         <input id="target" class="target" placeholder="Target: URL, domain, IP or folder" autocomplete="off" spellcheck="false" />
         <span class="chip" id="source-chip" hidden></span>
@@ -150,6 +161,7 @@
 </div>
 
 <input type="file" id="file-input" class="visually-hidden" multiple tabindex="-1" />
+<input type="file" id="folder-input" class="visually-hidden" webkitdirectory directory multiple tabindex="-1" />
 <div class="toast" id="toast" hidden></div>
 
 <script src="/app.js" defer></script>

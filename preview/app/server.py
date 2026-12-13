@@ -49,8 +49,10 @@ SOURCES_DIR = DATA_DIR / "sources"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 RUNS_DIR = ROOT / "strix_runs"
 
-MAX_UPLOAD = 60 * 1024 * 1024
-MAX_UNPACKED_FILES = 8000
+MAX_UPLOAD = 8 * 1024 * 1024 * 1024  # 8 GiB per file
+MAX_UNPACKED_FILES = 300_000
+MAX_UNPACKED_BYTES = 16 * 1024 * 1024 * 1024  # stop a zip bomb at 16 GiB
+UPLOAD_CHUNK = 1024 * 1024
 SKIP_PARTS = {".git", "node_modules", "__MACOSX", ".venv", "venv", "dist", "build", ".next"}
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -279,6 +281,7 @@ def new_chat(title: str = "New scan") -> dict:
         "messages": [],
         "run": None,
         "findings": [],
+        "fixes": [],
     }
     save_chat(chat)
     return chat
@@ -287,91 +290,115 @@ def new_chat(title: str = "New scan") -> dict:
 # ------------------------------------------------------------------- uploads
 
 
-def _safe_members(names_and_sizes, dest: Path) -> list[tuple[str, int]]:
-    out = []
-    root = dest.resolve()
-    for name, size in names_and_sizes:
-        clean = name.replace("\\", "/").lstrip("/")
-        if not clean or clean.endswith("/"):
-            continue
-        parts = [p for p in clean.split("/") if p not in {"", "."}]
-        if any(p == ".." for p in parts):
-            continue
-        if any(p in SKIP_PARTS for p in parts):
-            continue
-        if len(parts) > 40 or size > 25 * 1024 * 1024:
-            continue
-        target = (root / Path(*parts)).resolve()
-        if root != target and root not in target.parents:
-            continue
-        out.append(("/".join(parts), size))
-    return out
+def _safe_rel(name: str) -> str | None:
+    """A safe path inside the workspace, or None when the name is not safe."""
+    clean = unquote(name or "").replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p not in {"", "."}]
+    if not parts or any(p == ".." for p in parts):
+        return None
+    if any(p in SKIP_PARTS for p in parts):
+        return None
+    return "/".join(parts[:60])
 
 
-def extract_upload(path: Path, dest: Path, name: str | None = None) -> None:
+def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
+    """Unpack an upload into the chat workspace.
+
+    Returns the number of files and bytes written, so the caller can update the
+    counters without a second walk of a very large tree.
+    """
     dest.mkdir(parents=True, exist_ok=True)
+    written = 0
+    total = 0
+    names: list[str] = []
+
+    def take(name: str, size: int) -> bool:
+        return written < MAX_UNPACKED_FILES and total + size <= MAX_UNPACKED_BYTES
+
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as zf:
-            infos = zf.infolist()
-            allowed = dict(_safe_members([(i.filename, i.file_size) for i in infos], dest))
-            written = 0
-            for info in infos:
-                name = "/".join(
-                    p for p in info.filename.replace("\\", "/").lstrip("/").split("/") if p
-                )
-                if name not in allowed or info.is_dir():
+            for info in zf.infolist():
+                rel = _safe_rel(info.filename)
+                if not rel or info.is_dir() or not take(rel, info.file_size):
                     continue
-                (dest / name).parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as src, (dest / name).open("wb") as out:
-                    shutil.copyfileobj(src, out, 1024 * 512)
+                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, (dest / rel).open("wb") as out:
+                    shutil.copyfileobj(src, out, UPLOAD_CHUNK)
                 written += 1
-                if written >= MAX_UNPACKED_FILES:
-                    break
-        return
+                total += info.file_size
+                if len(names) < 400:
+                    names.append(rel)
+        return {"files": written, "bytes": total, "names": names}
     if tarfile.is_tarfile(path):
         with tarfile.open(path) as tf:
-            members = [m for m in tf.getmembers() if m.isfile()]
-            allowed = dict(_safe_members([(m.name, m.size) for m in members], dest))
-            for member in members[:MAX_UNPACKED_FILES]:
-                name = member.name.replace("\\", "/").lstrip("/")
-                if name not in allowed:
+            for member in tf.getmembers():
+                if not member.isfile():
                     continue
-                (dest / name).parent.mkdir(parents=True, exist_ok=True)
+                rel = _safe_rel(member.name)
+                if not rel or not take(rel, member.size):
+                    continue
                 src = tf.extractfile(member)
                 if src is None:
                     continue
-                with src, (dest / name).open("wb") as out:
-                    shutil.copyfileobj(src, out, 1024 * 512)
-        return
-    keep = name or path.name
-    (dest / keep).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, dest / keep)
+                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+                with src, (dest / rel).open("wb") as out:
+                    shutil.copyfileobj(src, out, UPLOAD_CHUNK)
+                written += 1
+                total += member.size
+                if len(names) < 400:
+                    names.append(rel)
+        return {"files": written, "bytes": total, "names": names}
+    # A plain file. A folder upload keeps its relative path, so the tree stays.
+    rel = _safe_rel(name or path.name) or Path(name or path.name).name
+    (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), dest / rel)
+    return {"files": 1, "bytes": (dest / rel).stat().st_size, "names": [rel]}
 
 
 def refresh_source(chat: dict) -> None:
+    """Add the files of one upload to the chat counters, with no second walk."""
     dest = SOURCES_DIR / chat["id"]
-    files: list[str] = []
-    total = 0
-    if dest.is_dir():
-        for path in dest.rglob("*"):
-            if path.is_file():
-                total += path.stat().st_size
-                rel = path.relative_to(dest).as_posix()
-                if len(files) < 400:
-                    files.append(rel)
-    chat["source"] = {
-        "path": str(dest.relative_to(ROOT)),
-        "files": len(files),
-        "bytes": total,
-        "names": files[:400],
-        "uploaded_at": time.time(),
-    }
+    source = chat.get("source") or {}
+    files = [str(n) for n in (source.get("names") or [])]
+    try:
+        chat["source"] = {
+            "path": str(dest.relative_to(ROOT)),
+            "files": int(source.get("files") or 0),
+            "bytes": int(source.get("bytes") or 0),
+            "names": files[:400],
+            "uploaded_at": time.time(),
+        }
+    except ValueError:
+        chat["source"] = {"path": str(dest), "files": 0, "bytes": 0, "names": [],
+                          "uploaded_at": time.time()}
     if not chat.get("title") or chat["title"] == "New scan":
         flat = [f for f in files if "/" in f]
         if flat:
             chat["title"] = f"Scan of {flat[0].split('/')[0]}"
         elif files:
             chat["title"] = f"Scan of {files[0]}"
+
+
+def add_source_files(chat: dict, added: dict) -> None:
+    """Merge the result of one unpack into the chat source record."""
+    source = chat.get("source") or {}
+    names = list(source.get("names") or [])
+    for rel in added.get("names") or []:
+        if rel not in names and len(names) < 400:
+            names.append(rel)
+    chat["source"] = {
+        "path": str((SOURCES_DIR / chat["id"]).relative_to(ROOT)),
+        "files": int(source.get("files") or 0) + int(added.get("files") or 0),
+        "bytes": int(source.get("bytes") or 0) + int(added.get("bytes") or 0),
+        "names": names,
+        "uploaded_at": time.time(),
+    }
+    if not chat.get("title") or chat["title"] == "New scan":
+        flat = [f for f in names if "/" in f]
+        if flat:
+            chat["title"] = f"Scan of {flat[0].split('/')[0]}"
+        elif names:
+            chat["title"] = f"Scan of {names[0]}"
 
 
 # ---------------------------------------------------------------- preflight
@@ -604,10 +631,12 @@ def read_findings(run_dir: Path) -> list[dict]:
     data = _read_json(run_dir / "vulnerabilities.json", [])
     if not isinstance(data, list):
         return []
+    fixes = {str((f or {}).get("id")): f for f in read_fixes(run_dir) if isinstance(f, dict)}
     findings = []
     for item in data:
         if not isinstance(item, dict):
             continue
+        fix = fixes.get(str(item.get("id"))) or {}
         findings.append(
             {
                 "id": item.get("id"),
@@ -617,9 +646,19 @@ def read_findings(run_dir: Path) -> list[dict]:
                 "endpoint": item.get("endpoint"),
                 "description": item.get("description") or "",
                 "remediation": item.get("remediation_steps") or "",
+                "fix_status": fix.get("status") or "",
+                "fix_note": fix.get("summary") or "",
+                "fix_diff": fix.get("diff") or "",
             }
         )
     return findings
+
+
+def read_fixes(run_dir: Path) -> list[dict]:
+    data = _read_json(run_dir / "fixes.json", [])
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
 
 
 def run_snapshot() -> set[str]:
@@ -762,6 +801,14 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
     return {"ok": True}
 
 
+def _findings_sig(findings: list[dict]) -> tuple:
+    """A cheap value that changes when a finding or its patch changes."""
+    return tuple(
+        (f.get("id"), f.get("severity"), f.get("fix_status"), len(f.get("fix_diff") or ""))
+        for f in findings
+    )
+
+
 def _probe_run(chat_id: str, before: set[str]) -> None:
     """Find the run directory the engine created and copy its results in."""
     new_dirs = [p for p in run_snapshot() - before if (p and (RUNS_DIR / p).is_dir())]
@@ -778,8 +825,12 @@ def _probe_run(chat_id: str, before: set[str]) -> None:
             chat["run"]["run_name"] = newest.name
             changed = True
         findings = read_findings(newest)
-        if findings and len(findings) != len(chat.get("findings") or []):
+        if findings and _findings_sig(findings) != _findings_sig(chat.get("findings") or []):
             chat["findings"] = findings
+            changed = True
+        fixes = read_fixes(newest)
+        if fixes and len(fixes) != len(chat.get("fixes") or []):
+            chat["fixes"] = fixes
             changed = True
         status = record.get("status")
         if status and chat["run"].get("status") == "running" and status != "running":
@@ -872,6 +923,33 @@ def stop_scan(chat_id: str) -> bool:
 # ---------------------------------------------------------------------- http
 
 
+# Static files change only when a developer edits them, so each one is read
+# and packed once. After that a request is a dict lookup, not a disk read.
+_STATIC_CACHE: dict[str, tuple[tuple[float, int], str, bytes, bytes, str]] = {}
+
+
+def _static_entry(path: Path):
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    stamp = (info.st_mtime, info.st_size)
+    key = str(path)
+    cached = _STATIC_CACHE.get(key)
+    if cached and cached[0] == stamp:
+        return cached[1], cached[2], cached[3], cached[4]
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    ctype, _ = mimetypes.guess_type(str(path))
+    etag = '"' + hashlib.sha1(raw).hexdigest()[:16] + '"'
+    packed = gzip.compress(raw, 6) if len(raw) > 1024 else raw
+    entry = (etag, raw, packed, ctype or "application/octet-stream")
+    _STATIC_CACHE[key] = (stamp, *entry)
+    return entry
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "StrixChat/1.0"
     protocol_version = "HTTP/1.1"
@@ -887,7 +965,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         # A big chat with many findings is sent many times while a scan runs.
         if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
-            body = gzip.compress(body, 6)
+            body = gzip.compress(body, 5)
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
@@ -932,6 +1010,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
                 else:
                     self._json(HTTPStatus.OK, chat)
+                return
+            match = re.fullmatch(r"/api/chats/([a-f0-9]{12})/(fixes\.diff|FIXES\.md|report\.md)", path)
+            if match:
+                self._download(match.group(1), match.group(2))
                 return
             self._static(path)
         except BrokenPipeError:
@@ -1137,42 +1219,74 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.CONFLICT, {"error": "a scan is running"})
             return
         raw_name = self.headers.get("X-Filename") or "upload.bin"
-        name = Path(unquote(raw_name)).name or "upload.bin"
+        full_name = unquote(raw_name)
+        name = Path(full_name).name or "upload.bin"
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "empty upload"})
             return
         if length > MAX_UPLOAD:
-            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "file is larger than 60 MB"})
+            limit = MAX_UPLOAD // (1024**3)
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": f"file is larger than {limit} GB"})
             return
-        data = self.rfile.read(length)
         tmp_dir = DATA_DIR / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         tmp = tmp_dir / f"{chat['id']}-{uuid.uuid4().hex[:8]}-{name}"
-        tmp.write_bytes(data)
-        dest = SOURCES_DIR / chat["id"]
+        # Write the body straight to disk, one part at a time. A multi-GB
+        # upload must never sit in memory, or the app slows for every user.
+        remaining = length
         try:
-            extract_upload(tmp, dest, name)
+            with tmp.open("wb") as out:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(UPLOAD_CHUNK, remaining))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    remaining -= len(chunk)
+            if remaining:
+                raise ValueError(f"the upload stopped {remaining} bytes short")
+            dest = SOURCES_DIR / chat["id"]
+            added = extract_upload(tmp, dest, full_name or name)
         except Exception as exc:  # noqa: BLE001
-            tmp.unlink(missing_ok=True)
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"could not unpack {name}: {exc}"})
             return
-        tmp.unlink(missing_ok=True)
-        refresh_source(chat)
+        finally:
+            tmp.unlink(missing_ok=True)
+        add_source_files(chat, added)
         if not chat.get("target"):
             chat["target"] = chat["source"]["path"]
         source = chat["source"] or {}
+        text = f"Added {name}. The workspace now holds {source.get('files', 0)} file(s)."
+        if int(added.get("files") or 0) == 0:
+            text = f"{name} held no usable file, so nothing was added."
         chat.setdefault("messages", []).append(
-            {
-                "role": "system",
-                "text": f"Added {name}. The workspace now holds {source.get('files', 0)} file(s).",
-                "ts": time.time(),
-            }
+            {"role": "system", "text": text, "ts": time.time()}
         )
         save_chat(chat)
         self._json(HTTPStatus.OK, chat)
 
     # -- static
+    def _download(self, chat_id: str, name: str) -> None:
+        """Send a report or patch file from the run that belongs to this chat."""
+        chat = load_chat(chat_id)
+        if chat is None or not chat.get("run") or not chat["run"].get("run_name"):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
+            return
+        run_dir = RUNS_DIR / str(chat["run"]["run_name"])
+        path = run_dir / name
+        if not path.is_file():
+            self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not in this run"})
+            return
+        body = path.read_text(encoding="utf-8", errors="replace").encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _static(self, path: str) -> None:
         rel = unquote(path).lstrip("/") or "index.html"
         if rel.endswith("/"):
@@ -1187,23 +1301,26 @@ class Handler(BaseHTTPRequestHandler):
         if not candidate.is_file():
             self._json(HTTPStatus.NOT_FOUND, {"error": "not built"})
             return
-        body = candidate.read_bytes()
-        ctype, _ = mimetypes.guess_type(str(candidate))
-        # Answer 304 for a repeat visit, so a second load sends no body at all.
-        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        entry = _static_entry(candidate)
+        if entry is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not readable"})
+            return
+        etag, raw, packed, ctype = entry
+        # Answer 304 on a repeat visit, so a second load sends no body at all.
         if self.headers.get("If-None-Match") == etag:
             self.send_response(HTTPStatus.NOT_MODIFIED)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             return
+        gzip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(raw) > 1024
+        body = packed if gzip_ok else raw
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Type", ctype)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")
-        if "gzip" in (self.headers.get("Accept-Encoding") or "") and len(body) > 1024:
-            body = gzip.compress(body, 6)
+        if gzip_ok:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))

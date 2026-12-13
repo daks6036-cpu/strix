@@ -35,8 +35,8 @@ from pathlib import Path
 
 # A big file must still be read. The rule scan reads the whole file, and the AI
 # review splits it into parts, so nothing is dropped just because it is large.
-MAX_FILE_BYTES = 8_000_000
-MAX_FILES = 2000
+MAX_FILE_BYTES = 200_000_000
+MAX_FILES = 5000
 MAX_FINDINGS = 500
 MAX_PER_RULE = 4
 AI_MAX_FILES = 60
@@ -44,6 +44,14 @@ AI_MAX_CALLS = 200
 AI_CHUNK_CHARS = 12_000
 AI_CHUNK_OVERLAP_CHARS = 1_200
 AI_MAX_CHUNKS_PER_FILE = 20
+
+# The white hat step. Every finding is turned into a patch where that is safe.
+try:  # noqa: PLC0415
+    from fixer import write_fixes as _write_fixes
+
+    FIXER = True
+except Exception:  # noqa: BLE001
+    FIXER = False
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
     ".next", ".nuxt", "coverage", ".mypy_cache", ".pytest_cache", "vendor",
@@ -200,7 +208,8 @@ def read_text(path: Path) -> str:
 
 def finding(title, severity, *, description, remediation, cwe=None, file=None,
             line=None, snippet=None, cvss=None, confidence="high",
-            analysis=None, evidence=None, endpoint=None, source="rule") -> dict:
+            analysis=None, evidence=None, endpoint=None, source="rule",
+            fix_rule=None, proposed=None) -> dict:
     item = {
         "id": "",
         "title": title,
@@ -230,6 +239,10 @@ def finding(title, severity, *, description, remediation, cwe=None, file=None,
         item["endpoint"] = f"{file}:{line}" if line else file
     if endpoint:
         item["endpoint"] = endpoint
+    if fix_rule:
+        item["fix_rule"] = fix_rule
+    if proposed:
+        item["proposed_fix"] = proposed
     return item
 
 
@@ -269,6 +282,7 @@ def rule_scan(files: list[Path], root: Path) -> list[dict]:
                         snippet=snippet,
                         analysis=f"Rule `{rule_id}` matched this line in `{rel}`.",
                         evidence=f"`{snippet}`",
+                        fix_rule=rule_id,
                         cvss={"critical": 9.1, "high": 7.5, "medium": 5.3, "low": 3.1}.get(severity),
                     )
                 )
@@ -371,7 +385,10 @@ REVIEW_PROMPT = """You are a senior application security reviewer. Review the fi
 Return ONLY a JSON array. Each item must have these keys:
 "title", "severity" (critical|high|medium|low|info), "description", "remediation",
 "cwe" (like CWE-89), "line" (number or null), "snippet" (the offending line, max 200 chars),
-"confidence" (high|medium|low).
+"confidence" (high|medium|low), and "fixed_code": the corrected replacement for that one
+line, or null when you cannot write a safe replacement. Keep the same language and style,
+change only what the fix needs, and never invent a library that is not already imported
+without adding its import line as part of fixed_code.
 Report only real, exploitable issues that you can point to in the code. Do not invent
 issues. Do not report style problems. If the file has nothing, return [].
 
@@ -576,6 +593,7 @@ def ai_review(
                         confidence=str(item.get("confidence") or "medium"),
                         analysis=f"The AI review of `{rel}` reported this issue.",
                         source="ai",
+                        proposed=str(item.get("fixed_code") or "")[:2000] or None,
                     )
                 )
     return found
@@ -729,6 +747,18 @@ def main() -> int:
     reports = finalize(reports)
     log(f"scan complete: {len(reports)} unique finding(s)")
 
+    fix_counts = {"findings": len(reports), "patched": 0, "verified": 0, "manual": len(reports)}
+    if reports and FIXER:
+        log("white hat step: writing a patch for each finding that can be fixed safely")
+        try:
+            fix_counts = _write_fixes(run_dir, Path(source), reports)
+            log(
+                f"  {fix_counts['patched']} patch(es) written, {fix_counts['verified']} pass the"
+                f" syntax check, {fix_counts['manual']} need a person"
+            )
+        except Exception as exc:  # noqa: BLE001
+            log(f"  the white hat step failed: {exc}")
+
     run_name = run_dir.name
     run_record = {
         "run_id": run_name,
@@ -744,6 +774,7 @@ def main() -> int:
         "files_scanned": len(files),
         "targets_info": [{"type": "url" if is_url else "local_code", "value": source}],
         "llm_usage": {"requests": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0},
+        "fixes": fix_counts,
     }
     if not write_with_strix(run_dir, reports, run_record):
         write_plain(run_dir, reports, run_record)

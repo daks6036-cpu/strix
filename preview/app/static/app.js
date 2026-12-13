@@ -63,7 +63,24 @@ function bytes(n) {
   if (!n) return "0 B";
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/* A patch is shown as text. Colour the - and + lines, but keep the text. */
+function diffHtml(diff) {
+  return String(diff || "")
+    .split("\n")
+    .slice(0, 40)
+    .map((line) => {
+      if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) {
+        return `<span class="meta">${esc(line)}</span>`;
+      }
+      if (line.startsWith("+")) return `<span class="add">${esc(line)}</span>`;
+      if (line.startsWith("-")) return `<span class="del">${esc(line)}</span>`;
+      return esc(line);
+    })
+    .join("");
 }
 
 let toastTimer = null;
@@ -254,6 +271,15 @@ function findingCard(finding) {
   const parts = [];
   if (finding.description) parts.push(`<p>${rich(finding.description)}</p>`);
   if (finding.remediation) parts.push(`<p class="fix"><b>Fix</b> ${rich(finding.remediation)}</p>`);
+  if (finding.fix_diff) {
+    const state = finding.fix_status === "patched" ? "patch ready" : "check this patch";
+    parts.push(
+      `<div class="patch"><b>Patch</b> <span class="fix-state ${esc(finding.fix_status)}">${esc(state)}</span>` +
+        `<pre>${diffHtml(finding.fix_diff)}</pre></div>`
+    );
+  } else if (finding.fix_note) {
+    parts.push(`<p class="fix"><b>Patch</b> ${rich(finding.fix_note)}</p>`);
+  }
   if (!parts.length) parts.push("<p>No extra detail was written for this finding.</p>");
   return `<details class="finding sev-${esc(sev)}" data-fid="${esc(id)}"${open}>
     <summary>
@@ -359,6 +385,7 @@ function runCard(chat) {
         <div><small>Findings</small><b>${allFindings.length}</b></div>
       </div>
       ${run.hint ? `<div class="hint-box">${esc(run.hint)}</div>` : ""}
+      ${fixBar(chat, allFindings)}
       ${severityMeter(allFindings)}
       ${severityBar(allFindings)}
       ${findings.length ? `<div class="findings">${findings.map(findingCard).join("")}</div>` : ""}
@@ -372,6 +399,20 @@ function runCard(chat) {
           : "<div>Waiting for the engine…</div>"
       }</div>
     </details>
+  </div>`;
+}
+
+function fixBar(chat, findings) {
+  if (!findings.length) return "";
+  const fixes = chat.fixes || [];
+  const patched = fixes.filter((f) => f.status === "patched" || f.status === "check");
+  if (!patched.length) return "";
+  return `<div class="fixbar">
+    <b>White hat</b>
+    <span>${patched.length} patch(es) written. The uploaded source is not changed.</span>
+    <span class="grow"></span>
+    <a href="/api/chats/${esc(chat.id)}/fixes.diff">Download patches</a>
+    <a href="/api/chats/${esc(chat.id)}/FIXES.md">Full fix report</a>
   </div>`;
 }
 
@@ -392,39 +433,35 @@ function renderThread() {
     hero.innerHTML = `
       <div class="radar"><i></i><i></i><i></i><b></b></div>
       <h2>Point Strix at <em>your code</em> or your live app.</h2>
-      <p>Drop a source archive, or type a URL, domain or IP. Then tell Strix what to look for.
-         It plans, tests and writes a report with proof for each finding. Big files count too:
-         the engine reads a large file in parts, so a long file is not skipped.</p>
+      <p>Strix finds a bug and writes the patch that closes it. Add a zip, add a whole
+         folder, or type a URL. Each finding names the file, the line, and the fix.</p>
+      <div class="hero-actions">
+        <label class="big-act act-file" for="file-input" role="button" tabindex="0">
+          <span class="act-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v6h6M12 12v6M9.5 15.5L12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><b>Add file</b><small>zip, tar.gz or any file · up to 8 GB</small></span>
+        </label>
+        <label class="big-act act-src" for="folder-input" role="button" tabindex="0">
+          <span class="act-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10.5v5M9.8 12.7L12 10.5l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><b>Add source</b><small>a whole folder, with its tree</small></span>
+        </label>
+      </div>
+      <p class="dropnote">You can also drop files anywhere on this page.</p>
       <div class="feat-row">
+        <div class="feat"><b>Finds and fixes</b><span>Each bug comes with a patch.</span></div>
         <div class="feat"><b>Reads big files</b><span>Long files are split and read in parts.</span></div>
-        <div class="feat"><b>Proof per bug</b><span>Each finding names the file, line and fix.</span></div>
         <div class="feat"><b>Live run log</b><span>Watch each engine step as it works.</span></div>
       </div>
-      <div class="dropzone" id="dropzone">
-        <strong>Drop a zip, tar.gz or single file here</strong>
-        <span>or click to choose. The files stay on this machine.</span>
-      </div>
       <div class="examples">
-        <button data-fill="Find injection and authentication bugs. Prove each one.">Injection and auth</button>
-        <button data-fill="Review this source for broken access control and secret leaks.">Access control</button>
-        <button data-fill="Test the API for IDOR and missing authorization.">API / IDOR</button>
-        <button data-fill="Run a quick OWASP Top 10 pass and rank what you find.">OWASP Top 10</button>
+        <button data-fill="Find injection and authentication bugs. Prove each one, then write the patch.">Injection and auth</button>
+        <button data-fill="Review this source for broken access control and secret leaks, and fix each one.">Access control</button>
+        <button data-fill="Test the API for IDOR and missing authorization, and fix it.">API / IDOR</button>
+        <button data-fill="Run a quick OWASP Top 10 pass, rank what you find, and fix the safe ones.">OWASP Top 10</button>
       </div>`;
     thread.appendChild(hero);
-    const zone = hero.querySelector("#dropzone");
-    zone.addEventListener("click", () => $("#file-input").click());
-    zone.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      zone.classList.add("over");
-    });
-    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
-    zone.addEventListener("drop", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      zone.classList.remove("over");
-      showDropOverlay(false);
-      uploadFiles(event.dataTransfer && event.dataTransfer.files);
-    });
     hero.querySelectorAll("[data-fill]").forEach((button) => {
       button.addEventListener("click", () => {
         $("#prompt").value = button.dataset.fill;
@@ -566,6 +603,9 @@ async function sendMessage() {
   }
 }
 
+const MAX_UPLOAD = 8 * 1024 * 1024 * 1024; // the server takes up to 8 GB per file
+const UPLOAD_WORKERS = 3;
+
 async function uploadFiles(fileList) {
   /* A FileList from an input or a DataTransfer is live: it becomes empty when
    * the input resets or the drop event returns. Copy it before the first
@@ -577,28 +617,60 @@ async function uploadFiles(fileList) {
     toast("Could not start a scan. Reload the page and try again.", 5000);
     return;
   }
+  const chatId = S.chat.id;
+  const total = files.length;
   let added = 0;
-  for (const file of files) {
-    toast(`Adding ${file.name}…`, 4000);
-    try {
-      const res = await fetch(`/api/chats/${S.chat.id}/upload`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) },
-        body: file,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || res.statusText);
-      S.chat = data;
-      added += 1;
-    } catch (error) {
-      toast(`${file.name}: ${error.message}`, 5000);
+  let failed = 0;
+  let index = 0;
+  let firstError = "";
+  toast(total === 1 ? `Adding ${files[0].name}…` : `Adding ${total} files…`, 60000);
+
+  async function one(file) {
+    if (file.size > MAX_UPLOAD) {
+      throw new Error(`larger than 8 GB`);
     }
+    /* A folder upload keeps its tree: the relative path goes in the header. */
+    const rel = file.webkitRelativePath || file.name;
+    const res = await fetch(`/api/chats/${chatId}/upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(rel) },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || res.statusText);
+  }
+
+  const worker = async () => {
+    while (index < total) {
+      const file = files[index];
+      index += 1;
+      try {
+        await one(file);
+        added += 1;
+      } catch (error) {
+        failed += 1;
+        if (!firstError) firstError = `${file.name}: ${error.message}`;
+      }
+      if (total > 1) toast(`Adding files… ${added + failed}/${total}`, 60000);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(UPLOAD_WORKERS, total) }, worker));
+
+  try {
+    S.chat = await api(`/api/chats/${chatId}`);
+  } catch (error) {
+    /* the list below still shows the totals */
   }
   renderAll();
   await refreshChats();
-  if (!added) return;
-  if (S.chat && S.chat.source && S.chat.source.files) {
-    toast(`${S.chat.source.files} file(s) in the workspace.`);
+  if (failed) {
+    toast(`${added} added, ${failed} failed. ${firstError}`, 7000);
+    return;
+  }
+  if (added && S.chat && S.chat.source && S.chat.source.files) {
+    toast(`${S.chat.source.files} file(s) in the workspace, ${bytes(S.chat.source.bytes)}.`);
+  } else if (added) {
+    toast(`${added} file(s) added.`);
   }
 }
 
@@ -666,6 +738,7 @@ function threadSig(chat) {
     (chat.messages || []).length,
     chat.run ? chat.run.status : "-",
     (chat.findings || []).length,
+    (chat.fixes || []).length,
     S.sevFilter || "-",
     chat.title || "",
   ].join("|");
@@ -701,7 +774,8 @@ function startPolling(chat) {
   clearInterval(S.timer);
   if (!chat || !chat.run || chat.run.status !== "running") return;
   S.timer = setInterval(async () => {
-    if (!S.chat) return;
+    /* A hidden tab does no work, so a background scan costs no paint. */
+    if (!S.chat || document.hidden) return;
     try {
       const fresh = await api(`/api/chats/${S.chat.id}`);
       const running = fresh.run && fresh.run.status === "running";
@@ -718,7 +792,7 @@ function startPolling(chat) {
     } catch (error) {
       /* keep polling on a blip */
     }
-  }, 2500);
+  }, 2000);
 }
 
 /* -------------------------------------------------------------------- drawer */
@@ -886,19 +960,23 @@ function wire() {
   $("#provider-form").addEventListener("submit", saveProvider);
   $("#btn-send").addEventListener("click", sendMessage);
   $("#btn-stop").addEventListener("click", stopScan);
-  /* The two source buttons are labels for #file-input, so the browser opens
-   * the picker itself. This only adds the keyboard path. */
-  ["#btn-files", "#btn-attach"].forEach((sel) => {
-    $(sel).addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        $("#file-input").click();
-      }
-    });
+  /* Every add control is a label for its file input, so the browser opens the
+   * picker itself. Labels that arrive later, such as the two in the hero, also
+   * get the keyboard path: a click on the element it names opens the picker. */
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const label = event.target.closest && event.target.closest("label.pick, label.act, label.big-act");
+    if (!label) return;
+    const input = document.getElementById(label.getAttribute("for"));
+    if (!input) return;
+    event.preventDefault();
+    input.click();
   });
-  $("#file-input").addEventListener("change", (event) => {
-    uploadFiles(event.target.files);
-    event.target.value = "";
+  ["#file-input", "#folder-input"].forEach((sel) => {
+    $(sel).addEventListener("change", (event) => {
+      uploadFiles(event.target.files);
+      event.target.value = "";
+    });
   });
   $("#prompt").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
