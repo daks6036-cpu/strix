@@ -307,7 +307,7 @@ def _safe_members(names_and_sizes, dest: Path) -> list[tuple[str, int]]:
     return out
 
 
-def extract_upload(path: Path, dest: Path) -> None:
+def extract_upload(path: Path, dest: Path, name: str | None = None) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as zf:
@@ -342,8 +342,9 @@ def extract_upload(path: Path, dest: Path) -> None:
                 with src, (dest / name).open("wb") as out:
                     shutil.copyfileobj(src, out, 1024 * 512)
         return
-    (dest / path.name).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, dest / path.name)
+    keep = name or path.name
+    (dest / keep).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, dest / keep)
 
 
 def refresh_source(chat: dict) -> None:
@@ -1144,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
         tmp.write_bytes(data)
         dest = SOURCES_DIR / chat["id"]
         try:
-            extract_upload(tmp, dest)
+            extract_upload(tmp, dest, name)
         except Exception as exc:  # noqa: BLE001
             tmp.unlink(missing_ok=True)
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"could not unpack {name}: {exc}"})

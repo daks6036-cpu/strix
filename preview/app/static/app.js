@@ -420,7 +420,9 @@ function renderThread() {
     zone.addEventListener("dragleave", () => zone.classList.remove("over"));
     zone.addEventListener("drop", (event) => {
       event.preventDefault();
+      event.stopPropagation();
       zone.classList.remove("over");
+      showDropOverlay(false);
       uploadFiles(event.dataTransfer.files);
     });
     hero.querySelectorAll("[data-fill]").forEach((button) => {
@@ -567,6 +569,7 @@ async function sendMessage() {
 async function uploadFiles(fileList) {
   if (!fileList || !fileList.length) return;
   if (!S.chat) await newChat();
+  let added = 0;
   for (const file of fileList) {
     toast(`Adding ${file.name}…`, 4000);
     try {
@@ -578,15 +581,69 @@ async function uploadFiles(fileList) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || res.statusText);
       S.chat = data;
+      added += 1;
     } catch (error) {
       toast(`${file.name}: ${error.message}`, 5000);
     }
   }
   renderAll();
   await refreshChats();
+  if (!added) return;
   if (S.chat && S.chat.source && S.chat.source.files) {
     toast(`${S.chat.source.files} file(s) in the workspace.`);
   }
+}
+
+/* A drop anywhere on the page must add the file. The browser opens a dropped
+ * file by default, which takes the user out of the app, so every drag event is
+ * caught here. */
+let dragDepth = 0;
+
+function dragHasFiles(event) {
+  const types = event.dataTransfer && event.dataTransfer.types;
+  return !!types && Array.from(types).includes("Files");
+}
+
+function showDropOverlay(show) {
+  const el = $("#drop-overlay");
+  if (!el) return;
+  el.hidden = !show;
+  el.setAttribute("aria-hidden", show ? "false" : "true");
+  document.body.classList.toggle("dragging", show);
+}
+
+function wireDrop() {
+  window.addEventListener("dragenter", (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    dragDepth += 1;
+    showDropOverlay(true);
+  });
+  window.addEventListener("dragover", (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    showDropOverlay(true);
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (!dragHasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) showDropOverlay(false);
+  });
+  window.addEventListener("drop", (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0;
+    showDropOverlay(false);
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (files && files.length) uploadFiles(files);
+  });
+  // A drop that ends on the address bar or outside the window leaves the
+  // overlay on, so clear it when the window loses focus.
+  window.addEventListener("blur", () => {
+    dragDepth = 0;
+    showDropOverlay(false);
+  });
 }
 
 async function stopScan() {
@@ -803,6 +860,7 @@ function closeSidebarOnMobile() {
 /* ---------------------------------------------------------------------- init */
 
 function wire() {
+  wireDrop();
   $("#new-chat").addEventListener("click", newChat);
   $("#menu-btn").addEventListener("click", () => {
     if (window.innerWidth <= 860) {
