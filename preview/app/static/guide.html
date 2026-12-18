@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Smartoai.code guide — add any agent, wrapper URL or MCP plugin</title>
+<meta name="description" content="How to add Claude Code, Codex, any command line agent, a URL wrapper or a custom MCP plugin to Smartoai.code." />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23191d3a'/><path d='M16 6l7.5 3.2v6.4c0 4.4-3.2 7.9-7.5 9.4-4.3-1.5-7.5-5-7.5-9.4V9.2z' fill='none' stroke='%237f9cff' stroke-width='1.8'/><circle cx='16' cy='14.5' r='2.6' fill='none' stroke='%23eef1ff' stroke-width='1.6'/></svg>" />
+<style>
+  :root { --bg:#0b0d18; --bg2:#11142a; --line:#232849; --text:#eef1ff; --dim:#a2a9c9; --accent:#7f9cff; --accent2:#52e0b8; --warn:#ffb86b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(900px 480px at 12% -8%,rgba(127,156,255,.2),transparent 70%),linear-gradient(180deg,var(--bg),var(--bg2) 60%,var(--bg)); color:var(--text); font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .nav { max-width:920px; margin:0 auto; padding:18px 22px; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+  .nav b { font-size:18px; }
+  .nav span { display:flex; gap:16px; font-size:14px; flex-wrap:wrap; }
+  main { max-width:920px; margin:0 auto; padding:22px 22px 60px; }
+  h1 { font-size:clamp(28px,5vw,42px); line-height:1.1; margin:18px 0 10px; }
+  h2 { margin:44px 0 10px; font-size:23px; }
+  h3 { margin:24px 0 6px; font-size:17px; }
+  p, li { color:var(--dim); }
+  b, strong { color:var(--text); }
+  .lead { font-size:17px; max-width:720px; }
+  .card { border:1px solid var(--line); background:rgba(17,20,42,.72); border-radius:14px; padding:18px 20px; margin:16px 0; }
+  .note { border-left:3px solid var(--warn); padding:8px 12px; background:rgba(255,184,107,.08); border-radius:6px; color:var(--dim); }
+  .ok { border-left-color:var(--accent2); background:rgba(82,224,184,.08); }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.9em; background:#0a0c18; border:1px solid var(--line); border-radius:5px; padding:1px 5px; color:#dbe2ff; }
+  pre { background:#080a14; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:13px; line-height:1.55; color:#dbe2ff; }
+  pre code { background:transparent; border:0; padding:0; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--text); }
+  td { color:var(--dim); }
+  ol, ul { padding-left:22px; }
+  li { margin:5px 0; }
+  .pill { display:inline-block; padding:2px 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; color:var(--accent2); }
+  footer { max-width:920px; margin:0 auto; padding:20px 22px 40px; color:var(--dim); font-size:13px; border-top:1px solid var(--line); }
+  footer a { margin-right:12px; }
+</style>
+</head>
+<body>
+<header class="nav">
+  <b>Smartoai.code guide</b>
+  <span><a href="/">Home</a><a href="/app">Open the app</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span>
+</header>
+<main>
+  <p class="pill">Written guide</p>
+  <h1>Add any agent, wrapper URL or MCP plugin</h1>
+  <p class="lead">Smartoai.code can use built-in AI coding agents, your own command line agents, custom MCP plugins and HTTP endpoints. Each one is a real worker. Smartoai.code tests it when you save it and says if it is not ready.</p>
+
+  <div class="card note">
+    <b>Three rules for every connector.</b>
+    <ol>
+      <li><b>An API key is required.</b> This is true for agents, MCP servers and HTTP connectors. Smartoai.code keeps the key on this machine and never sends it back to the browser. Each account has its own AI key and model. A new account must add its own key; no account can read, use or change another account's key.</li>
+      <li><b>The tool must be installed.</b> Smartoai.code starts the real command. If the command is missing, the connector says “not installed”. It never pretends to be ready.</li>
+      <li><b>Only test what you are allowed to test.</b> A connector edits a working copy of the chat code. Your uploaded source stays safe.</li>
+    </ol>
+  </div>
+
+  <h2>1 · Use a built-in agent (Claude Code, Codex and more)</h2>
+  <p>Open <b>Connectors</b> in the app. Pick an agent card. Paste the API key. Click <b>Save and test</b>. Smartoai.code starts the agent with its version flag and marks it ready when the command is found. To make it work, it also needs the real CLI on the machine where Smartoai.code runs.</p>
+  <table>
+    <thead><tr><th>Agent</th><th>Install command or page</th><th>Key names Smartoai.code sets</th></tr></thead>
+    <tbody>
+      <tr><td>Claude Code</td><td><code>npm install -g @anthropic-ai/claude-code</code></td><td><code>ANTHROPIC_API_KEY</code></td></tr>
+      <tr><td>OpenAI Codex</td><td><code>npm install -g @openai/codex</code></td><td><code>OPENAI_API_KEY</code></td></tr>
+      <tr><td>Google Antigravity</td><td><a href="https://antigravity.google/docs/cli" rel="noopener">antigravity.google/docs/cli</a></td><td><code>GEMINI_API_KEY</code>, <code>GOOGLE_API_KEY</code>, <code>ANTIGRAVITY_API_KEY</code></td></tr>
+      <tr><td>Gemini CLI</td><td><code>npm install -g @google/gemini-cli</code></td><td><code>GEMINI_API_KEY</code>, <code>GOOGLE_API_KEY</code></td></tr>
+      <tr><td>Cursor Agent</td><td><code>curl https://cursor.com/install -fsS | bash</code></td><td><code>CURSOR_API_KEY</code></td></tr>
+      <tr><td>GitHub Copilot CLI</td><td><code>npm install -g @github/copilot</code></td><td><code>GH_TOKEN</code>, <code>GITHUB_TOKEN</code></td></tr>
+      <tr><td>OpenCode</td><td><code>npm install -g opencode-ai</code></td><td><code>OPENCODE_API_KEY</code></td></tr>
+      <tr><td>Muse Code</td><td><code>curl -fsSL https://dev.meta.ai/install.sh | bash</code></td><td><code>META_API_KEY</code></td></tr>
+      <tr><td>Aider</td><td><code>python3 -m pip install aider-install &amp;&amp; aider-install</code></td><td><code>OPENAI_API_KEY</code></td></tr>
+      <tr><td>Goose</td><td><a href="https://goose-docs.ai/docs/getting-started/installation/" rel="noopener">goose-docs.ai</a></td><td><code>OPENAI_API_KEY</code></td></tr>
+      <tr><td>Amp</td><td><code>npm install -g @sourcegraph/amp</code></td><td><code>AMP_API_KEY</code></td></tr>
+      <tr><td>Qwen Code</td><td><code>npm install -g @qwen-code/qwen-code</code></td><td><code>DASHSCOPE_API_KEY</code>, <code>OPENAI_API_KEY</code></td></tr>
+      <tr><td>Crush</td><td><a href="https://github.com/charmbracelet/crush" rel="noopener">github.com/charmbracelet/crush</a></td><td><code>SMARTOAI_API_KEY</code> plus any name you add</td></tr>
+    </tbody>
+  </table>
+  <p>Every connector also gets your key as <code>SMARTOAI_API_KEY</code>, and as the old name <code>VIGIL_API_KEY</code> for older tools. You can add more names in the <b>Environment</b> box, for example <code>ANTHROPIC_API_KEY={api_key}</code>.</p>
+  <p><b>Use it:</b> open <b>Agent swarm</b>, pick the agent in <b>Worker</b>, and click <b>Start swarm</b>. Or open <b>Connectors</b> and click <b>Run on this chat</b> for one task.</p>
+
+  <h2>2 · Add any other command line agent</h2>
+  <p>Open <b>Connectors</b> and pick <b>Custom agent</b>. Fill these fields:</p>
+  <ul>
+    <li><b>Command:</b> the program name or full path, for example <code>my-agent</code>. Smartoai.code starts it directly, with no shell.</li>
+    <li><b>Arguments:</b> put <code>{prompt}</code> where the task text goes, and <code>{source}</code> where the code folder goes. If <code>{prompt}</code> is not in the arguments, Smartoai.code sends the task on standard input.</li>
+    <li><b>Environment:</b> one <code>NAME=value</code> per line. Use <code>{api_key}</code> where the key belongs.</li>
+    <li><b>API key:</b> required for agents and HTTP connectors. Smartoai.code sends it as <code>SMARTOAI_API_KEY</code> (and the old <code>VIGIL_API_KEY</code>) and in every <code>{api_key}</code> spot.</li>
+  </ul>
+  <p>Example for an agent that takes the task as one argument and needs <code>MY_AGENT_KEY</code>:</p>
+<pre><code>Command:      my-agent
+Arguments:    --headless --fix --task "{prompt}" --dir "{source}"
+Environment:  MY_AGENT_KEY={api_key}
+Timeout:      300</code></pre>
+  <p>For a swarm worker, the agent must be able to edit files in the folder it gets. Smartoai.code checks changes in the working copy and keeps the patch. If the agent only prints findings JSON with a <code>fix</code> line, Smartoai.code also applies that line when it can.</p>
+
+  <h2 id="wrapper">3 · Wrap any agent as a URL (HTTP wrapper)</h2>
+  <p>Some agents are hard to start in one-shot mode from another program. Some run on a different machine. The <b>agent wrapper</b> turns any command into a local HTTP URL. Then you add that URL in Smartoai.code as an MCP connection.</p>
+  <h3>Step 1 — Get the wrapper</h3>
+  <p>Use the copy that comes with Smartoai.code, or download it from the running app:</p>
+<pre><code>curl -o agent_wrapper.py http://YOUR_SMARTOAI_HOST/agent_wrapper.py
+# Or use the file in the repo: preview/app/agent_wrapper.py</code></pre>
+  <h3>Step 2 — Start it with your agent</h3>
+  <p>Pick a private connector key. The wrapper must get the same key in Smartoai.code.</p>
+<pre><code># Claude Code
+python3 agent_wrapper.py \
+  --command claude \
+  --args '["-p","{prompt}","--output-format","text","--permission-mode","acceptEdits"]' \
+  --key-env ANTHROPIC_API_KEY \
+  --key YOUR_CONNECTOR_KEY \
+  --port 8765
+
+# OpenAI Codex
+python3 agent_wrapper.py \
+  --command codex \
+  --args '["exec","--skip-git-repo-check","--sandbox","workspace-write","{prompt}"]' \
+  --key-env OPENAI_API_KEY \
+  --key YOUR_CONNECTOR_KEY \
+  --port 8765
+
+# Any command that reads the task on standard input
+python3 agent_wrapper.py \
+  --command my-agent --args '--quiet --workdir {source}' \
+  --env MY_AGENT_KEY={api_key} \
+  --key YOUR_CONNECTOR_KEY \
+  --port 8765</code></pre>
+  <p>The wrapper prints a URL, for example:</p>
+<pre><code>URL: http://127.0.0.1:8765/run</code></pre>
+  <p>Options: <code>--key-env NAME</code> can be repeated. <code>--env NAME=value</code> can be repeated. <code>--timeout</code> sets the command limit. <code>--key-file</code> reads the key from a file. You can also set <code>SMARTOAI_WRAPPER_KEY</code> (old name: <code>VIGIL_WRAPPER_KEY</code>) instead of passing <code>--key</code>.</p>
+  <h3>Step 3 — Add the URL in Smartoai.code</h3>
+  <ol>
+    <li>Open <b>MCP</b> and pick <b>Agent wrapper URL (any coding agent)</b>.</li>
+    <li>Give it a name, and set <b>URL</b> to <code>http://127.0.0.1:8765/run</code>.</li>
+    <li>Paste the same <b>YOUR_CONNECTOR_KEY</b> in the API key field.</li>
+    <li>Click <b>Save and test MCP</b>. Smartoai.code checks that the wrapper answers.</li>
+    <li>It joins the next combined swarm pass on its own. You can also use it in <b>Use MCP on this chat</b>.</li>
+  </ol>
+  <div class="card note">
+    <b>Where must the wrapper run?</b> On a machine the Smartoai.code server can reach. For <code>127.0.0.1</code>, it must be the same machine as Smartoai.code. For another machine, listen on an address Smartoai.code can reach and put HTTPS in front of it. The wrapper can run the command for anyone who has both the URL and the key. Keep the key secret and do not expose plain HTTP to the internet.
+  </div>
+  <p>For a swarm worker, the wrapper gets <code>source</code> as the working copy folder. The command runs in that folder as a read-only review: fixes need your approval first. The command should end with a findings JSON object, as the swarm task asks.</p>
+
+  <h2>4 · Add a custom MCP plugin</h2>
+  <p>An MCP plugin is a Model Context Protocol server that speaks JSON-RPC over stdio. Smartoai.code starts it, lists its tools, and can call those tools. With an AI model set, the model calls the tools in a loop to read and fix code.</p>
+  <h3>Ready-made MCP plugin cards</h3>
+  <ul>
+    <li><b>MCP Filesystem</b> — read, search and edit files in the working copy.</li>
+    <li><b>MCP GitHub</b> — repositories, issues, pull requests and code search. Enter a GitHub token as the connector key; Smartoai.code sends it as <code>GITHUB_PERSONAL_ACCESS_TOKEN</code>.</li>
+    <li><b>MCP Memory</b> — keep notes in a knowledge graph across tasks.</li>
+    <li><b>MCP Sequential Thinking</b> — a structured step-by-step planning tool.</li>
+    <li><b>MCP Everything</b> (free, no key) — sample tools to check that an MCP setup works.</li>
+    <li><b>MCP Fetch</b> (free, no key) — read a web page as Markdown. It starts with <code>uvx</code>, so install uv.</li>
+    <li><b>MCP Playwright</b> (free, no key) — drive a real browser to test a web app.</li>
+    <li><b>MCP Context7 docs</b> (free tier) — current library docs. A key is optional.</li>
+    <li><b>MCP Freebuff bridge</b> (free) — connect to Freebuff Desktop or the Freebuff CLI that is already signed in on this machine.</li>
+  </ul>
+  <p>These cards start with <code>npx</code> or <code>uvx</code>, so Node.js or uv must be installed. Free MCP cards need no key: leave the key field empty. Paid cards use your key. Then save and test.</p>
+  <h3>Your own MCP plugin</h3>
+  <ol>
+    <li>Open <b>Connectors</b> and pick <b>Custom MCP plugin</b>.</li>
+    <li>Enter the command that starts it, for example <code>npx</code>, <code>python3</code> or <code>uvx</code>.</li>
+    <li>Enter the arguments. Use <code>{source}</code> where the plugin should get this chat's code folder. Example: <code>-y @modelcontextprotocol/server-filesystem "{source}"</code>.</li>
+    <li>Add environment lines if the plugin needs them. Use <code>{api_key}</code> for your connector key.</li>
+    <li>Paste an API key if the server needs one. Free MCP servers can run with an empty key. Click <b>Save and test</b>. Smartoai.code lists the tools it finds.</li>
+  </ol>
+  <h3>Paste an existing MCP config</h3>
+  <p>If another tool already has your MCP server in its config, paste the JSON in the <b>Import an MCP server from JSON</b> box and click <b>Fill the form</b>. Smartoai.code reads the first server and fills the command, arguments and environment. Then add the API key.</p>
+<pre><code>{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "{source}"],
+      "env": {}
+    }
+  }
+}</code></pre>
+  <p><b>Use it in a swarm:</b> an MCP worker needs an AI model to drive its tools. Set an AI provider key in <b>AI provider</b>, pick the MCP plugin as <b>Worker</b> in <b>Agent swarm</b>, then click <b>Start swarm</b>. The model can call up to 8 tool steps for each task. Only one connector task runs at a time, so two edits cannot collide.</p>
+
+  <h2>5 · Custom HTTP connector (your own service)</h2>
+  <p>Pick <b>Custom connector</b> (HTTP). Smartoai.code sends a request with this JSON body (or the same fields in the query for GET):</p>
+<pre><code>{
+  "prompt": "the task text with the code part inside it",
+  "chat_id": "the chat id",
+  "source": "path to the working copy folder",
+  "action": "security_review"
+}</code></pre>
+  <p>Smartoai.code sends your API key as <code>Authorization: Bearer &lt;key&gt;</code> unless you set your own Authorization header. The reply can be plain text or JSON. JSON keys Smartoai.code reads include <code>output</code>, <code>text</code>, <code>result</code>, <code>content</code>, <code>message</code> and <code>answer</code>. For a swarm worker, the reply must hold a findings JSON object with <code>findings</code>: each item needs <code>line</code>, <code>severity</code>, <code>title</code>, <code>why</code> and <code>fix</code>.</p>
+
+  <h2>6 · Run 24/7 with autopilot</h2>
+  <p>Open <b>Agent swarm</b>. Pick the worker, number of agents and any extra order. In the autopilot box you can also pick an <b>automation worker</b> (built-in swarm, an MCP connector, a plugin or a coding agent) and a <b>skill pack</b> such as injection, access control, secrets, API, uploads, web client, business logic, crypto or cloud. Turn on <b>Autopilot — keep scanning 24/7</b>. Set how often it should start a new pass, then click <b>Save autopilot</b>.</p>
+  <ul>
+    <li>Each pass combines the worker, the connected MCP plugin, the skill pack and your extra order.</li>
+    <li>The schedule is saved in the app database, not in the browser.</li>
+    <li>The server starts each pass. Closing the browser or signing out does not stop it.</li>
+    <li>Each pass puts finished files back in the queue, so the code is checked again and new patches are verified.</li>
+    <li>If the worker stops between passes, autopilot starts it again. If the app server restarts, saved schedules resume.</li>
+    <li><b>Stop swarm</b> stops the current pass and pauses autopilot for that chat. Turn autopilot on again to continue.</li>
+    <li>The app server process must stay running on the machine or host. Autopilot cannot run when the server itself is off.</li>
+  </ul>
+  <p>Autopilot uses the same worker connector and AI model as a normal swarm. Each pass makes real model or connector calls, so watch your provider costs. Set the interval to fit your budget.</p>
+
+
+  <h2>Run it for many users</h2>
+  <p>Each account has its own chats, source files, findings, MCP connections and API tokens. One account cannot open another account's data by id. API tokens let CI and scripts call <code>POST /api/v1/scan</code> without a browser.</p>
+  <ul>
+    <li><b>Cloud storage:</b> set <code>SMARTOAI_S3_ENDPOINT</code>, <code>SMARTOAI_S3_BUCKET</code>, <code>SMARTOAI_S3_REGION</code>, <code>SMARTOAI_S3_ACCESS_KEY</code>, <code>SMARTOAI_S3_SECRET_KEY</code> and optional <code>SMARTOAI_S3_PREFIX</code>. Source bundles copy to the bucket after upload and come back if the local copy is missing. The Posture tab shows if cloud storage is on.</li>
+    <li><b>Agents:</b> the built-in swarm has a roster of <b>105 named specialist agents</b> and <b>48 named subagents</b>. Each worker takes one specialist lens plus two subagent checks and adds them to the full white-hat prompt. The number of real worker threads is picked from the code size. <code>SMARTOAI_SWARM_MAX</code> sets the worker cap for one pass (default 128, hard cap 256). <code>SMARTOAI_MAX_SWARMS</code> sets how many passes one account can run at once (default 3). <code>SMARTOAI_MAX_CHATS</code> sets the chat limit per account (default 200). <code>SMARTOAI_AI_CONCURRENCY</code> can override how many model calls go out at once. The default comes from the account's <b>agent power</b>: Saver = 2 with cached answers and 7 retries (best for free keys), Balanced = 3, Max = 5 with longer answers. All workers pause together when the provider answers 429, and identical prompts reuse a cached answer so new passes on unchanged code spend no credit. <code>SMARTOAI_UPLOAD_SLOTS</code> sets parallel uploads (default 8).</li>
+    <li><b>Each account is separate:</b> AI keys, models, chats, source files, findings, MCP connections, autopilot schedules and API tokens belong to one account. A request without a valid session gets no chat data.</li>
+    <li><b>Security built in:</b> strict content security policy, same-origin checks on state-changing requests, a 1 MB JSON body limit, upload limits, path guards, rate limits, secure cookies over HTTPS and a per-account swarm cap. The AI key goes to the swarm worker in its environment, not on the command line.</li>
+    <li><b>Agent power and free-tier credit:</b> each account picks Saver, Balanced or Max in <b>AI key</b>. Saver sends fewer calls at once, limits answer length, retries longer on HTTP 429 and reuses cached answers for unchanged code. Keep Saver on for a free API key. Max gives the deepest review and uses more credit.</li>
+    <li><b>Email accounts:</b> users can create an account with name, email and password on the sign-in page. Every field is required, the email is checked, the password needs 8 or more characters with a letter and a number, and passwords are stored only as salted scrypt hashes. Login attempts are rate-limited.</li>
+    <li><b>Find first, then fix:</b> an MCP server or coding agent may only read during review; any edit it makes during review is undone. After you approve fixes, the same worker runs a fix pass on the approved findings only, and a patched file that does not parse is put back.</li>
+    <li><b>Many app servers:</b> do <b>not</b> point two app servers at the same SQLite file on a shared network drive. SQLite locking over network storage is not safe and can corrupt the database. For many servers, run <b>one</b> Smartoai.code app server with SQLite, put it behind a reverse proxy, and keep source files in the S3 bucket. One server with the request queue and gzip already serves many browser sessions. To run several app servers, first move the data to a server database such as PostgreSQL. That needs a code change; the shared SQLite file is not a safe shortcut.</li>
+    <li><b>Large code:</b> files are split at 12,000 bytes with a small overlap. The planner queues every part, skips lock files, test folders and minified files, and picks the agent count from the real code size. A 5,000-line app works without a manual split.</li>
+  </ul>
+
+  <h2>7 · Security checks on the app itself</h2>
+  <ul>
+    <li>Open routes check the account on every chat, finding, report, export and connector call. A chat id from another account answers 404.</li>
+    <li>State-changing requests from another site are refused. No-cookie requests cannot read chats.</li>
+    <li>Every response carries nosniff, frame protection, a referrer policy and a content security policy. HTTPS gets HSTS.</li>
+    <li>AI keys are stored per account and never returned to the browser. Connectors hide saved keys in their output.</li>
+    <li>Set <code>SMARTOAI_PUBLIC_URL</code> and run behind HTTPS in production. Every setting also accepts the old <code>VIGIL_*</code> name as an alias. The database file is <code>preview/app/data/smartoai.db</code>; an old <code>vigil.db</code> moves to the new name on first start. Set <code>SMARTOAI_DB</code> to use another path. Use a reverse proxy with its own request limits for a public host.</li>
+  </ul>
+
+  <h2>What Smartoai.code reports and exports</h2>
+  <ul>
+    <li>Each finding has a file, line, severity, reason and state. The state says if the patch parses or needs a person.</li>
+    <li>From the swarm panel you can download a Markdown <b>report</b>, a unified <b>patch diff</b> and a <b>SARIF</b> file for code hosts and CI tools.</li>
+    <li>Every connector run and swarm task is a real row in the database. Nothing is seeded or simulated.</li>
+  </ul>
+  <div class="card note ok"><b>Limits, said plainly.</b> The agent can be wrong about a bug. A syntax check proves the file parses, not that the fix is complete. MCP plugins and agent CLIs are third-party tools with their own limits and costs. Read the patch before you ship it.</div>
+</main>
+<footer>
+  <p>Open source under the Apache-2.0 license, built on an open-source foundation. Test only systems you are allowed to test.</p>
+  <p><a href="/">Home</a><a href="/app">Open the app</a><a href="/guide">Guide</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></p>
+</footer>
+</body>
+</html>

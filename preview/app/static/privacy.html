@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Smartoai.code — Privacy</title>
+<meta name="color-scheme" content="dark" />
+<link rel="stylesheet" href="/landing.css" />
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="/"><b>Smartoai.code</b></a>
+  <nav class="nav-links">
+    <a href="/welcome">Home</a>
+    <a class="nav-cta" href="/app">Open the app</a>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <p class="eyebrow">Privacy</p>
+    <h1>Your keys and your code stay on <em>this machine</em>.</h1>
+    <p class="sub">Smartoai.code is open source (Apache-2.0). It runs on its own server. It has no ads, no tracking pixels and no data brokers.</p>
+  </section>
+
+  <section class="how">
+    <h2>What Smartoai.code stores</h2>
+    <div class="steps">
+      <article><b>Account</b><p>When you sign in with Google, Apple or email, Smartoai.code stores your name, email, avatar link and a user id. An email account also stores a salted scrypt password hash, never the clear password. A guest account is one random id.</p></article>
+      <article><b>Session</b><p>A random cookie keeps you signed in. It is HttpOnly and SameSite=Lax. It ends when you sign out.</p></article>
+      <article><b>Counters</b><p>Smartoai.code counts page views, accounts, agent tasks, findings, patches and star ratings. The home page shows these real numbers.</p></article>
+      <article><b>Work data</b><p>Your chats, uploaded source code, scan findings and connector runs stay in the app database and folders on this server.</p></article>
+    </div>
+  </section>
+
+  <section class="how">
+    <h2>Keys</h2>
+    <p class="sub">AI provider keys and agent settings are saved per account in the app database. Smartoai.code never sends a saved key back to the browser. Smartoai.code sends a key only to the provider or connector that needs it, to do the task you asked for.</p>
+  </section>
+
+  <section class="how">
+    <h2>What leaves the server</h2>
+    <p class="sub">When a scan or a connector runs, the code or target you gave is sent to the AI provider or connector you chose, so it can do the work. The provider's own privacy terms apply to that request. Nothing else leaves the server.</p>
+  </section>
+
+  <section class="how">
+    <h2>Your choices</h2>
+    <p class="sub">Open the account menu in the app to delete your account, sign-in and rating. You can delete a chat and its uploaded source at any time. To remove everything, stop the server and delete the data folder.</p>
+  </section>
+</main>
+<footer>
+  <p>Open source under the Apache-2.0 license, built on an open-source foundation.</p>
+  <p class="footer-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+</footer>
+</body>
+</html>

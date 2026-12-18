@@ -167,7 +167,30 @@ FIXERS = {
     "jwt-none": _fix_jwt,
     "pickle": _fix_yaml,
     "random-token": _fix_random,
+    # Names used by the swarm rule pre-pass.
+    "jwt-no-verify": _fix_jwt,
+    "insecure-deserialize": _fix_yaml,
+    "tls-no-verify": _fix_tls,
+    "flask-debug": _fix_debug,
 }
+
+
+def suggest_line(rule_id: str, line: str, suffix: str) -> str:
+    """Return one safer replacement line for a rule finding, or an empty string.
+
+    The fix is only applied after the user approves it. The caller checks the
+    patched file again before it is marked verified.
+    """
+    fn = FIXERS.get(rule_id or "")
+    if fn is None or not line:
+        return ""
+    try:
+        result = fn(line, suffix)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not result:
+        return ""
+    return str(result[0]).strip()
 
 MANUAL = {
     "private-key": "Delete the key from the repository history, make a new key pair, and keep the key outside the source.",
@@ -249,6 +272,7 @@ def _propose(report: dict, patched_root: Path, source_root: Path) -> dict:
         "summary": "",
         "diff": "",
         "patch": "",
+        "rule": report.get("fix_rule") or "",
     }
     file, line, snippet = _location(report)
     rule = report.get("fix_rule")
@@ -355,15 +379,19 @@ def write_fixes(run_dir: Path, source_root: Path, reports: list[dict]) -> dict:
                 plan["patch"] = ""
         plans.append(plan)
 
-    fixed = [p for p in plans if p["status"] in {"patched", "check"}]
-    auto = [p for p in plans if p["status"] == "patched"]
+    return rewrite(run_dir, plans)
+
+
+def rewrite(run_dir: Path, plans: list[dict]) -> dict:
+    """Write the fix files again after a re-check changed a status."""
+    fixed = [p for p in plans if p["status"] in {"patched", "check", "verified"}]
+    auto = [p for p in plans if p["status"] in {"patched", "verified"}]
     counts = {
-        "findings": len(reports),
+        "findings": len(plans),
         "patched": len(fixed),
         "verified": len(auto),
         "manual": len(plans) - len(fixed),
     }
-
     try:
         (run_dir / "fixes.json").write_text(json.dumps(plans, indent=2), encoding="utf-8")
         (run_dir / "fixes.diff").write_text("\n".join(p["diff"] for p in fixed), encoding="utf-8")
@@ -392,6 +420,7 @@ def _markdown(counts: dict, plans: list[dict]) -> str:
     for plan in plans:
         where = f"{plan['file']}:{plan['line']}" if plan.get("file") else "the target"
         state = {
+            "verified": "patch checked, hole closed",
             "patched": "patch ready",
             "check": "patch needs a look",
             "manual": "needs a person",

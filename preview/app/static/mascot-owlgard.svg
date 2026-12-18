@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 560" role="img" aria-labelledby="owl-title owl-desc">
+  <title id="owl-title">Owlgard, the Smartoai.code mascot</title>
+  <desc id="owl-desc">A friendly owl guardian with violet and teal feathers, small brass goggles and a glowing shield.</desc>
+  <defs>
+    <radialGradient id="halo" cx="50%" cy="44%" r="50%">
+      <stop offset="0%" stop-color="#7b61ff" stop-opacity=".55"/>
+      <stop offset="55%" stop-color="#4f46e5" stop-opacity=".16"/>
+      <stop offset="100%" stop-color="#0b0d18" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4b3bd8"/>
+      <stop offset="48%" stop-color="#2a2a7a"/>
+      <stop offset="100%" stop-color="#12163a"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6c5cff"/>
+      <stop offset="55%" stop-color="#35359a"/>
+      <stop offset="100%" stop-color="#1a1d52"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#57e3c0"/>
+      <stop offset="45%" stop-color="#3a55d8"/>
+      <stop offset="100%" stop-color="#1a1d52"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8a83ff"/>
+      <stop offset="100%" stop-color="#3a3aa0"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd166"/>
+      <stop offset="60%" stop-color="#ff8f3c"/>
+      <stop offset="100%" stop-color="#c4497a"/>
+    </linearGradient>
+    <linearGradient id="beak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe08a"/>
+      <stop offset="100%" stop-color="#e08a2e"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffe9a8"/>
+      <stop offset="50%" stop-color="#c8903a"/>
+      <stop offset="100%" stop-color="#6e4716"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7ff3d6"/>
+      <stop offset="55%" stop-color="#5b7cff"/>
+      <stop offset="100%" stop-color="#7b3df0"/>
+    </linearGradient>
+    <linearGradient id="pedestal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34347a"/>
+      <stop offset="100%" stop-color="#11132e"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .float { animation: float 5s ease-in-out infinite; }
+      .blink { transform-origin: center; animation: blink 5.6s infinite; }
+      .wing-l { transform-origin: 150px 330px; animation: wingL 5s ease-in-out infinite; }
+      .wing-r { transform-origin: 370px 330px; animation: wingR 5s ease-in-out infinite; }
+      .halo { animation: breathe 5s ease-in-out infinite; }
+      .spark { animation: spark 3.4s ease-in-out infinite; }
+      .spark.b { animation-delay: .9s; }
+      .spark.c { animation-delay: 1.7s; }
+      .shield-pulse { animation: pulse 2.8s ease-in-out infinite; transform-origin: 260px 318px; }
+      @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+      @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.06); } }
+      @keyframes wingL { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(-5deg); } }
+      @keyframes wingR { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(5deg); } }
+      @keyframes breathe { 0%,100% { opacity: .85; } 50% { opacity: 1; } }
+      @keyframes spark { 0%,100% { opacity: .2; transform: translateY(0); } 50% { opacity: .95; transform: translateY(-8px); } }
+      @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+      @media (prefers-reduced-motion: reduce) {
+        .float, .blink, .wing-l, .wing-r, .halo, .spark, .shield-pulse { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <circle class="halo" cx="260" cy="270" r="248" fill="url(#halo)"/>
+
+  <!-- floating sparks -->
+  <g fill="#7ff3d6">
+    <circle class="spark" cx="86" cy="176" r="3.2"/>
+    <circle class="spark b" cx="438" cy="142" r="2.6"/>
+    <circle class="spark c" cx="424" cy="392" r="3.4"/>
+    <circle class="spark b" cx="74" cy="356" r="2.4"/>
+    <circle class="spark" cx="260" cy="48" r="2.8" fill="#b9a8ff"/>
+  </g>
+
+  <!-- pedestal -->
+  <g>
+    <ellipse cx="260" cy="512" rx="150" ry="26" fill="#000" opacity=".45"/>
+    <path d="M148 478 L206 446 H314 L372 478 L314 510 H206 Z" fill="url(#pedestal)" stroke="#4d4aa8" stroke-width="2"/>
+    <path d="M206 446 H314 L372 478 H148 Z" fill="#272763" opacity=".8"/>
+    <ellipse cx="260" cy="478" rx="74" ry="14" fill="none" stroke="#7ff3d6" stroke-width="2" opacity=".55"/>
+    <ellipse cx="260" cy="478" rx="44" ry="8" fill="none" stroke="#b9a8ff" stroke-width="1.5" opacity=".5"/>
+    <g fill="#7ff3d6" opacity=".75">
+      <rect x="178" y="476" width="6" height="6" rx="1.5"/>
+      <rect x="336" y="476" width="6" height="6" rx="1.5"/>
+      <rect x="216" y="492" width="5" height="5" rx="1.5"/>
+      <rect x="299" y="492" width="5" height="5" rx="1.5"/>
+    </g>
+  </g>
+
+  <g class="float">
+    <!-- tail -->
+    <path d="M212 392 L240 470 L260 430 L280 470 L308 392 Z" fill="#181b48" stroke="#2f2f7a" stroke-width="2"/>
+    <path d="M238 420 L260 452 L282 420" fill="none" stroke="#4a4ac0" stroke-width="2" opacity=".7"/>
+
+    <!-- wings -->
+    <g class="wing-l">
+      <path d="M182 252 C118 286 96 362 122 420 C140 446 170 438 186 414 C170 380 168 330 202 286 Z" fill="url(#wing)" stroke="#6c8bff" stroke-width="2"/>
+      <path d="M136 330 C126 366 134 396 152 416 M158 300 C140 340 142 380 162 404 M174 280 C160 316 158 352 172 386" fill="none" stroke="#9ff7e2" stroke-width="2.4" stroke-linecap="round" opacity=".55"/>
+    </g>
+    <g class="wing-r">
+      <path d="M338 252 C402 286 424 362 398 420 C380 446 350 438 334 414 C350 380 352 330 318 286 Z" fill="url(#wing)" stroke="#6c8bff" stroke-width="2"/>
+      <path d="M384 330 C394 366 386 396 368 416 M362 300 C380 340 378 380 358 404 M346 280 C360 316 362 352 348 386" fill="none" stroke="#9ff7e2" stroke-width="2.4" stroke-linecap="round" opacity=".55"/>
+    </g>
+
+    <!-- body -->
+    <path d="M170 232 C162 300 168 388 210 432 C240 460 280 460 310 432 C352 388 358 300 350 232 C322 198 198 198 170 232 Z" fill="url(#body)" stroke="#5757c9" stroke-width="2.5"/>
+    <!-- belly feathers -->
+    <path d="M212 288 C224 270 296 270 308 288 C322 330 314 392 284 422 C270 436 250 436 236 422 C206 392 198 330 212 288 Z" fill="url(#belly)" opacity=".88"/>
+    <g fill="none" stroke="#c9c4ff" stroke-width="2" opacity=".5" stroke-linecap="round">
+      <path d="M230 336 q14 12 28 0 M262 336 q14 12 28 0"/>
+      <path d="M224 364 q14 12 28 0 M268 364 q14 12 28 0"/>
+      <path d="M240 392 q10 9 20 0 M260 392 q10 9 20 0"/>
+    </g>
+
+    <!-- chest shield -->
+    <g class="shield-pulse" filter="url(#glow)">
+      <path d="M260 286 L296 300 V332 C296 356 280 372 260 382 C240 372 224 356 224 332 V300 Z" fill="url(#shield)" stroke="#d9fff5" stroke-width="2.5"/>
+      <path d="M245 334 L256 345 L277 320" fill="none" stroke="#0b1030" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- head -->
+    <path d="M180 140 C170 96 190 62 224 46 C232 76 244 92 260 98 C276 92 288 76 296 46 C330 62 350 96 340 140 C356 172 346 216 312 240 C290 256 230 256 208 240 C174 216 164 172 180 140 Z" fill="url(#head)" stroke="#6b6bff" stroke-width="2.5"/>
+    <!-- ear tuft accents -->
+    <path d="M194 74 C206 68 218 76 224 92 M326 74 C314 68 302 76 296 92" fill="none" stroke="#7ff3d6" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+
+    <!-- facial discs -->
+    <path d="M260 132 C236 108 196 116 190 156 C184 196 214 226 260 240 C306 226 336 196 330 156 C324 116 284 108 260 132 Z" fill="#23265f" opacity=".72"/>
+    <path d="M260 132 C236 108 196 116 190 156 C184 196 214 226 260 240" fill="none" stroke="#8f86ff" stroke-width="2" opacity=".55"/>
+    <path d="M260 132 C284 108 324 116 330 156 C336 196 306 226 260 240" fill="none" stroke="#8f86ff" stroke-width="2" opacity=".55"/>
+
+    <!-- goggles on forehead -->
+    <g>
+      <path d="M196 104 C220 88 300 88 324 104" fill="none" stroke="#3a2a12" stroke-width="12" stroke-linecap="round"/>
+      <path d="M196 104 C220 88 300 88 324 104" fill="none" stroke="url(#brass)" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="222" cy="106" r="23" fill="#141a3d" stroke="url(#brass)" stroke-width="7"/>
+      <circle cx="298" cy="106" r="23" fill="#141a3d" stroke="url(#brass)" stroke-width="7"/>
+      <path d="M207 100 a16 16 0 0 1 12 -8 M283 100 a16 16 0 0 1 12 -8" fill="none" stroke="#bff8ff" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+      <rect x="243" y="100" width="34" height="10" rx="5" fill="url(#brass)"/>
+    </g>
+
+    <!-- eyes -->
+    <g>
+      <circle cx="219" cy="174" r="34" fill="#f7f5ff"/>
+      <circle cx="301" cy="174" r="34" fill="#f7f5ff"/>
+      <circle cx="219" cy="174" r="27" fill="url(#iris)"/>
+      <circle cx="301" cy="174" r="27" fill="url(#iris)"/>
+      <circle cx="219" cy="174" r="14" fill="#11132e"/>
+      <circle cx="301" cy="174" r="14" fill="#11132e"/>
+      <circle cx="210" cy="163" r="7" fill="#fff" opacity=".95"/>
+      <circle cx="292" cy="163" r="7" fill="#fff" opacity=".95"/>
+      <circle cx="228" cy="185" r="3.4" fill="#fff" opacity=".6"/>
+      <circle cx="310" cy="185" r="3.4" fill="#fff" opacity=".6"/>
+      <g class="blink">
+        <path d="M185 174 Q219 148 253 174 Q219 200 185 174 Z" fill="#35359a"/>
+        <path d="M267 174 Q301 148 335 174 Q301 200 267 174 Z" fill="#35359a"/>
+      </g>
+      <path d="M186 172 Q219 146 252 172 M268 172 Q301 146 334 172" fill="none" stroke="#6c5cff" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+    </g>
+
+    <!-- beak -->
+    <path d="M260 188 L279 214 L260 232 L241 214 Z" fill="url(#beak)" stroke="#7a4a10" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M246 214 H274" stroke="#7a4a10" stroke-width="2" opacity=".6"/>
+
+    <!-- feet -->
+    <g stroke="url(#beak)" stroke-width="6" stroke-linecap="round" fill="none">
+      <path d="M226 442 v18 M226 460 l-14 8 M226 460 l0 10 M226 460 l14 8"/>
+      <path d="M294 442 v18 M294 460 l-14 8 M294 460 l0 10 M294 460 l14 8"/>
+    </g>
+  </g>
+</svg>

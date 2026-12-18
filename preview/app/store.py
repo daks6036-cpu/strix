@@ -1,0 +1,892 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Smartoai.code store - one SQLite database behind the counters, sign-in and swarm.
+
+The database is a real file (``data/smartoai.db``), in WAL mode, so many readers
+and writers can work at the same time. Nothing here is seeded: every row is
+made by a real visit, a real sign-in, or a real agent task.
+
+Tables:
+
+* ``visitors``  - one row per browser that opened the site,
+* ``visits``    - one row per page view,
+* ``users``     - one row per account (a guest or a Google/Apple account),
+* ``sessions``  - one row per signed-in browser,
+* ``swarm_runs``/``swarm_agents``/``swarm_tasks``/``swarm_findings`` - the
+  agent swarm (written by ``swarm_engine.py``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from envcompat import env_value
+
+APP_DIR = Path(__file__).resolve().parent
+
+
+def _resolve_db_path() -> Path:
+    """Use ``SMARTOAI_DB`` (or the old ``VIGIL_DB``), else data/smartoai.db.
+
+    A database from the old name (``vigil.db``) moves to ``smartoai.db`` on
+    first start, so existing accounts and chats keep working.
+    """
+    override = (env_value("DB") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    data = APP_DIR / "data"
+    new = data / "smartoai.db"
+    old = data / "vigil.db"
+    if not new.exists() and old.exists():
+        try:
+            old.rename(new)
+            for suffix in ("-wal", "-shm"):
+                side = Path(str(old) + suffix)
+                if side.exists():
+                    side.rename(Path(str(new) + suffix))
+        except OSError:
+            return old
+    return new
+
+
+DB_PATH = _resolve_db_path()
+
+_LOCK = threading.Lock()
+_READY = False
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS visitors (
+    vid TEXT PRIMARY KEY,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vid TEXT,
+    path TEXT,
+    at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS visits_at ON visits(at);
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT,
+    name TEXT,
+    avatar TEXT,
+    created_at REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    rating_dismissed INTEGER NOT NULL DEFAULT 0,
+    password_hash TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS users_subject ON users(provider, subject);
+CREATE TABLE IF NOT EXISTS ratings (
+    user_id TEXT PRIMARY KEY,
+    stars INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    last_seen REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS swarm_runs (
+    chat_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    threads INTEGER NOT NULL DEFAULT 0,
+    model TEXT,
+    target TEXT,
+    pid INTEGER,
+    started_at REAL,
+    stopped_at REAL,
+    note TEXT,
+    connector TEXT,
+    connector_name TEXT
+);
+CREATE TABLE IF NOT EXISTS swarm_agents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    task TEXT,
+    files INTEGER NOT NULL DEFAULT 0,
+    findings INTEGER NOT NULL DEFAULT 0,
+    patches INTEGER NOT NULL DEFAULT 0,
+    started_at REAL,
+    heartbeat REAL,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS agents_chat ON swarm_agents(chat_id);
+CREATE TABLE IF NOT EXISTS swarm_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    chunk INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'review',
+    status TEXT NOT NULL DEFAULT 'new',
+    agent INTEGER,
+    created_at REAL NOT NULL,
+    started_at REAL,
+    done_at REAL,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS tasks_open ON swarm_tasks(chat_id, status);
+CREATE TABLE IF NOT EXISTS swarm_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    line INTEGER,
+    severity TEXT,
+    title TEXT,
+    why TEXT,
+    fix TEXT,
+    status TEXT,
+    agent INTEGER,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS findings_chat ON swarm_findings(chat_id);
+CREATE TABLE IF NOT EXISTS connectors (
+    id TEXT PRIMARY KEY,
+    preset TEXT,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'new',
+    detail TEXT,
+    tools TEXT NOT NULL DEFAULT '[]',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    last_used_at REAL
+);
+CREATE TABLE IF NOT EXISTS connector_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connector_id TEXT NOT NULL,
+    chat_id TEXT,
+    action TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    duration REAL,
+    output TEXT,
+    error TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS connector_runs_at ON connector_runs(id);
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    chat_id TEXT,
+    kind TEXT,
+    text TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS activity_user ON activity(user_id, id);
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT,
+    prefix TEXT,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL,
+    last_used_at REAL,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS api_tokens_user ON api_tokens(user_id);
+CREATE TABLE IF NOT EXISTS autopilot (
+    chat_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    interval_min INTEGER NOT NULL DEFAULT 60,
+    size INTEGER NOT NULL DEFAULT 4,
+    instruction TEXT,
+    connector_id TEXT,
+    next_run_at REAL,
+    last_run_at REAL,
+    last_status TEXT,
+    runs INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL DEFAULT '{}',
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_cache (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS findings_line ON swarm_findings(chat_id, path, line);
+CREATE INDEX IF NOT EXISTS tasks_claim ON swarm_tasks(chat_id, status, id);
+"""
+
+
+def conn() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB_PATH, timeout=15)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=NORMAL")
+    db.execute("PRAGMA busy_timeout=15000")
+    return db
+
+
+def init() -> None:
+    global _READY
+    if _READY:
+        return
+    with _LOCK:
+        with conn() as db:
+            db.executescript(SCHEMA)
+            # A database made by an older version has no connector columns in
+            # swarm_runs. Add them in place, so existing swarms keep their rows.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
+            for name, ddl in (("connector", "TEXT"), ("connector_name", "TEXT")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
+            user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+            for name, ddl in (("uses", "INTEGER NOT NULL DEFAULT 0"),
+                              ("rating_dismissed", "INTEGER NOT NULL DEFAULT 0"),
+                              ("password_hash", "TEXT")):
+                if name not in user_columns:
+                    db.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+            # Owner columns isolate every chat and connector by account.
+            for table in ("connectors", "connector_runs"):
+                cols = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+                if "owner_id" not in cols:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+            run_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
+            for name, ddl in (("auto_size", "INTEGER NOT NULL DEFAULT 0"),
+                              ("combined", "INTEGER NOT NULL DEFAULT 0"),
+                              ("mcp_name", "TEXT"), ("power", "TEXT")):
+                if name not in run_cols:
+                    db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
+            find_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_findings)")}
+            for name, ddl in (("fixed_at", "REAL"), ("source", "TEXT"), ("old_text", "TEXT")):
+                if name not in find_cols:
+                    db.execute(f"ALTER TABLE swarm_findings ADD COLUMN {name} {ddl}")
+            agent_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_agents)")}
+            if "role" not in agent_cols:
+                db.execute("ALTER TABLE swarm_agents ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+            auto_cols = {row["name"] for row in db.execute("PRAGMA table_info(autopilot)")}
+            if "skill" not in auto_cols:
+                db.execute("ALTER TABLE autopilot ADD COLUMN skill TEXT NOT NULL DEFAULT 'general'")
+            try:
+                DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+                os.chmod(DB_PATH.parent, 0o700)
+                if DB_PATH.exists():
+                    os.chmod(DB_PATH, 0o600)
+            except OSError:
+                pass
+    _READY = True
+
+
+# ------------------------------------------------------------ user settings
+
+
+def settings_get(user_id: str) -> dict:
+    """The saved AI provider settings of one account only. Never shared."""
+    if not user_id:
+        return {}
+    init()
+    with conn() as db:
+        row = db.execute("SELECT data FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        data = json.loads(row["data"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def settings_set(user_id: str, data: dict) -> None:
+    if not user_id:
+        return
+    init()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO user_settings(user_id, data, updated_at) VALUES(?,?,?)"
+            " ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+            (user_id, json.dumps(data or {}), time.time()),
+        )
+
+
+# ------------------------------------------------------------------- visitors
+
+
+def note_visit(vid: str | None, path: str) -> str:
+    """Count one page view. The caller keeps the ``vid`` cookie."""
+    init()
+    vid = vid or uuid.uuid4().hex
+    now = time.time()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO visitors(vid, first_seen, last_seen, hits) VALUES(?,?,?,1) "
+            "ON CONFLICT(vid) DO UPDATE SET last_seen=excluded.last_seen, hits=hits+1",
+            (vid, now, now),
+        )
+        db.execute("INSERT INTO visits(vid, path, at) VALUES(?,?,?)", (vid, path[:200], now))
+    _STATS["at"] = 0.0
+    return vid
+
+
+_STATS: dict = {"at": 0.0, "value": None}
+
+
+def stats(force: bool = False) -> dict:
+    """Real counters, read from the database. No value is made up.
+
+    The result is held for a few seconds so a busy public page does not run
+    ten count queries for every visitor. Every counter still comes from SQLite.
+    """
+    init()
+    now = time.time()
+    cached = _STATS["value"]
+    if cached is not None and not force and now - _STATS["at"] < 3.0:
+        return cached
+    with conn() as db:
+        one = lambda sql, args=(): db.execute(sql, args).fetchone()[0] or 0  # noqa: E731
+        visitors = one("SELECT COUNT(*) FROM visitors")
+        visits = one("SELECT COUNT(*) FROM visits")
+        today = one("SELECT COUNT(*) FROM visits WHERE at >= ?", (now - 86400,))
+        accounts = one("SELECT COUNT(*) FROM users")
+        sign_ins = one("SELECT COUNT(*) FROM users WHERE provider != 'guest'")
+        guests = one("SELECT COUNT(*) FROM users WHERE provider = 'guest'")
+        active_now = one(
+            "SELECT COUNT(*) FROM sessions WHERE last_seen >= ?", (now - 300,)
+        )
+        active_day = one(
+            "SELECT COUNT(DISTINCT user_id) FROM sessions WHERE last_seen >= ?",
+            (now - 86400,),
+        )
+        live_agents = one(
+            "SELECT COUNT(*) FROM swarm_agents WHERE heartbeat >= ? AND status != 'stopped'",
+            (now - 60,),
+        )
+        tasks_done = one("SELECT COUNT(*) FROM swarm_tasks WHERE status = 'done'")
+        faults = one("SELECT COUNT(*) FROM swarm_findings")
+        patches = one(
+            "SELECT COUNT(*) FROM swarm_findings WHERE status IN ('patched','verified')"
+        )
+        rating_count, rating_avg = db.execute(
+            "SELECT COUNT(*), COALESCE(AVG(stars), 0) FROM ratings"
+        ).fetchone()
+    result = {
+        "visitors": visitors,
+        "visits": visits,
+        "visits_24h": today,
+        "accounts": accounts,
+        "sign_ins": sign_ins,
+        "guests": guests,
+        "active_now": active_now,
+        "active_24h": active_day,
+        "agents_live": live_agents,
+        "tasks_done": tasks_done,
+        "findings": faults,
+        "patches": patches,
+        "rating_count": int(rating_count or 0),
+        "rating_avg": round(float(rating_avg or 0), 1),
+        "server_time": now,
+    }
+    _STATS.update({"at": now, "value": result})
+    return result
+
+
+# ---------------------------------------------------------------- users/session
+
+
+def _user(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "provider": row["provider"],
+        "email": row["email"] or "",
+        "name": row["name"] or "",
+        "avatar": row["avatar"] or "",
+        "created_at": row["created_at"],
+        "last_seen": row["last_seen"],
+        "uses": int(row["uses"] or 0) if "uses" in row.keys() else 0,
+        "rating_dismissed": bool(row["rating_dismissed"]) if "rating_dismissed" in row.keys() else False,
+    }
+
+
+def upsert_user(
+    provider: str, subject: str, email: str = "", name: str = "", avatar: str = ""
+) -> dict:
+    """Make or refresh one account. A new row is a real sign-in."""
+    init()
+    now = time.time()
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT * FROM users WHERE provider = ? AND subject = ?", (provider, subject)
+        ).fetchone()
+        if row:
+            db.execute(
+                "UPDATE users SET email = COALESCE(NULLIF(?,''), email), "
+                "name = COALESCE(NULLIF(?,''), name), "
+                "avatar = COALESCE(NULLIF(?,''), avatar), last_seen = ? WHERE id = ?",
+                (email, name, avatar, now, row["id"]),
+            )
+            uid = row["id"]
+        else:
+            uid = uuid.uuid4().hex[:16]
+            db.execute(
+                "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (uid, provider, subject, email, name, avatar, now, now),
+            )
+        row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    return _user(row) or {}
+
+
+# --------------------------------------------------------- email accounts
+
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 16384, 8, 1
+
+
+def hash_password(password: str) -> str:
+    """Salted scrypt hash. The clear password is never stored."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32
+    )
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    try:
+        algo, n, r, p, salt_hex, digest_hex = str(stored or "").split("$")
+        if algo != "scrypt":
+            return False
+        digest = hashlib.scrypt(
+            str(password).encode("utf-8"), salt=bytes.fromhex(salt_hex),
+            n=int(n), r=int(r), p=int(p), dklen=len(bytes.fromhex(digest_hex)),
+        )
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def email_account(email: str) -> sqlite3.Row | None:
+    """The email account row, with its password hash, or None."""
+    init()
+    with conn() as db:
+        return db.execute(
+            "SELECT * FROM users WHERE provider = 'email' AND subject = ?", (email,)
+        ).fetchone()
+
+
+def create_email_user(email: str, name: str, password: str) -> dict:
+    """Make one real email account. The caller has already checked the fields."""
+    init()
+    now = time.time()
+    uid = uuid.uuid4().hex[:16]
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen, password_hash)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
+            (uid, "email", email, email, name, "", now, now, hash_password(password)),
+        )
+        row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    _STATS["at"] = 0.0
+    return _user(row) or {}
+
+
+def create_session(user_id: str) -> str:
+    init()
+    token = uuid.uuid4().hex + uuid.uuid4().hex
+    now = time.time()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO sessions(token, user_id, created_at, last_seen) VALUES(?,?,?,?)",
+            (token, user_id, now, now),
+        )
+    return token
+
+
+def session_user(token: str | None) -> dict | None:
+    if not token:
+        return None
+    init()
+    now = time.time()
+    # Reads do not need the write lock: WAL lets many readers run at once.
+    with conn() as db:
+        row = db.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
+        if row is None:
+            return None
+        # A session lives 30 days. An old one is removed on sight.
+        if now - float(row["created_at"] or 0) > 30 * 24 * 3600:
+            with _LOCK, conn() as wdb:
+                wdb.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            return None
+        user = db.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+        rating = db.execute(
+            "SELECT stars FROM ratings WHERE user_id = ?", (row["user_id"],)
+        ).fetchone()
+        # A busy page must not write the database on every request. One touch
+        # per minute is enough for "active now", and it keeps the server fast.
+        if now - float(row["last_seen"] or 0) > 60:
+            with _LOCK, conn() as wdb:
+                wdb.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, token))
+                wdb.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, row["user_id"]))
+    data = _user(user) or {}
+    data["rating"] = int(rating["stars"]) if rating else 0
+    return data
+
+
+# How many real uses a person does before Smartoai.code asks for a star rating.
+RATE_AFTER = 3
+
+
+def bump_use(user_id: str | None) -> None:
+    """Count one real use of the app (a scan, an upload, a connector run)."""
+    if not user_id:
+        return
+    init()
+    with _LOCK, conn() as db:
+        db.execute("UPDATE users SET uses = uses + 1 WHERE id = ?", (user_id,))
+
+
+def rate(user_id: str, stars: int) -> dict:
+    """Save one rating per account. A later rating replaces the old one."""
+    init()
+    stars = max(1, min(5, int(stars)))
+    now = time.time()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO ratings(user_id, stars, created_at, updated_at) VALUES(?,?,?,?)"
+            " ON CONFLICT(user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at",
+            (user_id, stars, now, now),
+        )
+    _STATS["at"] = 0.0
+    return {"stars": stars}
+
+
+# --------------------------------------------------------------- AI cache
+
+
+def cache_get(key: str) -> str | None:
+    """Cached model reply for an identical prompt. Saves free-tier credit."""
+    init()
+    with conn() as db:
+        row = db.execute("SELECT value FROM ai_cache WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else None
+
+
+def cache_set(key: str, value: str) -> None:
+    init()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO ai_cache(key, value, at) VALUES(?,?,?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at",
+            (key, value, time.time()),
+        )
+        db.execute(
+            "DELETE FROM ai_cache WHERE key IN (SELECT key FROM ai_cache ORDER BY at DESC LIMIT -1 OFFSET 4000)"
+        )
+
+
+def dismiss_rating(user_id: str | None) -> None:
+    if not user_id:
+        return
+    init()
+    with _LOCK, conn() as db:
+        db.execute("UPDATE users SET rating_dismissed = 1 WHERE id = ?", (user_id,))
+
+
+def user_flags(user: dict | None) -> dict:
+    """What the app needs to know about rating and first-time setup."""
+    if not user:
+        return {"show_rating": False, "rating": 0}
+    uses = int(user.get("uses") or 0)
+    rating = int(user.get("rating") or 0)
+    show = uses >= RATE_AFTER and not rating and not user.get("rating_dismissed")
+    return {"show_rating": bool(show), "rating": rating}
+
+
+def delete_account(user_id: str | None) -> None:
+    """Remove the account, its sessions and its rating. Chats stay on disk."""
+    if not user_id:
+        return
+    init()
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM ratings WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM user_settings WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+
+def drop_session(token: str | None) -> None:
+    if not token:
+        return
+    init()
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+# ------------------------------------------------------------------ swarm read
+
+
+def swarm_state(chat_id: str) -> dict:
+    init()
+    now = time.time()
+    with conn() as db:
+        run = db.execute("SELECT * FROM swarm_runs WHERE chat_id = ?", (chat_id,)).fetchone()
+        auto = db.execute("SELECT * FROM autopilot WHERE chat_id = ?", (chat_id,)).fetchone()
+        agents = db.execute(
+            "SELECT * FROM swarm_agents WHERE chat_id = ? ORDER BY n", (chat_id,)
+        ).fetchall()
+        counts = {}
+        for row in db.execute(
+            "SELECT status, COUNT(*) FROM swarm_tasks WHERE chat_id = ? GROUP BY status",
+            (chat_id,),
+        ):
+            counts[row[0]] = row[1]
+        findings = db.execute(
+            "SELECT * FROM swarm_findings WHERE chat_id = ? ORDER BY id DESC LIMIT 200",
+            (chat_id,),
+        ).fetchall()
+        live = 0
+        for row in agents:
+            if row["heartbeat"] and now - row["heartbeat"] < 60 and row["status"] != "stopped":
+                live += 1
+    return {
+        "chat_id": chat_id,
+        "now": now,
+        "autopilot": dict(auto) if auto else None,
+        "run": dict(run) if run else None,
+        "agents": [dict(row) for row in agents],
+        "agents_live": live,
+        "tasks": {
+            "new": counts.get("new", 0),
+            "running": counts.get("running", 0),
+            "done": counts.get("done", 0),
+            "error": counts.get("error", 0),
+        },
+        "findings": [dict(row) for row in findings],
+        "patched": sum(1 for row in findings if row["status"] in {"patched", "verified"}),
+        "verified": sum(1 for row in findings if row["status"] == "verified"),
+    }
+
+
+# ------------------------------------------------------------------ autopilot
+
+
+def autopilot_get(chat_id: str) -> dict | None:
+    init()
+    with conn() as db:
+        row = db.execute("SELECT * FROM autopilot WHERE chat_id = ?", (chat_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def autopilot_set(chat_id: str, *, enabled: bool, interval_min: int, size: int,
+                  instruction: str, connector_id: str, skill: str = "general") -> dict:
+    """Save the 24/7 schedule of one chat. It lives in SQLite, so a server
+    restart does not lose it."""
+    init()
+    now = time.time()
+    interval = max(1, min(1440, int(interval_min or 60)))
+    agents = max(1, min(128, int(size or 4)))
+    next_run = now if enabled else None
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO autopilot(chat_id, enabled, interval_min, size, instruction, connector_id,"
+            " next_run_at, last_status, runs, created_at, updated_at, skill)"
+            " VALUES(?,?,?,?,?,?,?,?,0,?,?,?)"
+            " ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,"
+            " interval_min=excluded.interval_min, size=excluded.size, instruction=excluded.instruction,"
+            " connector_id=excluded.connector_id, next_run_at=excluded.next_run_at,"
+            " last_status=excluded.last_status, skill=excluded.skill, updated_at=excluded.updated_at",
+            (chat_id, 1 if enabled else 0, interval, agents, instruction[:2000], connector_id,
+             next_run, "on" if enabled else "paused", now, now, (skill or "general")[:40]),
+        )
+    return autopilot_get(chat_id) or {}
+
+
+def swarm_active_chats() -> list[str]:
+    """Chats with a live or starting swarm, used to cap parallel work per account."""
+    init()
+    with conn() as db:
+        rows = db.execute(
+            "SELECT chat_id FROM swarm_runs WHERE status IN ('running', 'starting')"
+        ).fetchall()
+    return [row["chat_id"] for row in rows]
+
+
+def autopilot_due(now: float | None = None) -> list[dict]:
+    init()
+    now = time.time() if now is None else now
+    with conn() as db:
+        rows = db.execute(
+            "SELECT * FROM autopilot WHERE enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?)"
+            " ORDER BY next_run_at", (now,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def autopilot_enabled() -> list[dict]:
+    init()
+    with conn() as db:
+        rows = db.execute("SELECT * FROM autopilot WHERE enabled = 1 ORDER BY chat_id").fetchall()
+    return [dict(row) for row in rows]
+
+
+def autopilot_mark(chat_id: str, status: str, next_run_at: float | None,
+                   started: bool = False) -> None:
+    now = time.time()
+    with _LOCK, conn() as db:
+        if started:
+            db.execute(
+                "UPDATE autopilot SET last_status = ?, next_run_at = ?, last_run_at = ?,"
+                " runs = runs + 1, updated_at = ? WHERE chat_id = ?",
+                (status[:300], next_run_at, now, now, chat_id),
+            )
+        else:
+            db.execute(
+                "UPDATE autopilot SET last_status = ?, next_run_at = ?, updated_at = ? WHERE chat_id = ?",
+                (status[:300], next_run_at, now, chat_id),
+            )
+
+
+def autopilot_reschedule(chat_id: str, when: float) -> None:
+    """The worker died. Let the loop start a fresh pass now."""
+    with _LOCK, conn() as db:
+        db.execute("UPDATE autopilot SET next_run_at = ?, updated_at = ? WHERE chat_id = ?",
+                   (when, time.time(), chat_id))
+
+
+def autopilot_pause(chat_id: str, status: str = "paused") -> None:
+    with _LOCK, conn() as db:
+        db.execute(
+            "UPDATE autopilot SET enabled = 0, next_run_at = NULL, last_status = ?, updated_at = ?"
+            " WHERE chat_id = ?", (status[:300], time.time(), chat_id),
+        )
+
+
+def autopilot_resume() -> None:
+    """On server start, every enabled schedule runs its next pass soon."""
+    with _LOCK, conn() as db:
+        db.execute("UPDATE autopilot SET next_run_at = ?, updated_at = ? WHERE enabled = 1",
+                   (time.time(), time.time()))
+
+
+def autopilot_delete(chat_id: str) -> None:
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM autopilot WHERE chat_id = ?", (chat_id,))
+
+
+# ------------------------------------------------------------------ activity
+
+
+def activity_add(user_id: str | None, chat_id: str | None, kind: str, text: str) -> None:
+    """One real event for the activity feed. Nothing is added unless work ran."""
+    init()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO activity(user_id, chat_id, kind, text, created_at) VALUES(?,?,?,?,?)",
+            (user_id or "", chat_id or "", kind[:40], text[:500], time.time()),
+        )
+
+
+def activity_list(user_id: str | None, chat_id: str | None = None, limit: int = 50) -> list[dict]:
+    if not user_id:
+        return []
+    init()
+    limit = max(1, min(200, int(limit)))
+    with conn() as db:
+        if chat_id:
+            rows = db.execute(
+                "SELECT * FROM activity WHERE user_id = ? AND chat_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, chat_id, limit),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                "SELECT * FROM activity WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+# --------------------------------------------------------------- API tokens
+
+
+def token_create(user_id: str, name: str = "") -> dict:
+    """Make one API token for CI. Only its hash is stored; the full value is
+    shown once, at creation."""
+    import hashlib
+    import secrets
+
+    init()
+    raw = "vg_" + secrets.token_urlsafe(32)
+    tid = uuid.uuid4().hex[:12]
+    now = time.time()
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO api_tokens(id, user_id, name, prefix, token_hash, created_at) VALUES(?,?,?,?,?,?)",
+            (tid, user_id, (name or "CI token")[:60], raw[:10], digest, now),
+        )
+    return {"id": tid, "name": (name or "CI token")[:60], "prefix": raw[:10], "token": raw,
+            "created_at": now}
+
+
+def token_list(user_id: str) -> list[dict]:
+    if not user_id:
+        return []
+    init()
+    with conn() as db:
+        rows = db.execute(
+            "SELECT id, name, prefix, created_at, last_used_at, revoked FROM api_tokens"
+            " WHERE user_id = ? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def token_verify(raw: str) -> dict | None:
+    """Return the account behind a valid bearer token, or None."""
+    import hashlib
+
+    raw = (raw or "").strip()
+    if not raw.startswith("vg_"):
+        return None
+    init()
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT user_id FROM api_tokens WHERE token_hash = ? AND revoked = 0", (digest,)
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?", (now, digest))
+        user = db.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+    return _user(user) if user else None
+
+
+def token_revoke(user_id: str, tid: str) -> bool:
+    if not user_id or not tid:
+        return False
+    init()
+    with _LOCK, conn() as db:
+        changed = db.execute(
+            "UPDATE api_tokens SET revoked = 1 WHERE id = ? AND user_id = ?", (tid, user_id)
+        ).rowcount
+    return bool(changed)

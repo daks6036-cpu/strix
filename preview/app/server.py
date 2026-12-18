@@ -1,4 +1,4 @@
-"""Strix Chat - a local app front end for the real Strix pentest engine.
+"""Smartoai.code - a local app front end for the real Strix pentest engine.
 
 This is not a rewrite of Strix. It is a small web app (stdlib only) that talks
 to the same engine the CLI uses:
@@ -19,6 +19,8 @@ Usage:
 
 from __future__ import annotations
 
+from envcompat import env_value
+
 import argparse
 import gzip
 import hashlib
@@ -29,6 +31,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -37,9 +40,16 @@ import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+import auth  # noqa: E402
+import cloud  # noqa: E402
+import connectors  # noqa: E402
+import store  # noqa: E402
 ROOT = APP_DIR.parent.parent
 STATIC_DIR = APP_DIR / "static"
 LOCAL_ENGINE = APP_DIR / "local_engine.py"
@@ -48,8 +58,26 @@ CHATS_DIR = DATA_DIR / "chats"
 SOURCES_DIR = DATA_DIR / "sources"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 RUNS_DIR = ROOT / "strix_runs"
+SWARM_DIR = DATA_DIR / "swarm"
+SWARM_ENGINE = APP_DIR / "swarm_engine.py"
+
+SESSION_COOKIE = "smartoai_session"
+VISITOR_COOKIE = "smartoai_vid"
+# Old cookie names still work, so a current sign-in is not lost.
+LEGACY_COOKIES = {"smartoai_session": "vigil_session", "smartoai_vid": "vigil_vid"}
+COOKIE_AGE = 30 * 24 * 3600
+SWARM: dict[str, subprocess.Popen] = {}
+FIX_LOCKS: dict[str, threading.Lock] = {}
+FIX_LOCKS_GUARD = threading.Lock()
+UPLOAD_SLOTS = threading.BoundedSemaphore(int(env_value("UPLOAD_SLOTS") or 8))
+RATE_BUCKETS: dict[str, list[float]] = {}
+RATE_GUARD = threading.Lock()
+AUTOPILOT_WAKE = threading.Event()
+AUTOPILOT_THREAD_NAME = "vigil-autopilot"
 
 MAX_UPLOAD = 8 * 1024 * 1024 * 1024  # 8 GiB per file
+MAX_JSON_BODY = 1 * 1024 * 1024  # 1 MiB for JSON requests
+MAX_CHATS_PER_USER = int(env_value("MAX_CHATS") or 200)
 MAX_UNPACKED_FILES = 300_000
 MAX_UNPACKED_BYTES = 16 * 1024 * 1024 * 1024  # stop a zip bomb at 16 GiB
 UPLOAD_CHUNK = 1024 * 1024
@@ -136,21 +164,27 @@ def _write_json(path: Path, payload) -> None:
     tmp.replace(path)
 
 
-def load_settings() -> dict:
-    settings = _read_json(SETTINGS_PATH, {})
+def load_settings(user_id: str | None = None) -> dict:
+    """AI provider settings for ONE account. A key is never read from or
+    written to another account, and the old global file is not used."""
+    settings = store.settings_get(user_id) if user_id else {}
     if not isinstance(settings, dict):
         settings = {}
     settings.setdefault("active", None)
-    settings.setdefault("providers", {})
+    if not isinstance(settings.get("providers"), dict):
+        settings["providers"] = {}
     settings.setdefault("scan_mode", "quick")
     settings.setdefault("max_budget", 10)
     settings.setdefault("engine", "auto")
+    settings.setdefault("power", "saver")
+    if settings.get("power") not in {"saver", "balanced", "max"}:
+        settings["power"] = "saver"
     return settings
 
 
-def public_settings() -> dict:
+def public_settings(user_id: str | None = None) -> dict:
     """Settings safe for the browser: keys are never sent back."""
-    settings = load_settings()
+    settings = load_settings(user_id)
     saved = {}
     for pid, entry in settings.get("providers", {}).items():
         if not isinstance(entry, dict):
@@ -166,6 +200,7 @@ def public_settings() -> dict:
         "scan_mode": settings.get("scan_mode", "quick"),
         "max_budget": settings.get("max_budget", 10),
         "engine": settings.get("engine", "auto"),
+        "power": settings.get("power", "saver"),
     }
 
 
@@ -190,9 +225,9 @@ def provider_env(pid: str, api_key: str | None) -> dict[str, str]:
     return {name: api_key for name in PROVIDER_ENV.get(pid, ())}
 
 
-def active_route() -> tuple[str, str, str | None, str | None] | None:
-    """(model_id, provider_id, api_key, api_base) for the active provider."""
-    settings = load_settings()
+def active_route(user_id: str | None = None) -> tuple[str, str, str | None, str | None] | None:
+    """(model_id, provider_id, api_key, api_base) for this account's active provider."""
+    settings = load_settings(user_id)
     pid = settings.get("active")
     entry = settings.get("providers", {}).get(pid or "")
     if not pid or not isinstance(entry, dict) or pid not in PROVIDER_BY_ID:
@@ -205,6 +240,26 @@ def active_route() -> tuple[str, str, str | None, str | None] | None:
     return model_id, pid, entry.get("api_key") or None, entry.get("api_base") or None
 
 
+def needs_key(user_id: str | None = None) -> bool:
+    """True when THIS account has no AI provider key saved yet, so the app
+    must ask for its own key. A key of another account does not count."""
+    settings = load_settings(user_id)
+    providers = settings.get("providers") or {}
+    for entry in providers.values():
+        if isinstance(entry, dict) and str(entry.get("api_key") or "").strip():
+            return False
+    active = settings.get("active")
+    if active and PROVIDER_BY_ID.get(active, {}).get("kind") == "local":
+        return False
+    return True
+
+
+def me_payload(user: dict | None) -> dict:
+    flags = store.user_flags(user)
+    uid = user["id"] if user else None
+    return {"user": user, "show_rating": flags["show_rating"], "needs_key": needs_key(uid)}
+
+
 def chat_path(chat_id: str) -> Path:
     return CHATS_DIR / f"{chat_id}.json"
 
@@ -213,38 +268,62 @@ def valid_id(chat_id: str) -> bool:
     return bool(re.fullmatch(r"[a-f0-9]{12}", chat_id))
 
 
-def load_chat(chat_id: str) -> dict | None:
+_CHAT_SUMMARY_CACHE: dict = {"at": 0.0, "items": None}
+
+
+def load_chat(chat_id: str, owner_id: str | None = None) -> dict | None:
+    """Read one chat. When ``owner_id`` is given, a chat of another account
+    is reported as not there, so an id cannot be used to read someone else's
+    code, findings or messages."""
     if not valid_id(chat_id):
         return None
     data = _read_json(chat_path(chat_id), None)
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if owner_id is not None and str(data.get("owner_id") or "") != str(owner_id):
+        return None
+    return data
 
 
 def save_chat(chat: dict) -> None:
     chat["updated_at"] = time.time()
     _write_json(chat_path(chat["id"]), chat)
+    _CHAT_SUMMARY_CACHE["at"] = 0.0
 
 
-def chat_summaries() -> list[dict]:
-    items = []
-    if CHATS_DIR.is_dir():
-        for path in CHATS_DIR.glob("*.json"):
-            data = _read_json(path, None)
-            if not isinstance(data, dict):
-                continue
-            run = data.get("run") or {}
-            items.append(
-                {
-                    "id": data.get("id"),
-                    "title": data.get("title") or "New scan",
-                    "updated_at": data.get("updated_at") or 0,
-                    "target": data.get("target") or (data.get("source") or {}).get("path"),
-                    "files": int((data.get("source") or {}).get("files") or 0),
-                    "status": run.get("status") or "idle",
-                    "findings": len(data.get("findings") or []),
-                }
-            )
+def chat_summaries(owner_id: str | None = None) -> list[dict]:
+    now = time.time()
+    cached = _CHAT_SUMMARY_CACHE["items"]
+    if cached is None or now - _CHAT_SUMMARY_CACHE["at"] > 1.5:
+        items = []
+        if CHATS_DIR.is_dir():
+            for path in CHATS_DIR.glob("*.json"):
+                data = _read_json(path, None)
+                if not isinstance(data, dict):
+                    continue
+                run = data.get("run") or {}
+                items.append(
+                    {
+                        "id": data.get("id"),
+                        "owner_id": data.get("owner_id") or "",
+                        "title": data.get("title") or "New scan",
+                        "updated_at": data.get("updated_at") or 0,
+                        "target": data.get("target") or (data.get("source") or {}).get("path"),
+                        "files": int((data.get("source") or {}).get("files") or 0),
+                        "status": run.get("status") or "idle",
+                        "findings": len(data.get("findings") or []),
+                    }
+                )
+        _CHAT_SUMMARY_CACHE.update({"at": now, "items": items})
+        cached = items
+    # Copy each row: the caller removes the owner_id key, and that must not
+    # change the shared cache for the next account.
+    items = [dict(item) for item in cached]
+    if owner_id is not None:
+        items = [item for item in items if item.get("owner_id") == owner_id]
     items.sort(key=lambda item: item["updated_at"], reverse=True)
+    for item in items:
+        item.pop("owner_id", None)
     return items
 
 
@@ -266,13 +345,18 @@ def prune_empty_chats(keep: str | None = None) -> None:
             continue
         if data.get("findings"):
             continue
+        # A chat made seconds ago may belong to another account that is about
+        # to upload code. Only old empty chats are cleaned up.
+        if time.time() - float(data.get("created_at") or 0) < 3600:
+            continue
         path.unlink(missing_ok=True)
         shutil.rmtree(SOURCES_DIR / path.stem, ignore_errors=True)
 
 
-def new_chat(title: str = "New scan") -> dict:
+def new_chat(title: str = "New scan", owner_id: str = "") -> dict:
     chat = {
         "id": uuid.uuid4().hex[:12],
+        "owner_id": owner_id,
         "title": title,
         "created_at": time.time(),
         "updated_at": time.time(),
@@ -322,10 +406,18 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
                 if not rel or info.is_dir() or not take(rel, info.file_size):
                     continue
                 (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+                actual = 0
                 with zf.open(info) as src, (dest / rel).open("wb") as out:
-                    shutil.copyfileobj(src, out, UPLOAD_CHUNK)
+                    while True:
+                        if not take(rel, 0) or total + actual > MAX_UNPACKED_BYTES:
+                            raise ValueError("the archive expands past the size limit")
+                        chunk = src.read(UPLOAD_CHUNK)
+                        if not chunk:
+                            break
+                        actual += len(chunk)
+                        out.write(chunk)
                 written += 1
-                total += info.file_size
+                total += actual
                 if len(names) < 400:
                     names.append(rel)
         return {"files": written, "bytes": total, "names": names}
@@ -341,15 +433,27 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
                 if src is None:
                     continue
                 (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+                actual = 0
                 with src, (dest / rel).open("wb") as out:
-                    shutil.copyfileobj(src, out, UPLOAD_CHUNK)
+                    while True:
+                        if total + actual > MAX_UNPACKED_BYTES:
+                            raise ValueError("the archive expands past the size limit")
+                        chunk = src.read(UPLOAD_CHUNK)
+                        if not chunk:
+                            break
+                        actual += len(chunk)
+                        out.write(chunk)
                 written += 1
-                total += member.size
+                total += actual
                 if len(names) < 400:
                     names.append(rel)
         return {"files": written, "bytes": total, "names": names}
     # A plain file. A folder upload keeps its relative path, so the tree stays.
-    rel = _safe_rel(name or path.name) or Path(name or path.name).name
+    rel = _safe_rel(name or path.name)
+    if not rel:
+        raw = Path(name or path.name).name
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw).lstrip(".")[:120] or "upload.bin"
+        rel = safe_name
     (dest / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), dest / rel)
     return {"files": 1, "bytes": (dest / rel).stat().st_size, "names": [rel]}
@@ -463,7 +567,7 @@ def host_check() -> dict:
         return _HOST_CACHE["value"]
     python = python_binary()
     if python is None:
-        value = {"ok": False, "detail": "The Strix dependencies are not installed yet."}
+        value = {"ok": False, "detail": "The scan engine dependencies are not installed yet."}
     else:
         try:
             probe = subprocess.run(
@@ -475,7 +579,7 @@ def host_check() -> dict:
             value = {
                 "ok": ok,
                 "detail": "The host backend is ready." if ok
-                else "The Strix dependencies are missing or old. Click Install.",
+                else "The scan engine dependencies are missing or old. Click Install.",
             }
         except Exception:
             value = {"ok": False, "detail": "The host backend did not answer."}
@@ -483,11 +587,11 @@ def host_check() -> dict:
     return value
 
 
-def run_mode() -> str:
+def run_mode(user_id: str | None = None) -> str:
     """``sandbox``, ``host`` (full agent, no Docker) or ``local`` (fallback)."""
     if docker_check()["ok"]:
         return "sandbox"
-    wanted = load_settings().get("engine", "auto")
+    wanted = load_settings(user_id).get("engine", "auto")
     if wanted == "local":
         return "local"
     if host_check()["ok"]:
@@ -495,14 +599,14 @@ def run_mode() -> str:
     return "local"
 
 
-def _preflight_now() -> dict:
-    route = active_route()
-    mode = run_mode()
+def _preflight_now(user_id: str | None = None) -> dict:
+    route = active_route(user_id)
+    mode = run_mode(user_id)
     engine_ok = python_binary() is not None and LOCAL_ENGINE.is_file() or engine_binary() is not None
     checks = [
         {
             "id": "engine",
-            "label": "Strix engine",
+            "label": "Scan engine",
             "ok": engine_ok,
             "required": True,
             "detail": "Engine installed." if engine_ok
@@ -516,7 +620,7 @@ def _preflight_now() -> dict:
             "required": True,
             "detail": {
                 "sandbox": "Docker is ready, so the full agent runs in its sandbox.",
-                "host": "No Docker. The full Strix agent runs on this machine in an isolated "
+                "host": "No Docker. The full agent runs on this machine in an isolated "
                 "workspace, with no container.",
                 "local": "No Docker and no installed engine. The built-in local engine runs "
                 "the rule scan, the live header check and the AI review.",
@@ -548,37 +652,52 @@ def _preflight_now() -> dict:
 # about a second. The page must not wait for that on every load: keep the last
 # answer and refresh it in the background.
 PREFLIGHT_TTL = 45.0
-_PREFLIGHT: dict = {"at": 0.0, "value": None, "busy": False}
+_PREFLIGHT: dict[str, dict] = {}
+_PREFLIGHT_GUARD = threading.Lock()
 
 
-def _refresh_preflight() -> None:
-    if _PREFLIGHT["busy"]:
-        return
-    _PREFLIGHT["busy"] = True
+def _refresh_preflight(user_id: str | None) -> None:
+    key = user_id or ""
+    with _PREFLIGHT_GUARD:
+        entry = _PREFLIGHT.setdefault(key, {"at": 0.0, "value": None, "busy": False})
+        if entry["busy"]:
+            return
+        entry["busy"] = True
 
     def worker() -> None:
         try:
-            value = _preflight_now()
-            _PREFLIGHT.update({"at": time.time(), "value": value})
+            value = _preflight_now(user_id)
+            with _PREFLIGHT_GUARD:
+                _PREFLIGHT[key] = {"at": time.time(), "value": value, "busy": False}
         except Exception:  # noqa: BLE001
-            pass
-        finally:
-            _PREFLIGHT["busy"] = False
+            with _PREFLIGHT_GUARD:
+                _PREFLIGHT.setdefault(key, {"at": 0.0, "value": None, "busy": False})["busy"] = False
 
     threading.Thread(target=worker, name="preflight", daemon=True).start()
 
 
-def preflight(wait: bool = False) -> dict:
-    """The cached setup state. A stale answer is still better than a wait."""
-    cached = _PREFLIGHT["value"]
-    fresh = cached is not None and time.time() - _PREFLIGHT["at"] < PREFLIGHT_TTL
+def preflight(user_id: str | None = None, wait: bool = False) -> dict:
+    """The cached setup state for one account. A stale answer is still
+    better than a wait. The cache is small and bounded."""
+    key = user_id or ""
+    with _PREFLIGHT_GUARD:
+        entry = _PREFLIGHT.get(key)
+        if entry is None:
+            if len(_PREFLIGHT) > 5000:
+                _PREFLIGHT.clear()
+            entry = {"at": 0.0, "value": None, "busy": False}
+            _PREFLIGHT[key] = entry
+        cached = entry["value"]
+        at = entry["at"]
+    fresh = cached is not None and time.time() - at < PREFLIGHT_TTL
     if fresh and not wait:
         return cached
     if cached is None or wait:
-        value = _preflight_now()
-        _PREFLIGHT.update({"at": time.time(), "value": value})
+        value = _preflight_now(user_id)
+        with _PREFLIGHT_GUARD:
+            _PREFLIGHT[key] = {"at": time.time(), "value": value, "busy": False}
         return value
-    _refresh_preflight()
+    _refresh_preflight(user_id)
     return cached
 
 
@@ -667,6 +786,27 @@ def run_snapshot() -> set[str]:
     return {p.name for p in RUNS_DIR.iterdir() if p.is_dir()}
 
 
+TARGET_RE = re.compile(r"^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,600}$")
+
+
+def clean_target(value: str | None) -> tuple[str, str]:
+    """Check a scan target before it becomes an argument of a command line.
+
+    A value that starts with a dash, or holds a new line or a control
+    character, could be read as a flag by the engine. It is refused.
+    """
+    target = str(value or "").strip()
+    if not target:
+        return "", ""
+    if target.startswith("-") or "\n" in target or "\r" in target or "\0" in target:
+        return "", "The target is not valid. Do not start it with a dash or add new lines."
+    if any(ord(ch) < 32 for ch in target):
+        return "", "The target holds a control character."
+    if len(target) > 600 or not TARGET_RE.fullmatch(target):
+        return "", "The target is not valid. Use a URL, a domain, an IP or a source file name."
+    return target, ""
+
+
 def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
     chat = load_chat(chat_id)
     if chat is None:
@@ -674,17 +814,21 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
     if (chat.get("run") or {}).get("status") == "running":
         raise ValueError("a scan is already running in this chat")
 
-    mode = run_mode()
-    route = active_route()
+    owner = str(chat.get("owner_id") or "") or None
+    mode = run_mode(owner)
+    route = active_route(owner)
     if route is None and mode != "local":
         return {"ok": False, "reason": "provider"}
 
     source = chat.get("source") or {}
-    chosen = (target or "").strip() or source.get("path") or ""
+    safe, problem = clean_target(target)
+    if problem:
+        return {"ok": False, "reason": "target", "error": problem}
+    chosen = safe or source.get("path") or ""
     if not chosen:
         return {"ok": False, "reason": "target"}
 
-    settings = load_settings()
+    settings = load_settings(owner)
     env = dict(os.environ)
     env.update({"NO_COLOR": "1", "TERM": "dumb"})
     env["PATH"] = f"{Path.home() / '.local' / 'bin'}:" + env.get("PATH", "")
@@ -706,13 +850,20 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
     else:
         model_label = "rules only (no AI provider)"
 
+    # The model gets every agent power, and the white hat loop stays the agent's
+    # job: find a hole, prove it, write the patch, then check the patch closes it.
+    instruction = (
+        instruction
+        + "\n\nAct as an autonomous white hat. Read every file fully, including large"
+        " files; if a tool shows only the start of a large file, read the rest in parts"
+        " before you report."
+        "\nWork in a loop: find a loophole, prove it, write the patch, then check that"
+        " the patch closes it. Do not stop after the first finding. Repeat until a full"
+        " pass finds no new bug. Rank each finding by how easy it is to abuse, and give"
+        " the fix for each one. Test only systems the user is allowed to test."
+    )
+
     if mode in {"sandbox", "host"}:
-        # A long file must not be judged from its first page.
-        instruction = (
-            instruction
-            + "\n\nRead every file fully, including large files. If a tool shows only the"
-            " start of a large file, read the rest in parts before you report."
-        )
         uv = uv_binary()
         if uv is None:
             return {"ok": False, "reason": "no-uv"}
@@ -892,6 +1043,7 @@ def _finish(chat_id: str, code: int, error: str | None, before: set[str] | None)
             {"role": "agent", "text": text, "ts": time.time(), "kind": "result"}
         )
         save_chat(chat)
+        store.activity_add(chat.get("owner_id"), chat_id, "scan", text[:400])
 
 
 def stop_scan(chat_id: str) -> bool:
@@ -918,6 +1070,671 @@ def stop_scan(chat_id: str) -> bool:
             save_chat(chat)
     LIVE.pop(chat_id, None)
     return True
+
+
+# -------------------------------------------------------- swarm report files
+
+
+def swarm_report_text(chat_id: str) -> str:
+    """A markdown report of one swarm run, made from the real database rows."""
+    state = store.swarm_state(chat_id)
+    run = state.get("run") or {}
+    lines = [
+        "# Smartoai.code agent swarm report",
+        "",
+        f"- Chat: {chat_id}",
+        f"- State: {run.get('status') or 'no swarm yet'}",
+        f"- Worker: {run.get('connector_name') or 'built-in white hat'}",
+        f"- Model: {run.get('model') or 'none'}",
+        f"- Tasks done: {(state.get('tasks') or {}).get('done', 0)}",
+        f"- Findings: {len(state.get('findings') or [])}",
+        f"- Patches: {state.get('patched', 0)}",
+        "",
+    ]
+    findings = state.get("findings") or []
+    if not findings:
+        lines.append("No finding was recorded.")
+    for index, item in enumerate(findings, start=1):
+        lines += [
+            f"## {index}. [{str(item.get('severity') or 'info').upper()}] {item.get('title')}",
+            "",
+            f"- Where: `{item.get('path')}` line {item.get('line')}",
+            f"- State: {item.get('status')}",
+            f"- Why: {item.get('why') or ''}",
+        ]
+        if item.get("fix"):
+            lines += ["", "```", str(item.get("fix")), "```"]
+        lines.append("")
+    lines += ["", "Test only systems you are allowed to test."]
+    return "\n".join(lines)
+
+
+def swarm_patches_text(chat_id: str) -> str:
+    """A unified diff between the uploaded source and the patched working copy."""
+    source = SOURCES_DIR / chat_id
+    work = SWARM_DIR / chat_id / "patched"
+    if not source.is_dir() or not work.is_dir():
+        return ""
+    before = connectors.snapshot_tree(source)
+    after = connectors.snapshot_tree(work)
+    changed = connectors.changed_paths(before, after)
+    parts = []
+    for rel in changed[:60]:
+        parts.append(connectors._text_diff(source / rel, work / rel, rel))  # noqa: SLF001
+    return "\n".join(parts)
+
+
+def swarm_sarif_text(chat_id: str) -> str:
+    """SARIF 2.1.0 results from the real swarm findings, for CI and code hosts."""
+    state = store.swarm_state(chat_id)
+    findings = state.get("findings") or []
+    rules: dict[str, dict] = {}
+    results: list[dict] = []
+    levels = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
+    for item in findings:
+        title = str(item.get("title") or "Finding")
+        severity = str(item.get("severity") or "medium").lower()
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "finding"
+        if slug not in rules:
+            rules[slug] = {
+                "id": slug,
+                "name": title[:120],
+                "shortDescription": {"text": title[:200]},
+                "properties": {"severity": severity, "cwe": item.get("cwe") or ""},
+            }
+        try:
+            line = max(1, int(item.get("line") or 1))
+        except (TypeError, ValueError):
+            line = 1
+        message = title + (f": {item.get('why')}" if item.get("why") else "")
+        results.append({
+            "ruleId": slug,
+            "level": levels.get(severity, "warning"),
+            "message": {"text": message[:1000]},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": str(item.get("path") or "unknown").replace("\\", "/")},
+                "region": {"startLine": line},
+            }}],
+            "properties": {
+                "severity": severity,
+                "status": item.get("status") or "found",
+                "fix": str(item.get("fix") or "")[:500],
+            },
+        })
+    doc = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "Smartoai.code", "rules": list(rules.values())}},
+            "results": results,
+            "properties": {"chat_id": chat_id, "state": (state.get("run") or {}).get("status") or "idle"},
+        }],
+    }
+    return json.dumps(doc, indent=2)
+
+
+# ------------------------------------------------- auto size, fixes, dashboard
+
+TEXT_EXT = {
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte",
+    ".php", ".rb", ".go", ".java", ".kt", ".cs", ".rs", ".c", ".h", ".cpp",
+    ".hpp", ".swift", ".scala", ".sql", ".sh", ".bash", ".yml", ".yaml",
+    ".json", ".env", ".conf", ".ini", ".toml", ".xml", ".html", ".htm",
+    ".ejs", ".hbs", ".pug", ".twig", ".tf", ".properties", ".pl", ".lua",
+}
+SKIP_SCAN_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+    ".next", ".nuxt", "coverage", ".mypy_cache", ".pytest_cache", "vendor",
+    "test", "tests", "__tests__", "e2e", "cypress", "fixtures", "spec", "stories",
+}
+GENERATED_FILES = {
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+    "composer.lock", "cargo.lock", "poetry.lock", "go.sum", "gemfile.lock",
+    "pipfile.lock", "bun.lockb", "package.json",
+}
+GENERATED_SUFFIX = (".min.js", ".min.css", ".bundle.js", ".map", ".d.ts")
+
+
+def swarm_cap() -> int:
+    try:
+        return max(1, min(256, int(env_value("SWARM_MAX") or 128)))
+    except (TypeError, ValueError):
+        return 128
+
+
+def _roster() -> list[dict]:
+    """The named specialist agents of the built-in swarm."""
+    try:
+        import swarm_engine  # noqa: PLC0415
+
+        return swarm_engine.roster_public()
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _roster_count() -> int:
+    return len(_roster())
+
+
+def _subagent_count() -> int:
+    try:
+        import swarm_engine  # noqa: PLC0415
+
+        return len(swarm_engine.SUBAGENTS)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def max_swarms_per_owner() -> int:
+    try:
+        return max(1, min(50, int(env_value("MAX_SWARMS") or 3)))
+    except (TypeError, ValueError):
+        return 3
+
+
+# Skill packs for automations and autopilot. Each one adds a focused order to
+# every agent in the pass. The full agent prompt stays in place.
+SKILLS = [
+    {"id": "general", "name": "Full audit (all bug classes)", "prompt": ""},
+    {"id": "injection", "name": "Injection: SQL, NoSQL, command, template",
+     "prompt": "Focus on injection: SQL, NoSQL, command, template, LDAP and XPath. Trace every user input to the query or shell call."},
+    {"id": "access", "name": "Access control: IDOR, BOLA, missing authz",
+     "prompt": "Focus on broken access control: IDOR, BOLA, missing login or role checks, privilege escalation and tenant isolation."},
+    {"id": "secrets", "name": "Secrets and credentials",
+     "prompt": "Focus on hardcoded secrets, weak keys, tokens trusted without a signature check, and private data in logs or responses."},
+    {"id": "api", "name": "API and GraphQL security",
+     "prompt": "Focus on API abuse: mass assignment, excessive data exposure, missing rate limits, unsafe GraphQL queries and object-level authorization."},
+    {"id": "uploads", "name": "Files, uploads and path traversal",
+     "prompt": "Focus on unsafe uploads, path traversal, zip slip, unsafe file write, XXE and deserialization of untrusted data."},
+    {"id": "web", "name": "Web client: XSS, CSRF, redirects",
+     "prompt": "Focus on XSS, CSRF, open redirect, clickjacking, postMessage, DOM sinks and unsafe template rendering."},
+    {"id": "logic", "name": "Business logic and race conditions",
+     "prompt": "Focus on business logic that works as designed but can be abused: price or amount changes, replay, workflow bypass and race conditions."},
+    {"id": "crypto", "name": "Crypto, TLS and sessions",
+     "prompt": "Focus on weak crypto, disabled certificate checks, insecure randomness, insecure cookies and session fixation."},
+    {"id": "cloud", "name": "Cloud, IaC and supply chain",
+     "prompt": "Focus on cloud and infrastructure configuration, over-broad IAM, public buckets, CI pipeline risk and dependency supply-chain problems."},
+]
+SKILL_BY_ID = {s["id"]: s for s in SKILLS}
+
+
+def skill_text(skill_id: str, instruction: str) -> str:
+    skill = SKILL_BY_ID.get(str(skill_id or "general")) or SKILL_BY_ID["general"]
+    parts = [p for p in (skill["prompt"], str(instruction or "").strip()) if p]
+    return "\n".join(parts)[:2000]
+
+
+def _project_shape(chat_id: str) -> dict:
+    """Measure the real source tree. The result picks the agent count."""
+    source = SOURCES_DIR / chat_id
+    files = 0
+    total = 0
+    chunks = 0
+    if source.is_dir():
+        for path in source.rglob("*"):
+            if files >= 100_000:
+                break
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(source).parts
+            if any(part in SKIP_SCAN_DIRS or (part.startswith(".") and part != ".env") for part in rel_parts):
+                continue
+            lname = path.name.lower()
+            if lname in GENERATED_FILES or lname.endswith(GENERATED_SUFFIX):
+                continue
+            if path.suffix.lower() not in TEXT_EXT:
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            files += 1
+            total += size
+            chunks += max(1, (size + 11_999) // 12_000)
+    cap = swarm_cap()
+    if chunks <= 2:
+        size_pick = 2
+    elif chunks <= 8:
+        size_pick = 4
+    elif chunks <= 24:
+        size_pick = 6
+    elif chunks <= 60:
+        size_pick = 10
+    elif chunks <= 120:
+        size_pick = 16
+    elif chunks <= 300:
+        size_pick = 24
+    elif chunks <= 600:
+        size_pick = 32
+    elif chunks <= 1200:
+        size_pick = 40
+    elif chunks <= 2500:
+        size_pick = 56
+    else:
+        size_pick = cap
+    size_pick = max(1, min(cap, size_pick))
+    return {
+        "files": files, "bytes": total, "chunks": chunks,
+        "auto_size": size_pick, "cap": cap,
+        "explain": (
+            f"Auto picked {size_pick} agent(s): the code has {files} text file(s), "
+            f"{total // 1024} KB, about {chunks} review part(s). This machine runs up to {cap} at once."
+        ),
+    }
+
+
+def _mcp_ready(owner_id: str | None) -> list[dict]:
+    """MCP servers of this account that are connected and ready."""
+    if not owner_id:
+        return []
+    # An agent wrapper (HTTP) and a stdio MCP server are both "MCP" in the UI.
+    return [
+        c for c in connectors.list_connectors(owner_id)
+        if c.get("kind") in {"mcp", "http"} and c.get("status") == "connected"
+    ]
+
+
+def _fix_lock(chat_id: str) -> threading.Lock:
+    with FIX_LOCKS_GUARD:
+        lock = FIX_LOCKS.get(chat_id)
+        if lock is None:
+            lock = threading.Lock()
+            FIX_LOCKS[chat_id] = lock
+        return lock
+
+
+def apply_approved_fixes(chat_id: str, finding_ids: list[int] | None = None,
+                         connector_id: str = "",
+                         route: tuple | None = None) -> dict:
+    """The user agreed. Apply the suggested lines to the working copy now.
+
+    If an MCP server or coding agent worked on this chat, it runs a fix pass
+    next, on the approved findings only. Review always comes first; fixes
+    never run before the user's yes.
+    """
+    with _fix_lock(chat_id):
+        import swarm_engine  # noqa: PLC0415
+
+        result = swarm_engine.apply_pending_fixes(chat_id, finding_ids)
+        if connector_id:
+            model_id, _pid, api_key, api_base = route if route else ("", "", None, None)
+            try:
+                fix = swarm_engine.fix_with_connector(
+                    chat_id, connector_id, finding_ids, model_id, api_key, api_base
+                )
+            except Exception as exc:  # noqa: BLE001
+                fix = {"ran": False, "error": str(exc)[:300]}
+            result["connector_fix"] = fix
+    return result
+
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+AUTH_GUARD: dict[str, list[float]] = {}
+AUTH_GUARD_LOCK = threading.Lock()
+
+
+def check_email_signup(body: dict) -> tuple[dict | None, str]:
+    """Validate a new email account. No field may be empty or weak."""
+    name = " ".join(str(body.get("name") or "").split())
+    email = str(body.get("email") or "").strip().lower()
+    password = str(body.get("password") or "")
+    if not name:
+        return None, "Type your name. It cannot be empty."
+    if len(name) < 2 or len(name) > 60:
+        return None, "Your name must be 2 to 60 characters."
+    if not re.search(r"[A-Za-z\u00C0-\u024F\u0400-\u04FF]", name):
+        return None, "Your name must hold at least one letter."
+    if not email:
+        return None, "Type your email. It cannot be empty."
+    if len(email) > 254 or not EMAIL_RE.match(email) or ".." in email:
+        return None, "Type a real email address, for example name@example.com."
+    if not password:
+        return None, "Type a password. It cannot be empty."
+    if len(password) < 8 or len(password) > 128:
+        return None, "Your password must be 8 to 128 characters."
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
+        return None, "Your password needs at least one letter and one number."
+    return {"name": name, "email": email, "password": password}, ""
+
+
+def _dashboard(user_id: str | None) -> dict:
+    """Real security posture from this account's findings. No seeded values."""
+    chats = chat_summaries(user_id) if user_id else []
+    ids = [c["id"] for c in chats if c.get("id")]
+    empty = {
+        "score": None, "total": 0, "open": 0, "fixed": 0, "verified": 0,
+        "by_severity": {}, "by_status": {}, "by_source": {}, "top_files": [],
+        "scans": 0, "chats": len(ids), "fix_rate": None, "task_done": 0,
+        "agents": 0, "cloud": cloud.status(), "mcp": _mcp_ready(user_id),
+    }
+    if not ids:
+        return empty
+    marks = ",".join("?" for _ in ids)
+    with store.conn() as db:
+        findings = db.execute(
+            f"SELECT severity, status, source, path FROM swarm_findings WHERE chat_id IN ({marks})", ids
+        ).fetchall()
+        tasks_done = db.execute(
+            f"SELECT COUNT(*) FROM swarm_tasks WHERE chat_id IN ({marks}) AND status = 'done'", ids
+        ).fetchone()[0]
+        scans = db.execute(
+            f"SELECT COUNT(*) FROM swarm_runs WHERE chat_id IN ({marks}) AND started_at IS NOT NULL", ids
+        ).fetchone()[0]
+        agents = db.execute(
+            f"SELECT COUNT(*) FROM swarm_agents WHERE chat_id IN ({marks})", ids
+        ).fetchone()[0]
+    by_sev: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    by_source: dict[str, int] = {}
+    files: dict[str, int] = {}
+    open_weight = 0
+    weights = {"critical": 12, "high": 7, "medium": 3, "low": 1, "info": 0}
+    for row in findings:
+        sev = str(row["severity"] or "info").lower()
+        status = str(row["status"] or "found")
+        src = str(row["source"] or "agent")
+        by_sev[sev] = by_sev.get(sev, 0) + 1
+        by_status[status] = by_status.get(status, 0) + 1
+        by_source[src] = by_source.get(src, 0) + 1
+        files[row["path"]] = files.get(row["path"], 0) + 1
+        if status not in {"patched", "verified"}:
+            open_weight += weights.get(sev, 2)
+    total = len(findings)
+    fixed = sum(n for s, n in by_status.items() if s in {"patched", "verified"})
+    verified = by_status.get("verified", 0)
+    score = None if total == 0 else max(0, min(100, 100 - open_weight))
+    top = sorted(files.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+    return {
+        "score": score, "total": total, "open": total - fixed, "fixed": fixed,
+        "verified": verified, "by_severity": by_sev, "by_status": by_status,
+        "by_source": by_source, "top_files": [{"path": p, "count": n} for p, n in top],
+        "scans": int(scans or 0), "chats": len(ids),
+        "fix_rate": round(verified / total, 2) if total else None,
+        "task_done": int(tasks_done or 0), "agents": int(agents or 0),
+        "cloud": cloud.status(), "mcp": _mcp_ready(user_id),
+    }
+
+
+# ---------------------------------------------------------- swarm and autopilot
+
+
+def autopilot_alive() -> bool:
+    return any(t.name == AUTOPILOT_THREAD_NAME and t.is_alive() for t in threading.enumerate())
+
+
+def _swarm_alive(chat_id: str) -> bool:
+    """True when a real swarm worker for this chat is alive.
+
+    After a server restart the process is no longer in ``SWARM``, so the pid
+    and the command line in ``/proc`` are checked too. That way a running
+    worker is adopted, not started twice.
+    """
+    proc = SWARM.get(chat_id)
+    if proc is not None and proc.poll() is None:
+        return True
+    store.init()
+    with store.conn() as db:
+        row = db.execute("SELECT pid, status FROM swarm_runs WHERE chat_id = ?", (chat_id,)).fetchone()
+    if not row or row["status"] not in {"running", "starting"} or not row["pid"]:
+        return False
+    pid = int(row["pid"])
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+    except OSError:
+        return False
+    return "swarm_engine.py" in cmdline and chat_id in cmdline
+
+
+def _kill_swarm(chat_id: str) -> None:
+    """Stop the swarm worker for one chat, even one adopted after a restart."""
+    pids: list[int] = []
+    proc = SWARM.pop(chat_id, None)
+    if proc is not None and proc.poll() is None:
+        pids.append(proc.pid)
+    store.init()
+    with store.conn() as db:
+        row = db.execute("SELECT pid FROM swarm_runs WHERE chat_id = ?", (chat_id,)).fetchone()
+    if row and row["pid"]:
+        pid = int(row["pid"])
+        if pid not in pids and pid > 0 and pid != os.getpid():
+            try:
+                cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+            except OSError:
+                cmdline = []
+            if "swarm_engine.py" in cmdline and chat_id in cmdline:
+                pids.append(pid)
+    for pid in pids:
+        try:
+            os.killpg(os.getpgid(pid), signal.SIGTERM)
+        except Exception:  # noqa: BLE001
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:  # noqa: BLE001
+                pass
+    if pids:
+        time.sleep(0.3)
+        for pid in pids:
+            try:
+                if Path(f"/proc/{pid}").exists():
+                    os.killpg(os.getpgid(pid), signal.SIGKILL)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _launch_swarm(chat_id: str, size: int = 0, connector_id: str = "",
+                  instruction: str = "", requeue: bool = True,
+                  retry_errors: bool = False) -> dict:
+    """Start one real swarm worker for a chat. Used by the button and autopilot.
+
+    ``size`` of 0 (or empty) means Auto: the server measures the source tree
+    and picks the number of agents. Rules, the AI model and, when connected,
+    an MCP server all take part in the same pass.
+    """
+    chat = load_chat(chat_id)
+    if chat is None:
+        return {"ok": False, "error": "The chat is not there."}
+    source = SOURCES_DIR / chat["id"]
+    if not source.is_dir():
+        cloud.restore_source(chat["id"], source)
+    if not source.is_dir():
+        return {"ok": False, "error": "Add the source code first."}
+    shape = _project_shape(chat["id"])
+    cap = shape["cap"]
+    try:
+        requested = int(size or 0)
+    except (TypeError, ValueError):
+        requested = 0
+    auto = requested <= 0
+    chosen = shape["auto_size"] if auto else max(1, min(requested, cap))
+    connector_id = str(connector_id or "").strip()
+    auto_mcp = False
+    if not connector_id and chat.get("owner_id"):
+        ready_mcp = _mcp_ready(chat["owner_id"])
+        if ready_mcp:
+            connector_id = ready_mcp[0]["id"]
+            auto_mcp = True
+    connector = None
+    row = None
+    if connector_id:
+        row = connectors.get_connector(connector_id)
+        if row is None or row["kind"] not in {"agent", "mcp", "http"}:
+            return {"ok": False, "error": "Pick a connected worker first."}
+        if chat.get("owner_id") and str(row.get("owner_id") or "") != str(chat.get("owner_id")):
+            return {"ok": False, "error": "Pick a connected worker from your own account."}
+        if not connectors.connector_ready(row):
+            return {"ok": False, "error": f"{row['name']} has no API key. Add a key in MCP first."}
+        checked = connectors.test_connector(connector_id)
+        if not checked.get("ok"):
+            detail = str(checked.get("detail") or "")
+            return {"ok": False, "error": f"{row['name']} is not ready. {detail}".strip()}
+        connector = checked["connector"]
+        connector_kind = row["kind"]
+    else:
+        connector_kind = ""
+    owner = str(chat.get("owner_id") or "") or None
+    # One account must not fill the machine with parallel swarms.
+    if owner:
+        active = [c for c in store.swarm_active_chats() if c != chat["id"]]
+        busy = 0
+        for other in active:
+            other_chat = load_chat(other)
+            if other_chat and str(other_chat.get("owner_id") or "") == owner and _swarm_alive(other):
+                busy += 1
+        if busy >= max_swarms_per_owner():
+            return {
+                "ok": False,
+                "error": f"This account already runs {busy} swarm(s). Stop one first, or raise SMARTOAI_MAX_SWARMS (old name: VIGIL_MAX_SWARMS).",
+            }
+    route = active_route(owner)
+    if connector_kind == "mcp" and route is None:
+        return {"ok": False, "error": "The MCP worker needs an AI model to drive its tools. Add an AI provider key first."}
+    if connector is None and route is None:
+        return {"ok": False, "error": "Add an AI provider key first, or pick a connected agent as the worker."}
+    python = python_binary()
+    if python is None or not SWARM_ENGINE.is_file():
+        return {"ok": False, "error": "The engine is not installed yet."}
+    if _swarm_alive(chat["id"]):
+        return {"ok": False, "error": "The swarm is already running."}
+
+    if route:
+        model_id, provider_id, api_key, api_base = route
+    else:
+        model_id, provider_id, api_key, api_base = "", "", None, None
+    owner_settings = load_settings(owner)
+    power = owner_settings.get("power") or "saver"
+    env = dict(os.environ)
+    env.update({"NO_COLOR": "1", "TERM": "dumb", "SMARTOAI_SWARM_MAX": str(cap), "VIGIL_SWARM_MAX": str(cap)})
+    if route:
+        env["STRIX_LLM"] = model_id
+        if api_key:
+            env["LLM_API_KEY"] = api_key
+            env.update(provider_env(provider_id, api_key))
+        if api_base and PROVIDER_BY_ID[provider_id]["kind"] == "local":
+            env["LLM_API_BASE"] = api_base
+        else:
+            env.pop("LLM_API_BASE", None)
+
+    run_dir = SWARM_DIR / chat["id"]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / "engine.log"
+    mcp_name = connector["name"] if connector and connector_kind in {"mcp", "http"} else ""
+    store.init()
+    with store._LOCK, store.conn() as db:  # noqa: SLF001
+        db.execute(
+            "INSERT INTO swarm_runs(chat_id, status, size, threads, model, target, started_at, stopped_at, note,"
+            " connector, connector_name, auto_size, combined, mcp_name, power)"
+            " VALUES(?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?)"
+            " ON CONFLICT(chat_id) DO UPDATE SET status='starting', size=excluded.size,"
+            " model=excluded.model, target=excluded.target, started_at=excluded.started_at,"
+            " stopped_at=NULL, note=excluded.note, connector=excluded.connector,"
+            " connector_name=excluded.connector_name, auto_size=excluded.auto_size,"
+            " combined=excluded.combined, mcp_name=excluded.mcp_name, power=excluded.power",
+            (chat["id"], "starting", chosen, 0, model_id, str(source), time.time(),
+             shape["explain"], connector_id if connector else "",
+             connector["name"] if connector else "", 1 if auto else 0, 1, mcp_name, power),
+        )
+    if api_key:
+        # The key goes in the environment, not on the command line, so other
+        # local users cannot read it from the process list.
+        env["SMARTOAI_SWARM_KEY"] = api_key
+        env["VIGIL_SWARM_KEY"] = api_key
+    cmd = [
+        python, str(SWARM_ENGINE),
+        "--chat", chat["id"],
+        "--source", str(source),
+        "--size", str(chosen),
+        "--model", model_id,
+        "--base", api_base or "",
+        "--instruction", str(instruction or "")[:2000],
+        "--connector", connector["id"] if connector else "",
+        "--power", power,
+    ]
+    if requeue:
+        cmd.append("--requeue")
+    elif retry_errors:
+        cmd.append("--retry-errors")
+    try:
+        log = log_path.open("a", encoding="utf-8")
+        mode = "auto" if auto else "chosen"
+        log.write(
+            f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} start {chosen} agent(s) ({mode})"
+            f" + rules + AI{' + MCP ' + mcp_name if mcp_name else ''} ---\n"
+        )
+        log.flush()
+        proc = subprocess.Popen(
+            cmd, cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"Could not start: {exc}"}
+    SWARM[chat["id"]] = proc
+    worker = f" with {connector['name']}" if connector else ""
+    message = (
+        f"{shape['explain']} " if auto else f"{chosen} real agent(s) started (the machine can run {cap}). "
+    )
+    message += f"Combined pass: rules + AI model{worker}. Power: {power}. Rules, findings and patches are real."
+    if connector and auto_mcp:
+        message += " Your connected MCP server joined the pass."
+    if connector and connector_kind == "mcp":
+        message += f" MCP: {connector['name']}."
+    return {"ok": True, "message": message, "size": chosen, "auto": auto,
+            "combined": True, "mcp": mcp_name, "shape": shape,
+            "swarm": store.swarm_state(chat["id"])}
+
+def autopilot_loop() -> None:
+    """Server-side loop that keeps enabled chats scanning around the clock.
+
+    It runs inside the app server, not in the browser. Closing the page or
+    signing out does not stop it. If the server restarts, saved schedules are
+    loaded from SQLite and the next pass starts again.
+    """
+    while True:
+        try:
+            now = time.time()
+            for row in store.autopilot_enabled():
+                chat_id = row["chat_id"]
+                interval = max(1, min(1440, int(row["interval_min"] or 60)))
+                due = row["next_run_at"] is None or float(row["next_run_at"]) <= now
+                alive = _swarm_alive(chat_id)
+                if due:
+                    if alive:
+                        store.autopilot_mark(chat_id, "running", now + 300)
+                        continue
+                    if not (SOURCES_DIR / chat_id).is_dir():
+                        store.autopilot_mark(chat_id, "waiting for source", now + max(60, interval * 30))
+                        continue
+                    result = _launch_swarm(
+                        chat_id, int(row["size"] or 0), row["connector_id"] or "",
+                        skill_text(str(row.get("skill") or "general"), row["instruction"] or ""),
+                        requeue=True,
+                    )
+                    if result.get("ok"):
+                        time.sleep(0.8)
+                        worker_proc = SWARM.get(chat_id)
+                        if worker_proc is None or worker_proc.poll() is not None:
+                            store.autopilot_mark(
+                                chat_id, "worker stopped at once; check the model or worker settings",
+                                now + max(300, interval * 60), started=True,
+                            )
+                            print(f"[autopilot] {chat_id}: worker stopped at once", flush=True)
+                        else:
+                            store.autopilot_mark(chat_id, "started", now + interval * 60, started=True)
+                            print(f"[autopilot] {chat_id}: pass started", flush=True)
+                    else:
+                        store.autopilot_mark(
+                            chat_id, "could not start: " + str(result.get("error") or "unknown"),
+                            now + max(300, interval * 60),
+                        )
+                        print(f"[autopilot] {chat_id}: {result.get('error')}", flush=True)
+                elif row["last_status"] in {"started", "running"} and not alive:
+                    # The worker died between passes. Start the next pass now.
+                    store.autopilot_reschedule(chat_id, now)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[autopilot] loop error: {exc}", flush=True)
+        AUTOPILOT_WAKE.wait(10.0)
+        AUTOPILOT_WAKE.clear()
 
 
 # ---------------------------------------------------------------------- http
@@ -950,19 +1767,69 @@ def _static_entry(path: Path):
     return entry
 
 
+def _delete_account_data(uid: str) -> None:
+    """Remove every chat, source tree, swarm folder and connector of one account."""
+    for summary in chat_summaries(uid):
+        chat_id = str(summary.get("id") or "")
+        if not valid_id(chat_id):
+            continue
+        try:
+            stop_scan(chat_id)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _kill_swarm(chat_id)
+        except Exception:  # noqa: BLE001
+            pass
+        chat_path(chat_id).unlink(missing_ok=True)
+        shutil.rmtree(SOURCES_DIR / chat_id, ignore_errors=True)
+        shutil.rmtree(SWARM_DIR / chat_id, ignore_errors=True)
+        store.init()
+        store.autopilot_delete(chat_id)
+        with store._LOCK, store.conn() as db:  # noqa: SLF001
+            for table in ("swarm_runs", "swarm_agents", "swarm_tasks", "swarm_findings", "activity"):
+                db.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
+    for row in connectors.list_connectors(uid):
+        connectors.delete_connector(row["id"], uid)
+    with store._LOCK, store.conn() as db:  # noqa: SLF001
+        db.execute("DELETE FROM activity WHERE user_id = ?", (uid,))
+    _CHAT_SUMMARY_CACHE["at"] = 0.0
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "StrixChat/1.0"
+    server_version = "Smartoai.code/1.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A002
         pass
 
     # -- helpers
-    def _json(self, status: HTTPStatus | int, payload) -> None:
+    def _security_headers(self, html: bool = False) -> None:
+        """Hardening headers for every answer. The pages use no inline script."""
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" or \
+                (env_value("PUBLIC_URL") or "").startswith("https://"):
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if html:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; "
+                "base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+            )
+        else:
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+
+    def _json(self, status: HTTPStatus | int, payload, cookies: list[str] | None = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(int(status))
         self.send_header("Content-Type", "application/json")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self._security_headers(html=False)
         # A big chat with many findings is sent many times while a scan runs.
         if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
             body = gzip.compress(body, 5)
@@ -970,12 +1837,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for cookie in cookies or []:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
+
+    def _server_error(self, exc: Exception) -> None:
+        """Log the real error on the server, send a safe message to the browser."""
+        try:
+            print(f"smartoai: request failed: {type(exc).__name__}: {exc}", flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                "ok": False,
+                "error": "Something went wrong on the server. Try again. If it keeps failing, check the server log.",
+            })
+        except Exception:  # noqa: BLE001
+            pass
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if not length:
+            return {}
+        if length > MAX_JSON_BODY:
+            # Never read a huge JSON body into memory. The caller checks the
+            # size first and sends 413.
             return {}
         raw = self.rfile.read(length)
         try:
@@ -984,28 +1871,736 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         return data if isinstance(data, dict) else {}
 
+    def _form(self) -> dict:
+        """Apple sends its callback as a form, not JSON."""
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        fields = parse_qs(raw.decode("utf-8", "replace"))
+        return {key: values[0] for key, values in fields.items() if values}
+
+    # -- session helpers
+    def _cookie(self, name: str) -> str | None:
+        raw = self.headers.get("Cookie") or ""
+        found: dict[str, str] = {}
+        for part in raw.split(";"):
+            key, _, value = part.strip().partition("=")
+            if key and key not in found:
+                found[key] = unquote(value)
+        if name in found:
+            return found[name]
+        legacy = LEGACY_COOKIES.get(name)
+        return found.get(legacy) if legacy else None
+
+    def _cookie_header(self, name: str, value: str, age: int = COOKIE_AGE) -> str:
+        secure = ""
+        if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" or \
+                (env_value("PUBLIC_URL") or "").startswith("https://"):
+            secure = "; Secure"
+        return f"{name}={quote(value)}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}"
+
+    def _base(self) -> str:
+        public = (env_value("PUBLIC_URL") or "").strip().rstrip("/")
+        if public.startswith(("http://", "https://")):
+            return public
+        host = self.headers.get("Host") or "localhost:3000"
+        if not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{1,200}", host):
+            host = "localhost:3000"
+        proto = (self.headers.get("X-Forwarded-Proto") or "").lower() or (
+            "http" if host.startswith("localhost") or host.startswith("127.") else "https"
+        )
+        if proto not in {"http", "https"}:
+            proto = "https"
+        return f"{proto}://{host}"
+
+    def _same_origin(self) -> bool:
+        """Block a state-changing request that comes from another site.
+
+        The browser's Fetch Metadata header is the strongest signal and it
+        still works behind a reverse proxy that rewrites the Host header.
+        """
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site == "cross-site":
+            return False
+        if site in {"same-origin", "none"}:
+            return True
+        origin = self.headers.get("Origin")
+        if not origin:
+            # A browser always sends Origin on a cross-origin POST. A same-site
+            # POST (for example from a sibling subdomain) must prove its origin.
+            return site != "same-site"
+        if origin == "null":
+            return False
+        allowed: set[str] = set()
+        for header in ("Host", "X-Forwarded-Host"):
+            value = (self.headers.get(header) or "").split(",")[0].strip()
+            if value:
+                allowed.add(value)
+        public = (env_value("PUBLIC_URL") or "").strip().rstrip("/")
+        if public:
+            allowed.add(urlsplit(public).netloc)
+        owner = urlsplit(origin)
+        return owner.scheme in {"http", "https"} and owner.netloc.lower() in {a.lower() for a in allowed}
+
+    def _user(self) -> dict | None:
+        return store.session_user(self._cookie(SESSION_COOKIE))
+
+    def _uid(self) -> str | None:
+        user = self._user()
+        return user["id"] if user else None
+
+    def _owned_chat(self, chat_id: str) -> dict | None:
+        # No session means no chat. Never pass None to load_chat here: that
+        # would turn the owner check off and open every account's chats.
+        uid = self._uid()
+        if not uid:
+            return None
+        return load_chat(chat_id, uid)
+
+    def _owned_connector(self, cid: str) -> dict | None:
+        row = connectors.get_connector(cid)
+        uid = self._uid()
+        if row is None or not uid or str(row.get("owner_id") or "") != uid:
+            return None
+        return row
+
+    def _bearer_user(self) -> dict | None:
+        head = self.headers.get("Authorization") or ""
+        if not head.lower().startswith("bearer "):
+            return None
+        return store.token_verify(head.split(" ", 1)[1].strip())
+
+    def _rate_ok(self, limit: int, window: float = 60.0) -> bool:
+        """A small fixed-window limiter per client. A proxy header is trusted
+        only when the operator turns it on (SMARTOAI_TRUST_PROXY=1, old name VIGIL_TRUST_PROXY)."""
+        if env_value("RATE_LIMIT", "1") == "0":
+            return True
+        ip = self.client_address[0] if self.client_address else "?"
+        if env_value("TRUST_PROXY") == "1":
+            ip = (self.headers.get("X-Forwarded-For") or ip).split(",")[0].strip() or ip
+        now = time.time()
+        with RATE_GUARD:
+            entry = RATE_BUCKETS.get(ip)
+            if entry is None or now - entry[0] > window:
+                RATE_BUCKETS[ip] = [now, 1]
+                return True
+            if entry[1] >= limit:
+                return False
+            entry[1] += 1
+            if len(RATE_BUCKETS) > 50_000:
+                # Keep memory flat under a flood of different addresses.
+                cutoff = now - window
+                for key, val in list(RATE_BUCKETS.items()):
+                    if val[0] < cutoff:
+                        RATE_BUCKETS.pop(key, None)
+        return True
+
+    def _connector_payload(self) -> dict:
+        return self._connectors_payload()
+
+    def _ensure_user(self) -> tuple[dict, str | None]:
+        """A guest account, so every visitor has a real row and a real id."""
+        user = self._user()
+        if user:
+            return user, None
+        user = store.upsert_user("guest", uuid.uuid4().hex, name="Guest")
+        token = store.create_session(user["id"])
+        return user, self._cookie_header(SESSION_COOKIE, token)
+
+    def _redirect(self, url: str, cookies: list[str] | None = None) -> None:
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", url)
+        self._security_headers(html=False)
+        self.send_header("Cache-Control", "no-store")
+        for cookie in cookies or []:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # -- pages and accounts
+    def _page(self, path: str) -> None:
+        """``/`` is the landing page for a new visitor, the app for a member."""
+        cookies: list[str] = []
+        vid = self._cookie(VISITOR_COOKIE)
+        if vid is None or path in {"/", "/welcome"}:
+            vid = store.note_visit(vid, path)
+            cookies.append(self._cookie_header(VISITOR_COOKIE, vid))
+        user = self._user()
+        if path == "/welcome" or (path == "/" and user is None):
+            self._serve("landing.html", cookies)
+            return
+        if user is None:
+            self._redirect("/welcome")
+            return
+        self._serve("index.html", cookies)
+
+    def _serve(self, name: str, cookies: list[str] | None = None) -> None:
+        candidate = STATIC_DIR / name
+        entry = _static_entry(candidate)
+        if entry is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not there"})
+            return
+        etag, raw, packed, ctype = entry
+        same = self.headers.get("If-None-Match") == etag
+        gzip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(raw) > 1024
+        body = b"" if same else (packed if gzip_ok else raw)
+        self.send_response(HTTPStatus.NOT_MODIFIED if same else HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self._security_headers(html=(ctype or "").startswith("text/html"))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        if gzip_ok and not same:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        for cookie in cookies or []:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _guest(self) -> None:
+        user, cookie = self._ensure_user()
+        vid = store.note_visit(self._cookie(VISITOR_COOKIE), "/welcome")
+        jars = [c for c in (cookie, self._cookie_header(VISITOR_COOKIE, vid)) if c]
+        self._json(HTTPStatus.OK, {"ok": True, "user": user}, cookies=jars)
+
+    def _auth_ip(self) -> str:
+        ip = self.client_address[0] if self.client_address else "?"
+        if env_value("TRUST_PROXY") == "1":
+            ip = (self.headers.get("X-Forwarded-For") or ip).split(",")[0].strip() or ip
+        return ip
+
+    def _email_auth(self, action: str) -> None:
+        """Create or sign in a real email + password account.
+
+        Every field is required. Passwords are stored only as salted scrypt
+        hashes. Attempts are rate-limited per client address.
+        """
+        body = self._body()
+        ip = self._auth_ip()
+        now = time.time()
+        bucket = f"{ip}|{action}"
+        with AUTH_GUARD_LOCK:
+            tries = [t for t in AUTH_GUARD.get(bucket, []) if now - t < 300]
+            if len(tries) >= 10:
+                AUTH_GUARD[bucket] = tries
+                self._json(HTTPStatus.TOO_MANY_REQUESTS, {
+                    "ok": False, "error": "Too many tries. Wait a few minutes and try again.",
+                })
+                return
+            tries.append(now)
+            AUTH_GUARD[bucket] = tries
+            if len(AUTH_GUARD) > 20_000:
+                for k, v in list(AUTH_GUARD.items()):
+                    if not v or now - v[-1] > 300:
+                        AUTH_GUARD.pop(k, None)
+        if action == "register":
+            clean, problem = check_email_signup(body)
+            if clean is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": problem, "field": "form"})
+                return
+            if store.email_account(clean["email"]) is not None:
+                self._json(HTTPStatus.CONFLICT, {
+                    "ok": False, "error": "An account with this email already exists. Sign in instead.",
+                })
+                return
+            try:
+                user = store.create_email_user(clean["email"], clean["name"], clean["password"])
+            except Exception:  # noqa: BLE001
+                self._json(HTTPStatus.CONFLICT, {
+                    "ok": False, "error": "An account with this email already exists. Sign in instead.",
+                })
+                return
+        else:
+            email = str(body.get("email") or "").strip().lower()
+            password = str(body.get("password") or "")
+            if not email or not password:
+                self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Type your email and password."})
+                return
+            row = store.email_account(email)
+            if row is None or not store.verify_password(password, row["password_hash"]):
+                # One generic message, so it does not tell which part was wrong.
+                self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Email or password is not correct."})
+                return
+            user = store._user(row) or {}  # noqa: SLF001
+        token = store.create_session(user["id"])
+        query = parse_qs(urlsplit(self.path).query)
+        vid = store.note_visit(self._cookie(VISITOR_COOKIE), "/welcome")
+        jars = [
+            self._cookie_header(SESSION_COOKIE, token),
+            self._cookie_header(VISITOR_COOKIE, vid),
+        ]
+        store.activity_add(user["id"], "", "account",
+                           "Email account created." if action == "register" else "Signed in with email.")
+        self._json(HTTPStatus.OK, {"ok": True, "user": user, "next": "/app?signin=1"}, cookies=jars)
+
+    def _oauth_callback(self, vendor: str, form: dict) -> None:
+        """Come back from Google or Apple with a code, and open a session."""
+        query = parse_qs(urlsplit(self.path).query)
+
+        def field(name: str) -> str:
+            return str(form.get(name) or (query.get(name) or [""])[0] or "")
+
+        state = field("state")
+        if not auth.check_state(state):
+            self._redirect("/welcome?auth=expired")
+            return
+        if field("error"):
+            self._redirect("/welcome?auth=denied")
+            return
+        code = field("code")
+        if not code:
+            self._redirect("/welcome?auth=nocode")
+            return
+        try:
+            profile = auth.finish(vendor, self._base(), code)
+        except Exception:  # noqa: BLE001
+            self._redirect("/welcome?auth=failed")
+            return
+        user = store.upsert_user(
+            profile["provider"], profile["subject"], profile["email"],
+            profile["name"], profile["avatar"],
+        )
+        token = store.create_session(user["id"])
+        self._redirect("/app?signin=1", [self._cookie_header(SESSION_COOKIE, token)])
+
+    # -- swarm and autopilot
+    def _start_swarm(self) -> None:
+        body = self._body()
+        chat_id = str(body.get("chat_id") or "")
+        chat = self._owned_chat(chat_id)
+        if chat is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+            return
+        size = body.get("size")
+        if size is None or size == "":
+            size = 0
+        retry = bool(body.get("retry_errors"))
+        result = _launch_swarm(
+            chat_id, size, str(body.get("connector_id") or ""),
+            str(body.get("instruction") or ""), requeue=not retry, retry_errors=retry,
+        )
+        if result.get("ok"):
+            uid = self._uid()
+            store.bump_use(uid)
+            store.activity_add(uid, chat_id, "swarm",
+                               f"{'Failed tasks retried' if retry else 'Combined pass started'}: {(result.get('size'))} agent(s), rules + AI"
+                               + (f" + MCP {result.get('mcp')}" if result.get("mcp") else "") + ".")
+        self._json(HTTPStatus.OK, result)
+
+    def _stop_swarm(self) -> None:
+        body = self._body()
+        chat_id = str(body.get("chat_id") or "")
+        if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "unknown chat"})
+            return
+        _kill_swarm(chat_id)
+        store.init()
+        with store._LOCK, store.conn() as db:  # noqa: SLF001
+            db.execute(
+                "UPDATE swarm_runs SET status = 'stopped', stopped_at = ?, note = ? WHERE chat_id = ?",
+                (time.time(), "The swarm was stopped.", chat_id),
+            )
+            db.execute(
+                "UPDATE swarm_agents SET status = 'stopped', heartbeat = 0 WHERE chat_id = ?",
+                (chat_id,),
+            )
+        # A person pressed Stop, so the autopilot must not start it again.
+        store.autopilot_pause(chat_id, "paused by you")
+        store.activity_add(self._uid(), chat_id, "swarm", "Swarm stopped. Autopilot paused.")
+        self._json(HTTPStatus.OK, {"ok": True, "swarm": store.swarm_state(chat_id)})
+
+    def _autopilot_save(self) -> None:
+        body = self._body()
+        chat_id = str(body.get("chat_id") or "")
+        if self._owned_chat(chat_id) is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+            return
+        enabled = bool(body.get("enabled"))
+        try:
+            interval = int(float(body.get("interval_min") or 60))
+        except (TypeError, ValueError):
+            interval = 60
+        try:
+            size = int(float(body.get("size") or 0))
+        except (TypeError, ValueError):
+            size = 0
+        interval = max(1, min(1440, interval))
+        size = max(0, min(64, size))
+        connector_id = str(body.get("connector_id") or "").strip()
+        if connector_id and self._owned_connector(connector_id) is None:
+            self._json(HTTPStatus.OK, {"ok": False, "error": "Pick a connected worker from your own account."})
+            return
+        if connector_id:
+            row = connectors.get_connector(connector_id)
+            if row["kind"] not in {"agent", "mcp", "http"}:
+                self._json(HTTPStatus.OK, {"ok": False, "error": "Pick a worker that can review code."})
+                return
+            if not connectors.connector_ready(row):
+                self._json(HTTPStatus.OK, {
+                    "ok": False, "error": f"{row['name']} has no API key. Add a key in MCP first.",
+                })
+                return
+        skill = str(body.get("skill") or "general").strip()
+        if skill not in SKILL_BY_ID:
+            skill = "general"
+        auto = store.autopilot_set(
+            chat_id, enabled=enabled, interval_min=interval, size=size,
+            instruction=str(body.get("instruction") or "")[:2000], connector_id=connector_id,
+            skill=skill,
+        )
+        store.activity_add(self._uid(), chat_id, "autopilot",
+                           "Autopilot on." if enabled else "Autopilot off.")
+        if enabled:
+            AUTOPILOT_WAKE.set()
+        self._json(HTTPStatus.OK, {
+            "ok": True, "autopilot": auto, "swarm": store.swarm_state(chat_id),
+        })
+
+    def _apply_fix(self) -> None:
+        """The user said yes to a fix or to all fixes."""
+        body = self._body()
+        chat_id = str(body.get("chat_id") or "")
+        chat = self._owned_chat(chat_id)
+        if chat is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+            return
+        if body.get("approve") is not True:
+            self._json(HTTPStatus.BAD_REQUEST, {
+                "ok": False, "error": "Fixes only run after you agree. Send approve: true.",
+            })
+            return
+        if not (SOURCES_DIR / chat_id).is_dir():
+            self._json(HTTPStatus.OK, {"ok": False, "error": "Add the source code first."})
+            return
+        ids = body.get("finding_ids")
+        if not isinstance(ids, list):
+            ids = None
+        uid = self._uid()
+        connector_id = str(body.get("connector_id") or "").strip()
+        if connector_id:
+            row = self._owned_connector(connector_id)
+            if row is None or row.get("kind") not in {"agent", "mcp", "http"}:
+                self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Pick a worker from your own account."})
+                return
+            if not connectors.connector_ready(row):
+                self._json(HTTPStatus.OK, {"ok": False, "error": f"{row['name']} has no API key. Add one in MCP first."})
+                return
+        else:
+            # Continue with the same worker that found the bugs, if it is an MCP
+            # server, wrapper or coding agent of this account.
+            store.init()
+            with store.conn() as db:
+                run_row = db.execute("SELECT connector FROM swarm_runs WHERE chat_id = ?", (chat_id,)).fetchone()
+            if run_row and run_row["connector"]:
+                row = self._owned_connector(str(run_row["connector"]))
+                if row and row.get("kind") in {"agent", "mcp", "http"} and connectors.connector_ready(row):
+                    connector_id = str(row["id"])
+        result = apply_approved_fixes(chat_id, ids, connector_id, active_route(uid))
+        text = (
+            f"Fix approved. Applied {result.get('checked', 0)}; verified {result.get('verified', 0)}, "
+            f"needs a person {result.get('manual', 0)}."
+        )
+        cfix = result.get("connector_fix") or {}
+        if cfix.get("ran"):
+            text += (f" Worker {cfix.get('name')} changed {len(cfix.get('changed') or [])} file(s)"
+                     + (f", put back {len(cfix.get('rejected') or [])} with syntax errors" if cfix.get("rejected") else "") + ".")
+        store.activity_add(uid, chat_id, "fix", text)
+        store.bump_use(uid)
+        self._json(HTTPStatus.OK, {"ok": True, "result": result, "swarm": store.swarm_state(chat_id)})
+
+    # -- connectors
+    def _connectors_payload(self) -> dict:
+        payload = connectors.catalog()
+        uid = self._uid()
+        # With no account, show the catalog only. Never list every account's
+        # connectors or runs.
+        if not uid:
+            payload["connectors"] = []
+            payload["runs"] = []
+            payload["mcp"] = []
+            return payload
+        payload["connectors"] = connectors.list_connectors(uid)
+        payload["runs"] = connectors.list_runs(12, uid)
+        # The UI calls these "MCP" items. Only MCP rows go in this short list.
+        payload["mcp"] = [c for c in payload["connectors"] if c.get("kind") in {"mcp", "http"}]
+        return payload
+
+    def _connector_add(self) -> None:
+        body = self._body()
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        cid = str(body.get("id") or "").strip()
+        if cid and self._owned_connector(cid) is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
+            return
+        try:
+            connector = connectors.save_connector(body, owner_id=uid)
+        except connectors.ConnectorError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+        test = connectors.test_connector(connector["id"])
+        store.activity_add(uid, "", "mcp" if connector.get("kind") == "mcp" else "connector",
+                           f"Added {connector['name']} ({connector.get('kind')}). Status: {connector.get('status')}.")
+        payload = self._connectors_payload()
+        payload.update({"ok": bool(test.get("ok")), "connector": test.get("connector") or connector, "test": test})
+        self._json(HTTPStatus.OK, payload)
+
+    def _connector_test(self) -> None:
+        cid = str(self._body().get("id") or "").strip()
+        if self._owned_connector(cid) is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
+            return
+        try:
+            test = connectors.test_connector(cid)
+        except connectors.ConnectorError as exc:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
+            return
+        payload = self._connectors_payload()
+        payload.update({"ok": bool(test.get("ok")), "connector": test.get("connector"), "test": test})
+        self._json(HTTPStatus.OK, payload)
+
+    def _connector_delete(self) -> None:
+        cid = str(self._body().get("id") or "").strip()
+        if not connectors.delete_connector(cid, self._uid()):
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
+            return
+        payload = self._connectors_payload()
+        payload.update({"ok": True})
+        self._json(HTTPStatus.OK, payload)
+
+    def _connector_run(self) -> None:
+        body = self._body()
+        cid = str(body.get("id") or "").strip()
+        chat = self._owned_chat(str(body.get("chat_id") or ""))
+        if chat is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+            return
+        row = self._owned_connector(cid)
+        if row is None:
+            self._json(HTTPStatus.OK, {"ok": False, "error": "Pick a connector from your own account first."})
+            return
+        if not row["enabled"]:
+            self._json(HTTPStatus.OK, {"ok": False, "error": f"{row['name']} is turned off."})
+            return
+        prompt = str(body.get("prompt") or "").strip()
+        tool = str(body.get("tool") or "").strip()
+        args = body.get("args")
+        if row["kind"] == "mcp":
+            if args in (None, ""):
+                args = {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args.strip() or "{}")
+                except json.JSONDecodeError:
+                    self._json(HTTPStatus.OK, {
+                        "ok": False,
+                        "error": 'The tool arguments must be valid JSON. For example: {"path": "{source}"}',
+                    })
+                    return
+            if not isinstance(args, dict):
+                self._json(HTTPStatus.OK, {"ok": False, "error": "Tool arguments must be a JSON object."})
+                return
+            if not tool:
+                self._json(HTTPStatus.OK, {"ok": False, "error": "Pick a tool from the MCP server first."})
+                return
+        elif not prompt:
+            self._json(HTTPStatus.OK, {"ok": False, "error": "Write what you want the connector to do."})
+            return
+        source = SOURCES_DIR / chat["id"]
+        result = connectors.run_on_chat(cid, chat["id"], source, prompt, tool=tool, args=args)
+        name = str(result.get("connector") or row["name"])
+        if result.get("ok") or result.get("output"):
+            parts = []
+            if row["kind"] == "mcp":
+                parts.append(f"**{name}** ran the tool `{tool}`.")
+            else:
+                parts.append(f"**{name}** answered:")
+            output = str(result.get("output") or "").strip()
+            if output:
+                cut = len(output) > 4000
+                parts.append(output[:4000] + ("\n… (cut here; the full output is in the MCP panel.)" if cut else ""))
+            changed = result.get("changed") or []
+            if changed:
+                parts.append("Changed files in the working copy: " + ", ".join(str(x) for x in changed[:20]))
+            text = "\n\n".join(parts)
+        else:
+            text = f"**{name}** could not finish: {result.get('error') or 'no answer'}"
+        chat.setdefault("messages", []).append({
+            "role": "agent" if result.get("ok") or result.get("output") else "system",
+            "text": text[:7000], "ts": time.time(), "kind": "connector", "connector": cid,
+        })
+        save_chat(chat)
+        uid = self._uid()
+        store.bump_use(uid)
+        store.activity_add(uid, chat["id"], "mcp" if row["kind"] == "mcp" else "connector",
+                           f"Ran {name}" + (f" tool {tool}" if row["kind"] == "mcp" else "") + ".")
+        result["message"] = text[:7000]
+        result["chat_id"] = chat["id"]
+        result["connector_id"] = cid
+        payload = self._connectors_payload()
+        payload.update(result)
+        self._json(HTTPStatus.OK, payload)
+
     # -- routes
     def do_GET(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         try:
+            if not self._rate_ok(1800):
+                self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many requests. Try again in a minute."})
+                return
+            if path in {"/", "/app", "/welcome"}:
+                self._page(path)
+                return
+            if path in {"/privacy", "/terms", "/guide"}:
+                self._serve({"/privacy": "privacy.html", "/terms": "terms.html", "/guide": "guide.html"}[path])
+                return
+            if path == "/license":
+                lic = ROOT / "LICENSE"
+                if not lic.is_file():
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "The license file is not there."})
+                    return
+                self._send_text("LICENSE", lic.read_text(encoding="utf-8"), "text/plain; charset=utf-8", inline=True)
+                return
+            if path == "/agent_wrapper.py":
+                wrapper = APP_DIR / "agent_wrapper.py"
+                if not wrapper.is_file():
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "The wrapper file is not there."})
+                    return
+                self._send_text("agent_wrapper.py", wrapper.read_text(encoding="utf-8"),
+                                "text/x-python; charset=utf-8")
+                return
+            if path == "/healthz":
+                self._json(HTTPStatus.OK, {
+                    "ok": True, "time": time.time(), "db": store.DB_PATH.is_file(),
+                    "autopilot": autopilot_alive(), "cloud": cloud.configured(),
+                    "swarm_cap": swarm_cap(),
+                })
+                return
             if path == "/api/bootstrap":
+                user, new_cookie = self._ensure_user()
+                flags = store.user_flags(user)
+                uid = user["id"]
                 self._json(
                     HTTPStatus.OK,
                     {
-                        "chats": chat_summaries(),
-                        "settings": public_settings(),
+                        "chats": chat_summaries(uid),
+                        "settings": public_settings(uid),
                         "providers": PROVIDERS,
-                        "preflight": preflight(),
+                        "preflight": preflight(uid),
+                        "me": user,
+                        "show_rating": flags["show_rating"],
+                        "needs_key": needs_key(uid),
+                        "mcp": _mcp_ready(uid),
+                        "swarm_cap": swarm_cap(),
+                        "roster": _roster(),
+                        "skills": SKILLS,
+                        "cloud": cloud.status(),
+                        "auth": auth.configured(),
+                        "features": {
+                            "isolation": True, "combined": True, "fix_consent": True,
+                            "auto_agents": True, "preview_tab": True, "api_tokens": True,
+                            "per_account_keys": True, "autopilot_skills": True,
+                            "specialists": _roster_count(),
+                            "subagents": _subagent_count(),
+                            "email_accounts": True, "power_profiles": True,
+                        },
+                        "subagents": _subagent_count(),
                         "version": "preview",
                     },
+                    cookies=[new_cookie] if new_cookie else None,
                 )
                 return
+            if path == "/api/stats":
+                self._json(HTTPStatus.OK, store.stats())
+                return
+            if path == "/api/connectors":
+                self._json(HTTPStatus.OK, self._connectors_payload())
+                return
+            if path == "/api/auth/me":
+                self._json(HTTPStatus.OK, me_payload(self._user()))
+                return
+            if path == "/api/dashboard":
+                self._json(HTTPStatus.OK, _dashboard(self._uid()))
+                return
+            if path == "/api/activity":
+                q = parse_qs(urlsplit(self.path).query)
+                chat_id = q.get("chat", [""])[0]
+                if chat_id and self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                try:
+                    limit = int(q.get("limit", ["50"])[0])
+                except ValueError:
+                    limit = 50
+                self._json(HTTPStatus.OK, {"activity": store.activity_list(self._uid(), chat_id or None, limit)})
+                return
+            if path == "/api/tokens":
+                if not self._uid():
+                    self._json(HTTPStatus.OK, {"tokens": []})
+                    return
+                self._json(HTTPStatus.OK, {"tokens": store.token_list(self._uid() or "")})
+                return
+            if path == "/api/swarm/plan":
+                q = parse_qs(urlsplit(self.path).query)
+                chat_id = q.get("chat", [""])[0]
+                if self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                self._json(HTTPStatus.OK, _project_shape(chat_id))
+                return
+            if path in {"/api/swarm/report.md", "/api/swarm/patches.diff", "/api/swarm/sarif"}:
+                chat_id = parse_qs(urlsplit(self.path).query).get("chat", [""])[0]
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "unknown chat"})
+                    return
+                if path.endswith("report.md"):
+                    self._send_text("swarm-report.md", swarm_report_text(chat_id), "text/markdown; charset=utf-8")
+                elif path.endswith("patches.diff"):
+                    self._send_text("swarm-patches.diff", swarm_patches_text(chat_id), "text/plain; charset=utf-8")
+                else:
+                    self._send_text("vigil.sarif", swarm_sarif_text(chat_id), "application/sarif+json; charset=utf-8")
+                return
+            if path == "/api/auth/providers":
+                self._json(HTTPStatus.OK, {**auth.configured(), "email": True})
+                return
+            if path in {"/api/auth/google/start", "/api/auth/apple/start"}:
+                vendor = "google" if "google" in path else "apple"
+                if not auth.configured().get(vendor):
+                    self._json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": f"{vendor.title()} sign-in is not set up yet."},
+                    )
+                    return
+                base = self._base()
+                self._redirect(auth.start_url(vendor, base, auth.new_state()))
+                return
+            if path in {"/api/auth/google/callback", "/api/auth/apple/callback"}:
+                self._oauth_callback("google" if "google" in path else "apple", {})
+                return
+            if path == "/api/swarm":
+                chat_id = parse_qs(urlsplit(self.path).query).get("chat", [""])[0]
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "unknown chat"})
+                    return
+                state = store.swarm_state(chat_id)
+                state["max_agents"] = swarm_cap()
+                state["auto"] = _project_shape(chat_id)
+                state["mcp_ready"] = _mcp_ready(self._uid())
+                state["combined"] = bool((state.get("run") or {}).get("combined"))
+                state["roster"] = _roster()
+                state["roster_count"] = _roster_count()
+                state["skills"] = SKILLS
+                self._json(HTTPStatus.OK, state)
+                return
             if path == "/api/preflight":
-                self._json(HTTPStatus.OK, preflight(wait=True))
+                self._json(HTTPStatus.OK, preflight(self._uid(), wait=True))
                 return
             match = re.fullmatch(r"/api/chats/([a-f0-9]{12})", path)
             if match:
-                chat = load_chat(match.group(1))
+                chat = self._owned_chat(match.group(1))
                 if chat is None:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
                 else:
@@ -1013,20 +2608,169 @@ class Handler(BaseHTTPRequestHandler):
                 return
             match = re.fullmatch(r"/api/chats/([a-f0-9]{12})/(fixes\.diff|FIXES\.md|report\.md)", path)
             if match:
+                if self._owned_chat(match.group(1)) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
                 self._download(match.group(1), match.group(2))
                 return
             self._static(path)
         except BrokenPipeError:
             pass
         except Exception as exc:  # noqa: BLE001
-            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._server_error(exc)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         try:
+            if not self._rate_ok(360):
+                self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many requests. Try again in a minute."})
+                return
+            is_callback = path in {"/api/auth/google/callback", "/api/auth/apple/callback"}
+            if not is_callback and not self._same_origin():
+                self._json(HTTPStatus.FORBIDDEN, {"error": "This request came from another site, so it was refused."})
+                return
+            is_upload = path.endswith("/upload")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if not is_upload and length > MAX_JSON_BODY:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "The request body is larger than 1 MB."})
+                return
+            if path in {"/api/auth/google/callback", "/api/auth/apple/callback"}:
+                self._oauth_callback("google" if "google" in path else "apple", self._form())
+                return
+            if path == "/api/auth/guest":
+                self._guest()
+                return
+            if path in {"/api/auth/register", "/api/auth/login"}:
+                self._email_auth("register" if path.endswith("register") else "login")
+                return
+            if path == "/api/auth/logout":
+                store.drop_session(self._cookie(SESSION_COOKIE))
+                self._json(
+                    HTTPStatus.OK,
+                    {"ok": True, "user": None},
+                    cookies=[self._cookie_header(SESSION_COOKIE, "", 0)],
+                )
+                return
+            if path == "/api/v1/scan":
+                user = self._bearer_user()
+                if user is None:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Use a valid bearer token."})
+                    return
+                body = self._body()
+                chat_id = str(body.get("chat_id") or "")
+                if load_chat(chat_id, user["id"]) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+                    return
+                result = _launch_swarm(
+                    chat_id, body.get("size") or 0, str(body.get("connector_id") or ""),
+                    str(body.get("instruction") or ""), requeue=True,
+                )
+                if result.get("ok"):
+                    store.activity_add(user["id"], chat_id, "api", "Scan started from the API token.")
+                self._json(HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST, result)
+                return
+            if path == "/api/rating":
+                user = self._user()
+                if user is None:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+                    return
+                try:
+                    stars = int(self._body().get("stars") or 0)
+                except (TypeError, ValueError):
+                    stars = 0
+                if stars < 1 or stars > 5:
+                    self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Pick a whole number from 1 to 5."})
+                    return
+                store.rate(user["id"], stars)
+                fresh = self._user()
+                payload = me_payload(fresh)
+                payload.update({"ok": True, "stars": stars, "stats": store.stats()})
+                self._json(HTTPStatus.OK, payload)
+                return
+            if path == "/api/rating/dismiss":
+                user = self._user()
+                store.dismiss_rating(user["id"] if user else None)
+                self._json(HTTPStatus.OK, {"ok": True, **me_payload(self._user())})
+                return
+            if path == "/api/account/delete":
+                user = self._user()
+                if user is None:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+                    return
+                _delete_account_data(user["id"])
+                store.delete_account(user["id"])
+                self._json(
+                    HTTPStatus.OK,
+                    {"ok": True, "user": None},
+                    cookies=[self._cookie_header(SESSION_COOKIE, "", 0)],
+                )
+                return
+            if path == "/api/tokens":
+                uid = self._uid()
+                if not uid:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+                    return
+                made = store.token_create(uid, str(self._body().get("name") or "CI token")[:60])
+                store.activity_add(uid, "", "token", f"Created API token {made['name']}.")
+                self._json(HTTPStatus.OK, {"ok": True, "token": made, "tokens": store.token_list(uid)})
+                return
+            if path == "/api/tokens/revoke":
+                uid = self._uid()
+                if not uid:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+                    return
+                tid = str(self._body().get("id") or "")
+                ok = store.token_revoke(uid, tid)
+                self._json(HTTPStatus.OK, {"ok": ok, "tokens": store.token_list(uid)})
+                return
+            if path == "/api/swarm/start":
+                self._start_swarm()
+                return
+            if path == "/api/swarm/stop":
+                self._stop_swarm()
+                return
+            if path == "/api/swarm/fix":
+                self._apply_fix()
+                return
+            if path == "/api/autopilot":
+                self._autopilot_save()
+                return
+            if path == "/api/connectors":
+                self._connector_add()
+                return
+            if path == "/api/connectors/test":
+                self._connector_test()
+                return
+            if path == "/api/connectors/run":
+                self._connector_run()
+                return
+            if path == "/api/connectors/delete":
+                self._connector_delete()
+                return
+            if path == "/api/cloud/sync":
+                chat = self._owned_chat(str(self._body().get("chat_id") or ""))
+                if chat is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+                    return
+                result = cloud.sync_source(chat["id"], SOURCES_DIR / chat["id"])
+                self._json(HTTPStatus.OK, result)
+                return
             if path == "/api/chats":
-                prune_empty_chats()
-                chat = new_chat()
+                uid = self._uid()
+                if not uid:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"error": "Open the app first."})
+                    return
+                mine = [c for c in chat_summaries(uid) if c.get("id")]
+                if len(mine) >= MAX_CHATS_PER_USER:
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS, {
+                        "error": f"This account has {len(mine)} chats, the limit. Delete old chats first.",
+                    })
+                    return
+                chat = new_chat(owner_id=uid)
+                store.activity_add(uid, chat["id"], "chat", "New scan chat created.")
                 self._json(HTTPStatus.OK, chat)
                 return
             if path == "/api/settings":
@@ -1034,7 +2778,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/engine/install":
                 install_engine()
-                self._json(HTTPStatus.OK, preflight(wait=True))
+                self._json(HTTPStatus.OK, preflight(self._uid(), wait=True))
                 return
             if path == "/api/provider/test":
                 self._test_provider()
@@ -1042,7 +2786,7 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/chats/([a-f0-9]{12})/(upload|message|stop|rename)", path)
             if match:
                 chat_id, action = match.group(1), match.group(2)
-                chat = load_chat(chat_id)
+                chat = self._owned_chat(chat_id)
                 if chat is None:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
                     return
@@ -1051,7 +2795,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == "message":
                     self._message(chat)
                 elif action == "stop":
-                    self._json(HTTPStatus.OK, {"ok": stop_scan(chat_id), "chat": load_chat(chat_id)})
+                    self._json(HTTPStatus.OK, {"ok": stop_scan(chat_id), "chat": self._owned_chat(chat_id)})
                 else:
                     self._rename(chat)
                 return
@@ -1059,25 +2803,50 @@ class Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             pass
         except Exception as exc:  # noqa: BLE001
-            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._server_error(exc)
 
     def do_PATCH(self) -> None:  # noqa: N802
         self.do_POST()
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
+        if not self._rate_ok(120):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many requests. Try again in a minute."})
+            return
+        if not self._same_origin():
+            self._json(HTTPStatus.FORBIDDEN, {"error": "This request came from another site, so it was refused."})
+            return
         match = re.fullmatch(r"/api/chats/([a-f0-9]{12})", path)
         if not match:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
             return
         chat_id = match.group(1)
+        uid = self._uid()
+        if self._owned_chat(chat_id) is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+            return
         stop_scan(chat_id)
+        _kill_swarm(chat_id)
         chat_path(chat_id).unlink(missing_ok=True)
         shutil.rmtree(SOURCES_DIR / chat_id, ignore_errors=True)
-        self._json(HTTPStatus.OK, {"ok": True, "chats": chat_summaries()})
+        shutil.rmtree(SWARM_DIR / chat_id, ignore_errors=True)
+        store.init()
+        store.autopilot_delete(chat_id)
+        with store._LOCK, store.conn() as db:  # noqa: SLF001
+            for table in ("swarm_runs", "swarm_agents", "swarm_tasks", "swarm_findings"):
+                db.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
+            db.execute("DELETE FROM activity WHERE chat_id = ?", (chat_id,))
+        _CHAT_SUMMARY_CACHE["at"] = 0.0
+        store.activity_add(uid, "", "chat", "A scan chat and its files were deleted.")
+        self._json(HTTPStatus.OK, {"ok": True, "chats": chat_summaries(uid)})
 
     # -- handlers
     def _save_settings(self) -> None:
+        """Save the AI key and model for the signed-in account only."""
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Open the app first."})
+            return
         body = self._body()
         pid = str(body.get("provider") or "").strip()
         if pid not in PROVIDER_BY_ID:
@@ -1085,8 +2854,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         model = str(body.get("model") or "").strip() or PROVIDER_BY_ID[pid]["default_model"]
         api_key = body.get("api_key")
-        api_base = str(body.get("api_base") or "").strip()
-        settings = load_settings()
+        if api_key is not None and len(str(api_key)) > 1000:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "The API key is too long."})
+            return
+        if len(model) > 200:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "The model name is too long."})
+            return
+        api_base = str(body.get("api_base") or "").strip()[:500]
+        settings = load_settings(uid)
         entry = settings["providers"].get(pid) or {}
         entry["model"] = model
         if api_key is not None and str(api_key).strip():
@@ -1094,6 +2869,9 @@ class Handler(BaseHTTPRequestHandler):
         # Only a local server needs a base URL. Saving one on a cloud provider
         # would send its key to the wrong host.
         if PROVIDER_BY_ID[pid].get("needs_base"):
+            if api_base and not re.match(r"^https?://[A-Za-z0-9.\-:/\[\]_]+$", api_base):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "The base URL must start with http:// or https:// and hold no spaces."})
+                return
             entry["api_base"] = api_base
         else:
             entry.pop("api_base", None)
@@ -1105,20 +2883,28 @@ class Handler(BaseHTTPRequestHandler):
         engine = str(body.get("engine") or "").strip()
         if engine in {"auto", "host", "local"}:
             settings["engine"] = engine
+        power = str(body.get("power") or "").strip()
+        if power in {"saver", "balanced", "max"}:
+            settings["power"] = power
         try:
             budget = float(body.get("max_budget"))
-            if budget > 0:
+            if 0 < budget <= 100_000:
                 settings["max_budget"] = budget
         except (TypeError, ValueError):
             pass
-        _write_json(SETTINGS_PATH, settings)
+        store.settings_set(uid, settings)
+        store.activity_add(uid, "", "provider", f"Saved AI provider {pid} for this account.")
         self._json(
             HTTPStatus.OK,
-            {"settings": public_settings(), "preflight": preflight(wait=True)},
+            {"settings": public_settings(uid), "preflight": preflight(uid, wait=True)},
         )
 
     def _test_provider(self) -> None:
         """Send one small request so the user knows the key works."""
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "detail": "Open the app first."})
+            return
         body = self._body()
         pid = str(body.get("provider") or "").strip()
         if pid not in PROVIDER_BY_ID:
@@ -1129,7 +2915,7 @@ class Handler(BaseHTTPRequestHandler):
         prefix = provider["prefix"]
         model_id = model if (not prefix or model.startswith(prefix)) else prefix + model
         typed = str(body.get("api_key") or "").strip()
-        saved = (load_settings().get("providers", {}).get(pid) or {})
+        saved = (load_settings(uid).get("providers", {}).get(pid) or {})
         api_key = typed or saved.get("api_key") or None
         api_base = str(body.get("api_base") or saved.get("api_base") or "").strip() or None
         if provider.get("needs_key") and not api_key:
@@ -1137,6 +2923,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if provider["kind"] != "local":
             api_base = None
+        if api_base:
+            parts = urlsplit(api_base)
+            host = (parts.hostname or "").lower()
+            if parts.scheme not in {"http", "https"} or not host:
+                self._json(HTTPStatus.OK, {"ok": False, "detail": "The base URL must start with http:// or https://."})
+                return
+            if host in {"169.254.169.254", "metadata.google.internal"} or host.endswith(".metadata.google.internal"):
+                self._json(HTTPStatus.OK, {"ok": False, "detail": "The base URL points to a cloud metadata address. It is refused."})
+                return
 
         # The LiteLLM client lives in the Strix interpreter, not in the one that
         # runs this small server, so the check runs in a child process.
@@ -1170,14 +2965,21 @@ class Handler(BaseHTTPRequestHandler):
         if title:
             chat["title"] = title
         if "target" in body:
-            chat["target"] = str(body.get("target") or "").strip()
+            target, problem = clean_target(body.get("target"))
+            if problem:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": problem})
+                return
+            chat["target"] = target
         save_chat(chat)
         self._json(HTTPStatus.OK, chat)
 
     def _message(self, chat: dict) -> None:
         body = self._body()
         text = str(body.get("text") or "").strip()
-        target = str(body.get("target") or "").strip()
+        target, problem = clean_target(body.get("target"))
+        if problem:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": problem})
+            return
         if not text:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "empty message"})
             return
@@ -1190,6 +2992,10 @@ class Handler(BaseHTTPRequestHandler):
 
         result = start_scan(chat["id"], text, target or None)
         fresh = load_chat(chat["id"]) or chat
+        if result.get("ok"):
+            user = self._user()
+            store.bump_use(user["id"] if user else None)
+            store.activity_add(user["id"] if user else None, chat["id"], "scan", "Scan requested in chat.")
         if not result.get("ok"):
             reason = result.get("reason")
             if reason == "provider":
@@ -1232,6 +3038,9 @@ class Handler(BaseHTTPRequestHandler):
         tmp_dir = DATA_DIR / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         tmp = tmp_dir / f"{chat['id']}-{uuid.uuid4().hex[:8]}-{name}"
+        if not UPLOAD_SLOTS.acquire(blocking=False):
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "The upload queue is full. Try again in a moment."})
+            return
         # Write the body straight to disk, one part at a time. A multi-GB
         # upload must never sit in memory, or the app slows for every user.
         remaining = length
@@ -1252,6 +3061,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         finally:
             tmp.unlink(missing_ok=True)
+            UPLOAD_SLOTS.release()
         add_source_files(chat, added)
         if not chat.get("target"):
             chat["target"] = chat["source"]["path"]
@@ -1263,29 +3073,51 @@ class Handler(BaseHTTPRequestHandler):
             {"role": "system", "text": text, "ts": time.time()}
         )
         save_chat(chat)
+        user = self._user()
+        store.bump_use(user["id"] if user else None)
+        store.activity_add(user["id"] if user else None, chat["id"], "upload", text)
+        if cloud.configured():
+            threading.Thread(
+                target=cloud.sync_source, args=(chat["id"], dest), name=f"cloud-{chat['id'][:6]}", daemon=True
+            ).start()
         self._json(HTTPStatus.OK, chat)
 
     # -- static
-    def _download(self, chat_id: str, name: str) -> None:
-        """Send a report or patch file from the run that belongs to this chat."""
-        chat = load_chat(chat_id)
-        if chat is None or not chat.get("run") or not chat["run"].get("run_name"):
-            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
-            return
-        run_dir = RUNS_DIR / str(chat["run"]["run_name"])
-        path = run_dir / name
-        if not path.is_file():
-            self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not in this run"})
-            return
-        body = path.read_text(encoding="utf-8", errors="replace").encode("utf-8")
+    def _send_text(self, filename: str, text: str, ctype: str = "text/plain; charset=utf-8",
+                   inline: bool = False) -> None:
+        body = (text or "").encode("utf-8")
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Type", ctype)
+        kind = "inline" if inline else "attachment"
+        self.send_header("Content-Disposition", f'{kind}; filename="{filename}"')
+        self._security_headers(html=ctype.startswith("text/html"))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _download(self, chat_id: str, name: str) -> None:
+        """Send a report or patch file from the run that belongs to this chat."""
+        chat = load_chat(chat_id, self._uid())
+        if chat is None or not chat.get("run") or not chat["run"].get("run_name"):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
+            return
+        run_name = str(chat["run"]["run_name"] or "")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}", run_name) or run_name in {".", ".."}:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
+            return
+        if name not in {"fixes.diff", "FIXES.md", "report.md"}:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "unknown file"})
+            return
+        run_dir = (RUNS_DIR / run_name).resolve()
+        if RUNS_DIR.resolve() not in run_dir.parents:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
+            return
+        path = run_dir / name
+        if not path.is_file():
+            self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not in this run"})
+            return
+        self._send_text(name, path.read_text(encoding="utf-8", errors="replace"))
 
     def _static(self, path: str) -> None:
         rel = unquote(path).lstrip("/") or "index.html"
@@ -1307,8 +3139,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         etag, raw, packed, ctype = entry
         # Answer 304 on a repeat visit, so a second load sends no body at all.
+        html = (ctype or "").startswith("text/html")
         if self.headers.get("If-None-Match") == etag:
             self.send_response(HTTPStatus.NOT_MODIFIED)
+            self._security_headers(html=html)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
@@ -1317,7 +3151,7 @@ class Handler(BaseHTTPRequestHandler):
         body = packed if gzip_ok else raw
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype)
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self._security_headers(html=html)
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")
         if gzip_ok:
@@ -1329,22 +3163,37 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Strix Chat app server.")
+    parser = argparse.ArgumentParser(description="Smartoai.code app server (Apache-2.0, open-source foundation).")
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--no-autopilot", action="store_true",
+                        help="Do not start the 24/7 autopilot loop.")
     args = parser.parse_args()
 
-    for folder in (CHATS_DIR, SOURCES_DIR):
+    for folder in (CHATS_DIR, SOURCES_DIR, SWARM_DIR):
         folder.mkdir(parents=True, exist_ok=True)
+    store.init()
     prune_empty_chats()
+
+    if args.no_autopilot or env_value("AUTOPILOT") == "0":
+        print("smartoai: autopilot is off for this start", flush=True)
+    else:
+        store.autopilot_resume()
+        threading.Thread(target=autopilot_loop, name=AUTOPILOT_THREAD_NAME, daemon=True).start()
+        print("smartoai: autopilot is on", flush=True)
 
     # Warm the setup checks before the first browser request, so the page opens
     # with the checks already in place.
-    threading.Thread(target=lambda: preflight(wait=True), name="warmup", daemon=True).start()
+    threading.Thread(target=lambda: preflight(None, wait=True), name="warmup", daemon=True).start()
 
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+        request_queue_size = 2048
+
+    httpd = Server((args.host, args.port), Handler)
     httpd.daemon_threads = True
-    print(f"strix chat: http://{args.host}:{args.port}", flush=True)
+    print(f"smartoai: http://{args.host}:{args.port}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

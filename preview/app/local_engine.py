@@ -19,6 +19,8 @@ Usage:
 
 from __future__ import annotations
 
+from envcompat import env_value
+
 import argparse
 import csv
 import json
@@ -36,14 +38,14 @@ from pathlib import Path
 # A big file must still be read. The rule scan reads the whole file, and the AI
 # review splits it into parts, so nothing is dropped just because it is large.
 MAX_FILE_BYTES = 200_000_000
-MAX_FILES = 5000
-MAX_FINDINGS = 500
+MAX_FILES = 100_000
+MAX_FINDINGS = 5000
 MAX_PER_RULE = 4
-AI_MAX_FILES = 60
-AI_MAX_CALLS = 200
+AI_MAX_FILES = int(env_value("AI_MAX_FILES") or 200)
+AI_MAX_CALLS = int(env_value("AI_MAX_CALLS") or 600)
 AI_CHUNK_CHARS = 12_000
 AI_CHUNK_OVERLAP_CHARS = 1_200
-AI_MAX_CHUNKS_PER_FILE = 20
+AI_MAX_CHUNKS_PER_FILE = int(env_value("AI_MAX_CHUNKS") or 60)
 
 # The white hat step. Every finding is turned into a patch where that is safe.
 try:  # noqa: PLC0415
@@ -55,7 +57,14 @@ except Exception:  # noqa: BLE001
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
     ".next", ".nuxt", "coverage", ".mypy_cache", ".pytest_cache", "vendor",
+    "test", "tests", "__tests__", "e2e", "cypress", "fixtures", "spec", "stories",
 }
+GENERATED_FILES = {
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+    "composer.lock", "cargo.lock", "poetry.lock", "go.sum", "gemfile.lock",
+    "pipfile.lock", "bun.lockb", "package.json",
+}
+GENERATED_SUFFIX = (".min.js", ".min.css", ".bundle.js", ".map", ".d.ts")
 TEXT_EXT = {
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte",
     ".php", ".rb", ".go", ".java", ".kt", ".cs", ".rs", ".c", ".h", ".cpp",
@@ -146,11 +155,95 @@ RULES = [
      None,
      "A path from the request can leave the intended folder.",
      "Resolve the path and check that it stays inside the allowed folder."),
-    ("flask-secret", "Flask session secret set in code", "high", "CWE-798",
-     re.compile(r"(?i)(?:app\.secret_key|SECRET_KEY)\s*=\s*['\"][^'\"]{6,}['\"]"),
-     None,
+        ("flask-secret", "Flask session secret set in code", "high", "CWE-798",
+     re.compile(r"(?i)(?:app\.secret_key|SECRET_KEY)\s*=\s*['\"][^'\"]{6,}['\"]"), None,
      "A fixed session key lets an attacker sign their own session cookies.",
      "Read the key from the environment and use a long random value."),
+    ("github-token", "GitHub token committed to the repository", "critical", "CWE-798",
+     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b"), None,
+     "A GitHub token sits in the source. Anyone with the code can use it on your repositories.",
+     "Revoke the token on GitHub, then load a new one from an environment variable or secret store."),
+    ("slack-token", "Slack token committed to the repository", "critical", "CWE-798",
+     re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"), None,
+     "A Slack token sits in the source and can read or post workspace messages.",
+     "Revoke the token in Slack, then load a new one from the environment."),
+    ("google-api-key", "Google API key committed to the repository", "high", "CWE-798",
+     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"), None,
+     "A Google API key sits in the source. Restrict keys and keep them out of code.",
+     "Move the key to an environment variable or secret store, and limit it in Google Cloud."),
+    ("db-url-password", "Database URL with a password in code", "high", "CWE-798",
+     re.compile(r"(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/'\"`]+:[^@\s'\"`]+@"), None,
+     "A database connection string with a password is part of the source.",
+     "Load the connection string from the environment, rotate the password, and limit the database user."),
+    ("open-redirect", "Redirect target taken from request input", "medium", "CWE-601",
+     re.compile(r"(?i)(?:redirect|RedirectResponse|res\.redirect)\s*\(\s*(?:req\.|request\.|params\[)"), None,
+     "An attacker can send users to another site through your trusted link.",
+     "Allow only known local paths or an explicit list of allowed hosts before redirecting."),
+    ("cookie-no-httponly", "Cookie set without HttpOnly", "medium", "CWE-1004",
+     re.compile(r"(?i)httponly\s*=\s*False|httpOnly\s*:\s*false"), None,
+     "Scripts on the page can read the cookie, so one XSS bug steals the session.",
+     "Set HttpOnly and Secure on every session cookie."),
+    ("ssrf-fetch", "Server-side request to a URL from user input", "high", "CWE-918",
+     re.compile(r"(?i)(?:requests\.(?:get|post)|urlopen|axios\.(?:get|post)|fetch|http\.get)\s*\(\s*(?:req\.|request\.|params\[|request\.args|request\.form|user_?url|url\s*=\s*req\.)"), None,
+     "A user can make the server call an internal address, such as a cloud metadata service.",
+     "Allow only http and https, resolve the host and block private IP ranges, and use an allow list."),
+    ("docker-privileged", "Container runs in privileged mode or mounts the Docker socket", "high", "CWE-250",
+     re.compile(r"(?i)(?:privileged\s*:\s*true|--privileged\b|/var/run/docker\.sock)"),
+     (".yml", ".yaml", ".json", ".sh", ".tf"),
+     "A privileged container or the Docker socket gives full control of the host.",
+     "Remove privileged mode and do not mount the Docker socket. Use a read-only root file system and a non-root user."),
+    ("gha-injection", "Untrusted event text in a GitHub Actions script", "high", "CWE-78",
+     re.compile(r"\$\{\{\s*github\.event\.(?:issue|pull_request|comment|review|discussion|head_commit|commits)[^}]*\}\}"),
+     (".yml", ".yaml"),
+     "A pull request title or comment can inject shell commands into this workflow.",
+     "Pass the value through an environment variable, put it in quotes, and never place it directly in run."),
+    # These patterns look for abuse paths, not only crashes: logic that works as
+    # designed can still let one user read or change another user's data.
+    ("authz-object-lookup", "Object looked up by request id with no owner check", "high", "CWE-639",
+     re.compile(r"(?i)(?:findOne|findUnique|find_by_id|get_object_or_404|findById)\s*\(\s*(?:req\.(?:params|query|body)|request\.(?:args|GET|form)|params\[)"),
+     None,
+     "An attacker can change the id in the request and ask for another user's record. This is an IDOR (insecure direct object reference).",
+     "Load the object, then check that its owner or tenant matches the signed-in user before you return or change it."),
+    ("jwt-no-verify", "JWT accepted without a signature check", "critical", "CWE-347",
+     re.compile(r"(?i)verify_signature['\"]?\s*:\s*False|jwt\.decode\([^\n)]*verify\s*=\s*False|jwt\.verify\([^,\n]+,\s*(?:None|['\"]{2})|algorithms\s*=\s*\[\s*['\"]none['\"]"),
+     None,
+     "Someone can write their own token and set any user id or role. A valid signature is not required.",
+     "Always verify the signature with a fixed allowed algorithm list and a server-side secret or public key."),
+    ("insecure-deserialize", "Untrusted data passed to an unsafe deserialiser", "high", "CWE-502",
+     re.compile(r"(?i)pickle\.loads?\s*\(|yaml\.load\s*\((?![^\n)]*SafeLoader)|marshal\.loads\s*\(|dill\.loads\s*\(|node-serialize|unserialize\s*\("),
+     None,
+     "A crafted input can run code while it is being deserialised.",
+     "Use JSON for data. If YAML is needed, use safe_load or SafeLoader. Never unpickle data from a user."),
+    ("tls-no-verify", "TLS certificate check is turned off", "high", "CWE-295",
+     re.compile(r"(?i)verify\s*=\s*False|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0"),
+     None,
+     "An attacker on the network can read or change traffic that the app believes is private.",
+     "Turn certificate checks back on. If a private CA is used, load that CA into the trust store."),
+    ("path-from-request", "File path taken from request input", "high", "CWE-22",
+     re.compile(r"(?i)(?:open|send_file|readFile|readFileSync|File\.read|os\.path\.join|writeFile)\s*\(\s*(?:req\.|request\.|params\[|request\.args|request\.GET)"),
+     None,
+     "An attacker can use ../ in the path to read or overwrite files outside the intended folder.",
+     "Resolve the path and check it stays inside a fixed base folder. Better, map ids to names in a table."),
+    ("template-injection", "Template built from user input", "high", "CWE-1336",
+     re.compile(r"(?i)render_template_string\s*\(\s*(?:f['\"]|.*(?:\+|%|\.format)|req\.|request\.)|ejs\.render\s*\(\s*(?:req\.|request\.)"),
+     None,
+     "An attacker can put template code in the input and run it on the server.",
+     "Render a fixed template and pass user input only as escaped data."),
+    ("csrf-exempt", "CSRF protection turned off on a handler", "medium", "CWE-352",
+     re.compile(r"(?i)@csrf\.exempt|csrf_exempt\s*\("),
+     None,
+     "Another site can make a signed-in user send a state-changing request without knowing it.",
+     "Keep CSRF protection on, or require a per-session token or SameSite cookies for state changes."),
+    ("mass-assignment", "Request body written straight into a model", "high", "CWE-915",
+     re.compile(r"(?i)(?:update|create|patch)\s*\(\s*(?:req\.body|request\.json|request\.form|\*\*request\.(?:json|form))"),
+     None,
+     "An attacker can add fields such as role or isAdmin and raise their own access.",
+     "Pick allowed fields one by one, or use a schema that rejects unknown fields."),
+    ("flask-debug", "Web framework debug mode left on", "high", "CWE-489",
+     re.compile(r"\.run\s*\([^\n)]*debug\s*=\s*True|app\.debug\s*=\s*True"),
+     (".py",),
+     "The interactive debugger can show secrets and may allow code execution if it is exposed.",
+     "Run with debug off in every shared environment."),
 ]
 
 
@@ -182,7 +275,14 @@ def source_files(root: Path) -> list[Path]:
             break
         if not path.is_file() or path.is_symlink():
             continue
-        if any(part in SKIP_DIRS for part in path.parts):
+        try:
+            rel_parts = path.relative_to(root).parts
+        except ValueError:
+            continue
+        if any(part in SKIP_DIRS for part in rel_parts):
+            continue
+        lname = path.name.lower()
+        if lname in GENERATED_FILES or lname.endswith(GENERATED_SUFFIX):
             continue
         if path.suffix.lower() not in TEXT_EXT and path.name not in {
             "Dockerfile", "Makefile", ".env", "Procfile",
@@ -262,7 +362,9 @@ def rule_scan(files: list[Path], root: Path) -> list[dict]:
         lines = text.splitlines()
         if len(text) > 220_000:
             log(f"  {rel} is large ({len(text) // 1024} KB), so the whole file is read")
-        for rule_id, title, severity, cwe, pattern, _ext, why, fix in RULES:
+        for rule_id, title, severity, cwe, pattern, exts, why, fix in RULES:
+            if exts and path.suffix.lower() not in exts:
+                continue
             hits = 0
             for match in pattern.finditer(text):
                 if hits >= MAX_PER_RULE:
@@ -381,7 +483,7 @@ def live_scan(url: str) -> list[dict]:
 
 # -------------------------------------------------------------------- AI review
 
-REVIEW_PROMPT = """You are a senior application security reviewer. Review the file below.
+REVIEW_PROMPT = """You are a senior application security reviewer and exploit developer. Review the file below.
 Return ONLY a JSON array. Each item must have these keys:
 "title", "severity" (critical|high|medium|low|info), "description", "remediation",
 "cwe" (like CWE-89), "line" (number or null), "snippet" (the offending line, max 200 chars),
@@ -389,6 +491,11 @@ Return ONLY a JSON array. Each item must have these keys:
 line, or null when you cannot write a safe replacement. Keep the same language and style,
 change only what the fix needs, and never invent a library that is not already imported
 without adding its import line as part of fixed_code.
+Look for injection (SQL, command, template, NoSQL, XPath), broken access control and
+IDOR, missing authorisation, hardcoded secrets, unsafe deserialisation, path traversal
+and zip slip, weak crypto, disabled TLS checks, SSRF, open redirect, CSRF, XXE, insecure
+cookies, race conditions, mass assignment, unsafe file upload, cloud/IaC
+misconfiguration, and supply-chain problems. Trace user input to each dangerous call.
 Report only real, exploitable issues that you can point to in the code. Do not invent
 issues. Do not report style problems. If the file has nothing, return [].
 
@@ -701,6 +808,59 @@ def report_body(run_record: dict, reports: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------ re-check
+
+RULE_PATTERN = {row[0]: row[4] for row in RULES}
+
+
+def recheck_fixes(run_dir: Path, reports: list[dict]) -> dict:
+    """Run each finding's rule again on the patched copy.
+
+    A patch that passes the syntax check can still leave the hole open. This
+    pass reads the patched line and says whether the rule still matches it.
+    """
+    path = run_dir / "fixes.json"
+    try:
+        plans = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(plans, list):
+        return {}
+    checked = 0
+    closed = 0
+    for plan in plans:
+        if not isinstance(plan, dict):
+            continue
+        if plan.get("status") not in {"patched", "check"}:
+            continue
+        rule = plan.get("rule") or ""
+        pattern = RULE_PATTERN.get(rule)
+        target = run_dir / "patched" / str(plan.get("file") or "")
+        line = plan.get("line")
+        if pattern is None or not target.is_file() or not isinstance(line, int):
+            continue
+        try:
+            rows = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        if line < 1 or line > len(rows):
+            continue
+        checked += 1
+        if not pattern.search(rows[line - 1]):
+            plan["status"] = "verified"
+            plan["summary"] = (plan.get("summary") or "") + " The rule no longer matches this line."
+            closed += 1
+    if not checked:
+        return {"checked": 0, "closed": 0}
+    try:
+        from fixer import rewrite  # noqa: PLC0415
+
+        counts = rewrite(run_dir, plans)
+    except Exception:  # noqa: BLE001
+        counts = None
+    return {"checked": checked, "closed": closed, "counts": counts}
+
+
 # ------------------------------------------------------------------------ main
 
 
@@ -720,7 +880,7 @@ def main() -> int:
     raw = Path(source)
     is_url = bool(re.match(r"^(?:https?://|[\w.-]+\.[a-z]{2,})", source, re.I)) and not raw.exists()
 
-    log("Strix local engine - no Docker sandbox on this machine.")
+    log("Smartoai.code local engine - no Docker sandbox on this machine.")
     log(f"target: {source}")
     log(f"model: {model or 'none (rules only)'}")
 
@@ -756,6 +916,13 @@ def main() -> int:
                 f"  {fix_counts['patched']} patch(es) written, {fix_counts['verified']} pass the"
                 f" syntax check, {fix_counts['manual']} need a person"
             )
+            checked = recheck_fixes(run_dir, reports)
+            if checked.get("checked"):
+                log(
+                    f"  re-check: {checked['closed']} of {checked['checked']} patched line(s)"
+                    " no longer match their rule"
+                )
+                fix_counts = checked.get("counts") or fix_counts
         except Exception as exc:  # noqa: BLE001
             log(f"  the white hat step failed: {exc}")
 
@@ -763,7 +930,7 @@ def main() -> int:
     run_record = {
         "run_id": run_name,
         "run_name": run_name,
-        "engine": "strix-local",
+        "engine": "vigil-local",
         "status": "completed",
         "start_time": datetime.fromtimestamp(started, UTC).isoformat(),
         "end_time": now_iso(),
