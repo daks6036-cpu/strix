@@ -64,11 +64,19 @@
           <span>Email</span>
           <input id="email-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="name@example.com (required)" />
         </label>
+        <label class="efield" id="email-age-wrap">
+          <span>Age</span>
+          <input id="email-age" name="age" type="number" min="13" max="120" inputmode="numeric" placeholder="Your age (required, 13+)" />
+        </label>
         <label class="efield">
           <span>Password</span>
           <input id="email-password" name="password" type="password" autocomplete="new-password" maxlength="128" placeholder="At least 8 characters, letters and numbers" />
         </label>
-        <p class="email-note" id="email-note" role="status">Name, email and password are required. No field may be left empty.</p>
+        <label class="efield" id="email-2fa-wrap" hidden>
+          <span>2FA code (if 2FA is on)</span>
+          <input id="email-2fa" name="two_factor_code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6-digit code or backup code" />
+        </label>
+        <p class="email-note" id="email-note" role="status">Name, email, age and password are required. No field may be left empty.</p>
         <button class="signin email-submit" id="email-submit" type="submit">Create account</button>
       </form>
     </div>

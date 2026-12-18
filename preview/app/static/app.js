@@ -39,11 +39,22 @@ const API_ORIGIN = window.location.origin;
 
 /* ------------------------------------------------------------------- utils */
 
-async function api(path, opts = {}) {
+async function api(path, opts = {}, retried = false) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   const res = await fetch(path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText || "Request failed");
+  if (!res.ok) {
+    if (res.status === 403 && data.code === "two_factor_required" && !retried) {
+      const code = window.prompt(data.error || "Enter your 2FA code to continue.");
+      if (code && code.trim()) {
+        return api(path, { ...opts, headers: { ...headers, "X-2FA-Code": code.trim() } }, true);
+      }
+    }
+    const error = new Error(data.error || res.statusText || "Request failed");
+    error.code = data.code || "";
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 
@@ -52,7 +63,8 @@ function esc(text) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function rich(text) {
@@ -127,11 +139,13 @@ async function bootstrap() {
   S.providers = data.providers || [];
   S.preflight = data.preflight;
   S.me = data.me || null;
+  S.twoFactor = data.two_factor || null;
   S.chats = data.chats || [];
   S.skills = data.skills || [];
   S.roster = data.roster || [];
   S.subagents = Number(data.subagents || (data.features && data.features.subagents) || 0);
   await refreshConnectorData();
+  renderAlertBadge(data.alerts_unread || 0);
   renderAccount();
   renderProviderPill();
   renderChecks();
@@ -191,6 +205,14 @@ async function refreshConnectorData() {
 }
 
 /* ------------------------------------------------------------------ render */
+
+function renderAlertBadge(count) {
+  const badge = $("#alerts-badge");
+  if (!badge) return;
+  const n = Number(count) || 0;
+  badge.textContent = String(n);
+  badge.hidden = n <= 0;
+}
 
 function renderAll() {
   renderSidebar();
@@ -598,7 +620,7 @@ function startPolling() {
 /* -------------------------------------------------------------- provider UI */
 
 function openDrawer() {
-  closeSwarm(); closeMcp(); closeTokens();
+  closeSwarm(); closeMcp(); closeTokens(); closeSecurity();
   const panel = $("#drawer");
   panel.hidden = false;
   panel.setAttribute("aria-hidden", "false");
@@ -619,7 +641,7 @@ function setBackdrop(show) {
 }
 
 function syncBackdrop() {
-  const anyOpen = ["#drawer", "#swarm-panel", "#mcp-panel", "#tokens-panel"].some((sel) => {
+  const anyOpen = ["#drawer", "#swarm-panel", "#mcp-panel", "#tokens-panel", "#security-panel"].some((sel) => {
     const el = $(sel);
     return el && !el.hidden;
   });
@@ -897,7 +919,7 @@ function closeSwarm() {
 }
 
 async function openSwarm() {
-  closeDrawer(); closeMcp(); closeTokens();
+  closeDrawer(); closeMcp(); closeTokens(); closeSecurity();
   const panel = $("#swarm-panel");
   panel.hidden = false;
   panel.setAttribute("aria-hidden", "false");
@@ -1074,14 +1096,21 @@ function renderSwarm() {
   const fixable = list.filter(findingFixable);
   const withFix = list.filter((f) => f.fix && String(f.fix).trim());
   const btn = $("#fix-all-btn");
+  const solveBtn = $("#solve-all-btn");
   const bar = $("#fix-bar");
+  fillFixWorkers(data.solvers);
   if (fixable.length) {
     btn.hidden = false;
     btn.textContent = `Approve ${fixable.length} fix${fixable.length === 1 ? "" : "es"}`;
+    if (solveBtn) {
+      solveBtn.hidden = false;
+      solveBtn.textContent = withFix.length ? `Solve ${withFix.length} by itself` : "Solve by itself";
+    }
     bar.hidden = false;
-    bar.innerHTML = `<b>${withFix.length}</b> finding(s) have a suggested line. <b>${list.length - withFix.length}</b> need a person. Nothing is patched until you agree.`;
+    bar.innerHTML = `<b>${withFix.length}</b> finding(s) have a suggested line. <b>${list.length - withFix.length}</b> need a person. Nothing is patched until you agree. Pick a worker and approve, or click <b>Solve all by itself</b> and Smartoai.code picks a connected MCP or an installed free agent.`;
   } else {
     btn.hidden = true;
+    if (solveBtn) solveBtn.hidden = true;
     bar.hidden = true;
   }
 
@@ -1096,6 +1125,28 @@ function renderSwarm() {
     : "";
   fillAutopilot(data.autopilot);
   renderAutopilotNote(data.autopilot);
+}
+
+function fillFixWorkers(solvers) {
+  const sel = $("#fix-worker");
+  if (!sel) return;
+  const keep = sel.value;
+  const info = solvers || (S.swarm && S.swarm.solvers) || { workers: [], free_agents: [] };
+  let html = '<option value="">Auto — connected MCP first, then a free coding agent</option>';
+  (info.workers || []).forEach((w) => {
+    html += `<option value="${esc(w.id)}">${esc(w.name)} (${esc(w.label || w.kind)}${w.preset ? `, ${esc(w.preset)}` : ""})</option>`;
+  });
+  (info.free_agents || []).filter((a) => a.installed).forEach((a) => {
+    html += `<option value="free:${esc(a.preset)}">Free: ${esc(a.name)} (installed, no key)</option>`;
+  });
+  sel.innerHTML = html;
+  if (Array.from(sel.options).some((o) => o.value === keep)) sel.value = keep;
+  const hint = $("#fix-worker-hint");
+  if (hint) {
+    const names = (info.free_agents || []).map((a) => `${a.name}: ${a.installed ? "installed" : "not installed"}`).join(" · ");
+    hint.textContent = "Auto picks a connected MCP first, then an installed free coding agent (OpenCode, Muse Code, Crush or Goose). "
+      + (names ? `${names}. ` : "") + "No changes run until you approve.";
+  }
 }
 
 function renderAutoChoices() {
@@ -1251,31 +1302,45 @@ async function saveAutopilot() {
   }
 }
 
-async function approveFixes(ids) {
+async function approveFixes(ids, auto = false) {
   if (!S.chat) return;
   const list = (S.swarm && S.swarm.findings) || [];
   const chosen = ids ? list.filter((f) => ids.includes(Number(f.id))) : list.filter(findingFixable);
   const count = chosen.length;
+  const withLine = (ids ? chosen : list.filter(findingFixable)).filter((f) => f.fix && String(f.fix).trim()).length;
   const noAuto = ids ? 0 : list.length - list.filter((f) => f.fix && String(f.fix).trim()).length;
-  const text = `You agree to apply ${count} suggested fix line(s) to this chat's patched working copy. The uploaded source stays unchanged, and each patched file is syntax-checked again.${noAuto ? ` ${noAuto} finding(s) still need a person.` : ""}`;
-  const ok = await askConfirm("Do you agree to fix these findings?", text, `Yes, apply ${count} fix${count === 1 ? "" : "es"}`);
+  const pick = ($("#fix-worker") && $("#fix-worker").value) || "";
+  const worker = pick || (($("#swarm-worker") && $("#swarm-worker").value) || "");
+  const autoText = auto
+    ? `Smartoai.code will try to solve ${count} finding(s) by itself, using your selected worker or auto-picking a connected MCP first and then an installed free coding agent (OpenCode, Muse Code, Crush or Goose). It changes only this chat's patched working copy, checks Syntax, and puts a file back if it breaks. The uploaded source stays unchanged.${noAuto ? ` ${noAuto} finding(s) still need a person.` : ""}`
+    : `You agree to apply ${count} suggested fix line(s) to this chat's patched working copy. The uploaded source stays unchanged, and each patched file is syntax-checked again.${noAuto ? ` ${noAuto} finding(s) still need a person.` : ""}`;
+  const ok = await askConfirm(auto ? "Let Smartoai.code solve these findings?" : "Do you agree to fix these findings?", autoText, auto ? `Yes, solve ${count} by itself` : `Yes, apply ${count} fix${count === 1 ? "" : "es"}`);
   if (!ok) return;
   try {
     const data = await api("/api/swarm/fix", {
       method: "POST",
       body: JSON.stringify({
         chat_id: S.chat.id, approve: true, finding_ids: ids || undefined,
-        connector_id: ($("#swarm-worker") && $("#swarm-worker").value) || undefined,
+        auto_solve: auto,
+        connector_id: auto ? (worker || undefined) : (worker || undefined),
       }),
     });
-    if (!data.ok) { toast(data.error || "The fix did not run.", 6000); return; }
+    if (!data.ok) {
+      if (data.need_worker) {
+        if (data.solvers) { S.swarm = { ...(S.swarm || {}), solvers: data.solvers }; fillFixWorkers(data.solvers); }
+        toast(data.error || "No worker is ready. Connect an MCP or install a free agent.", 9000);
+      } else {
+        toast(data.error || "The fix did not run.", 6000);
+      }
+      return;
+    }
     const r = data.result || {};
     const cf = r.connector_fix || {};
     S.swarm = data.swarm;
     renderSwarm();
-    toast(`Fix run: ${r.checked || 0} checked, ${r.verified || 0} verified, ${r.manual || 0} need a person.` +
-      (cf.ran ? ` ${cf.name || "Worker"} fixed ${(cf.changed || []).length} file(s)${(cf.rejected || []).length ? `, ${(cf.rejected || []).length} put back` : ""}.` : ""), 7000);
-    if (data.swarm && data.swarm.coverage) { /* no-op */ }
+    toast(data.report || (`Fix run: ${r.checked || 0} checked, ${r.verified || 0} verified, ${r.manual || 0} need a person.` +
+      (cf.ran ? ` ${cf.name || "Worker"} fixed ${(cf.changed || []).length} file(s)${(cf.rejected || []).length ? `, ${(cf.rejected || []).length} put back` : ""}.` : "")), 9000);
+    if (S.chat) await openChat(S.chat.id, { silent: true });
     loadPosture();
   } catch (error) {
     toast(error.message, 6000);
@@ -1301,7 +1366,7 @@ function closeMcp() {
 }
 
 async function openMcp() {
-  closeDrawer(); closeSwarm(); closeTokens();
+  closeDrawer(); closeSwarm(); closeTokens(); closeSecurity();
   const panel = $("#mcp-panel");
   panel.hidden = false;
   panel.setAttribute("aria-hidden", "false");
@@ -1695,7 +1760,7 @@ function closeTokens() {
 }
 
 async function openTokens() {
-  closeDrawer(); closeSwarm(); closeMcp();
+  closeDrawer(); closeSwarm(); closeMcp(); closeSecurity();
   const panel = $("#tokens-panel");
   panel.hidden = false;
   panel.setAttribute("aria-hidden", "false");
@@ -1828,6 +1893,156 @@ function hideSidebar() {
   localStorage.setItem("vigil.sidebar", "hidden");
 }
 
+/* --------------------------------------------------------------- security */
+
+function closeSecurity() {
+  const panel = $("#security-panel");
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  panel.setAttribute("aria-hidden", "true");
+  syncBackdrop();
+}
+
+async function openSecurity() {
+  closeDrawer(); closeSwarm(); closeMcp(); closeTokens();
+  const panel = $("#security-panel");
+  panel.hidden = false;
+  panel.setAttribute("aria-hidden", "false");
+  setBackdrop(true);
+  $("#twofa-note").textContent = "";
+  $("#alerts-note").textContent = "";
+  await refreshSecurity();
+}
+
+async function refreshSecurity() {
+  try {
+    const data = await api("/api/security");
+    S.security = data;
+    renderAlertBadge(data.unread || 0);
+    renderSecurity();
+  } catch (error) {
+    $("#twofa-status").textContent = `Could not load security: ${error.message}`;
+  }
+}
+
+function renderSecurity() {
+  const d = S.security;
+  if (!d) return;
+  const tf = d.two_factor || {};
+  $("#twofa-status").textContent = tf.enabled
+    ? `2FA is on. Backup codes left: ${tf.backup_codes_left || 0}. Login and important actions ask for a code or a backup code.`
+    : "2FA is off. Turn it on to protect login, AI keys, API tokens, MCP changes, fixes and account deletion.";
+  $("#twofa-setup-btn").hidden = !!tf.enabled;
+  $("#twofa-disable-btn").hidden = !tf.enabled;
+  $("#twofa-setup-box").hidden = !(S.twofaSetupSecret && !tf.enabled);
+  $("#twofa-backup-box").hidden = !(S.twofaBackupCodes && S.twofaBackupCodes.length);
+  if (S.twofaSetupSecret && !tf.enabled) $("#twofa-secret").textContent = S.twofaSetupSecret;
+  if (S.twofaBackupCodes && S.twofaBackupCodes.length) $("#twofa-backup-codes").textContent = S.twofaBackupCodes.join("\n");
+  $("#key-alerts-toggle").checked = !!d.key_alerts;
+  const box = $("#alert-list");
+  const alerts = d.alerts || [];
+  box.innerHTML = alerts.length ? alerts.map((a) => `
+    <div class="alert-row ${a.read_at ? "read" : ""}">
+      <div class="finding-top"><span class="sev ${esc(String(a.severity || "high").toLowerCase())}">${esc(a.severity || "high")}</span><b>${esc(a.title)}</b></div>
+      <small>${timeAgo(a.created_at)}${a.path ? ` · ${esc(a.path)}:${esc(a.line || 1)}` : ""}</small>
+      <p>${esc(a.reason)}</p>
+    </div>`).join("")
+    : '<p class="empty">No security alerts yet. Leaked saved keys, leaked API tokens and hardcoded secrets in uploads appear here with the file, line and reason.</p>';
+}
+
+async function startTwofa() {
+  const note = $("#twofa-note");
+  note.className = "form-note";
+  note.textContent = "Making a secret…";
+  try {
+    const data = await api("/api/security/twofa/setup", { method: "POST", body: "{}" });
+    S.twofaSetupSecret = data.secret;
+    S.twofaBackupCodes = null;
+    $("#twofa-code").value = "";
+    note.className = "form-note ok";
+    note.textContent = data.message || "Add the secret to your authenticator app.";
+    await refreshSecurity();
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+async function enableTwofa() {
+  const note = $("#twofa-note");
+  const code = $("#twofa-code").value.trim();
+  if (!/^\d{6}$/.test(code)) { note.className = "form-note err"; note.textContent = "Type the 6 digit code from your authenticator app."; return; }
+  try {
+    const data = await api("/api/security/twofa/enable", { method: "POST", body: JSON.stringify({ code }) });
+    S.twofaSetupSecret = "";
+    S.twofaBackupCodes = data.backup_codes || [];
+    S.security = data;
+    renderAlertBadge(data.unread || 0);
+    renderSecurity();
+    note.className = "form-note ok";
+    note.textContent = "2FA is on. Save the backup codes now.";
+    toast("2FA is on.");
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+async function disableTwofa() {
+  const ok = await askConfirm("Turn off 2FA?", "Your account will only need your password to sign in and to change keys or delete data.", "Turn off 2FA");
+  if (!ok) return;
+  const note = $("#twofa-note");
+  try {
+    const data = await api("/api/security/twofa/disable", { method: "POST", body: "{}" });
+    S.security = data;
+    S.twofaBackupCodes = null;
+    note.className = "form-note ok";
+    note.textContent = "2FA is off.";
+    renderSecurity();
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+async function saveAlertSetting() {
+  const note = $("#alerts-note");
+  try {
+    const data = await api("/api/security/settings", {
+      method: "POST", body: JSON.stringify({ key_alerts: $("#key-alerts-toggle").checked }),
+    });
+    S.security = data;
+    note.className = "form-note ok";
+    note.textContent = data.key_alerts ? "Key-leak alerts are on." : "Key-leak alerts are off. Your own leaked keys are still revoked.";
+    renderSecurity();
+  } catch (error) {
+    note.className = "form-note err";
+    note.textContent = error.message;
+  }
+}
+
+async function markAlertsRead() {
+  try {
+    const data = await api("/api/security/alerts/read", { method: "POST", body: "{}" });
+    S.security = data;
+    renderAlertBadge(data.unread || 0);
+    renderSecurity();
+  } catch (error) { toast(error.message, 5000); }
+}
+
+async function deleteAccount() {
+  const ok = await askConfirm("Delete your account and all data?", "This removes every chat, source file, finding, MCP connection, API token, setting, 2FA secret and alert for this account. It cannot be undone.", "Delete account");
+  if (!ok) return;
+  const typed = window.prompt("Type DELETE to confirm account deletion.");
+  if (typed !== "DELETE") { toast("Account not deleted."); return; }
+  try {
+    await api("/api/account/delete", { method: "POST", body: JSON.stringify({ confirm: "DELETE" }) });
+    window.location.href = "/welcome";
+  } catch (error) {
+    toast(error.message, 6000);
+  }
+}
+
 /* ---------------------------------------------------------------- account */
 
 async function signOut() {
@@ -1849,10 +2064,26 @@ function wire() {
   $("#side-mcp").addEventListener("click", openMcp);
   $("#btn-mcp").addEventListener("click", openMcp);
   $("#side-tokens").addEventListener("click", openTokens);
+  $("#side-security").addEventListener("click", openSecurity);
   $("#btn-swarm").addEventListener("click", openSwarm);
   $("#btn-settings").addEventListener("click", openDrawer);
   $("#provider-pill").addEventListener("click", openDrawer);
   $("#signout-btn").addEventListener("click", signOut);
+  $("#delete-account-btn").addEventListener("click", deleteAccount);
+
+  // Security
+  $("#security-close").addEventListener("click", closeSecurity);
+  $("#twofa-setup-btn").addEventListener("click", startTwofa);
+  $("#twofa-enable-btn").addEventListener("click", enableTwofa);
+  $("#twofa-disable-btn").addEventListener("click", disableTwofa);
+  $("#twofa-copy-btn").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#twofa-secret").textContent); toast("Secret copied."); }
+    catch (error) { toast("Select the secret and copy it."); }
+  });
+  $("#key-alerts-save").addEventListener("click", saveAlertSetting);
+  $("#alerts-read-btn").addEventListener("click", markAlertsRead);
+  $("#security-signout").addEventListener("click", signOut);
+  $("#security-delete").addEventListener("click", deleteAccount);
 
   // Chat list
   $("#chat-list").addEventListener("click", (event) => {
@@ -1927,7 +2158,7 @@ function wire() {
   $("#drawer-close").addEventListener("click", closeDrawer);
   $("#provider-form").addEventListener("submit", saveProvider);
   $("#test-provider").addEventListener("click", testProvider);
-  $("#scrim").addEventListener("click", () => { closeDrawer(); closeSwarm(); closeMcp(); closeTokens(); });
+  $("#scrim").addEventListener("click", () => { closeDrawer(); closeSwarm(); closeMcp(); closeTokens(); closeSecurity(); });
 
   // Onboarding
   $("#onboard-provider").addEventListener("change", fillOnboardProvider);
@@ -1946,7 +2177,8 @@ function wire() {
     const v = Number($("#swarm-size").value);
     if (S.plan) $("#swarm-auto").value = v > 0 ? `${Math.min(v, S.plan.cap)} agent(s), manual` : `${S.plan.auto_size} agent(s)`;
   });
-  $("#fix-all-btn").addEventListener("click", () => approveFixes(null));
+  $("#fix-all-btn").addEventListener("click", () => approveFixes(null, false));
+  $("#solve-all-btn").addEventListener("click", () => approveFixes(null, true));
   $("#swarm-links").addEventListener("click", (event) => {
     if (event.target.closest("#retry-errors-btn")) startSwarm(true);
   });
@@ -1999,7 +2231,7 @@ function wire() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       setAddMenu(false);
-      closeDrawer(); closeSwarm(); closeMcp(); closeTokens(); closeMobileSidebar();
+      closeDrawer(); closeSwarm(); closeMcp(); closeTokens(); closeSecurity(); closeMobileSidebar();
       const ob = $("#onboard");
       if (ob && !ob.hidden) closeOnboard();
     }

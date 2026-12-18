@@ -326,9 +326,15 @@ def wait_rate() -> None:
 
 
 def note_rate(delay: float) -> None:
+    """Pause all workers together. The wait is capped, so a bad Retry-After
+    header cannot hold the pass for hours."""
     global RATE_UNTIL
+    try:
+        wait = min(60.0, max(1.0, float(delay)))
+    except (TypeError, ValueError):
+        wait = 5.0
     with RATE_LOCK:
-        RATE_UNTIL = max(RATE_UNTIL, time.time() + max(1.0, delay))
+        RATE_UNTIL = max(RATE_UNTIL, time.time() + wait)
 
 
 def say(line: str) -> None:

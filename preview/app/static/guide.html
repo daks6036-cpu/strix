@@ -53,14 +53,14 @@
   <div class="card note">
     <b>Three rules for every connector.</b>
     <ol>
-      <li><b>An API key is required.</b> This is true for agents, MCP servers and HTTP connectors. Smartoai.code keeps the key on this machine and never sends it back to the browser. Each account has its own AI key and model. A new account must add its own key; no account can read, use or change another account's key.</li>
-      <li><b>The tool must be installed.</b> Smartoai.code starts the real command. If the command is missing, the connector says “not installed”. It never pretends to be ready.</li>
+      <li><b>Most connectors need an API key.</b> Paid agents, MCP servers and HTTP connectors need one. Free agents that are already signed in on this machine (OpenCode, Muse Code, Goose and Crush) can run without a key. Smartoai.code keeps every key on this machine and never sends it back to the browser. Each account has its own AI key, model and connectors. No account can read, use or change another account's key.</li>
+      <li><b>The tool must be installed.</b> Smartoai.code starts the real command. If the command is missing, the connector says “not installed”. It never pretends to be ready. Your own uploaded files are checked for bad content, and a leaked key in an upload is revoked at once with an alert that says why.</li>
       <li><b>Only test what you are allowed to test.</b> A connector edits a working copy of the chat code. Your uploaded source stays safe.</li>
     </ol>
   </div>
 
   <h2>1 · Use a built-in agent (Claude Code, Codex and more)</h2>
-  <p>Open <b>Connectors</b> in the app. Pick an agent card. Paste the API key. Click <b>Save and test</b>. Smartoai.code starts the agent with its version flag and marks it ready when the command is found. To make it work, it also needs the real CLI on the machine where Smartoai.code runs.</p>
+  <p>Open <b>Connectors</b> in the app. Pick an agent card. Paste the API key. Click <b>Save and test</b>. Smartoai.code starts the agent with its version flag and marks it ready when the command is found. To make it work, it also needs the real CLI on the machine where Smartoai.code runs. OpenCode, Muse Code, Goose and Crush are key-optional: they work if their CLI is already signed in. Freebuff can also be added as an MCP bridge with no key.</p>
   <table>
     <thead><tr><th>Agent</th><th>Install command or page</th><th>Key names Smartoai.code sets</th></tr></thead>
     <tbody>
@@ -80,7 +80,7 @@
     </tbody>
   </table>
   <p>Every connector also gets your key as <code>SMARTOAI_API_KEY</code>, and as the old name <code>VIGIL_API_KEY</code> for older tools. You can add more names in the <b>Environment</b> box, for example <code>ANTHROPIC_API_KEY={api_key}</code>.</p>
-  <p><b>Use it:</b> open <b>Agent swarm</b>, pick the agent in <b>Worker</b>, and click <b>Start swarm</b>. Or open <b>Connectors</b> and click <b>Run on this chat</b> for one task.</p>
+  <p><b>Use it:</b> open <b>Agent swarm</b>, pick the agent in <b>Worker</b>, and click <b>Start swarm</b>. Or open <b>Connectors</b> and click <b>Run on this chat</b> for one task. After a scan finds problems, you can approve fixes and pick a worker, or click <b>Solve all by itself</b>. In that mode Smartoai.code first uses an enabled MCP connector if one can edit code; if not, it uses an installed free agent (OpenCode, Muse Code, Crush or Goose). If no worker is ready, it says so and lists the next steps.</p>
 
   <h2>2 · Add any other command line agent</h2>
   <p>Open <b>Connectors</b> and pick <b>Custom agent</b>. Fill these fields:</p>
@@ -219,11 +219,13 @@ python3 agent_wrapper.py \
 
   <h2>7 · Security checks on the app itself</h2>
   <ul>
-    <li>Open routes check the account on every chat, finding, report, export and connector call. A chat id from another account answers 404.</li>
-    <li>State-changing requests from another site are refused. No-cookie requests cannot read chats.</li>
-    <li>Every response carries nosniff, frame protection, a referrer policy and a content security policy. HTTPS gets HSTS.</li>
-    <li>AI keys are stored per account and never returned to the browser. Connectors hide saved keys in their output.</li>
-    <li>Set <code>SMARTOAI_PUBLIC_URL</code> and run behind HTTPS in production. Every setting also accepts the old <code>VIGIL_*</code> name as an alias. The database file is <code>preview/app/data/smartoai.db</code>; an old <code>vigil.db</code> moves to the new name on first start. Set <code>SMARTOAI_DB</code> to use another path. Use a reverse proxy with its own request limits for a public host.</li>
+    <li>Open routes check the account on every chat, finding, report, export and connector call. A chat id from another account answers 404. SQLite has no native row-level security, so every owner query is checked in the app and database triggers refuse empty owners and owner changes.</li>
+    <li>State-changing requests from another site are refused. No-cookie requests cannot read chats. The web client escapes all dynamic text, and a strict content security policy blocks inline and third-party scripts.</li>
+    <li>Sign-up asks for name, email, age (13–120) and password. Email sign-in and important actions (key changes, connector changes, token changes, engine install, autopilot, swarm, account delete) need a 2FA code when 2FA is on. Backup codes are single use.</li>
+    <li>Login, sign-up, uploads, account actions and API calls have database-backed rate limits. One account cannot lock out every other account. Request slots and socket timeouts limit slow or heavy floods. This is app-level protection; for full DDoS protection put the app behind a proxy or CDN with L3/L4 filtering.</li>
+    <li>Every response carries nosniff, frame protection, a referrer policy and a content security policy. HTTPS gets HSTS. The server hides its Python version and does not keep debug mode on.</li>
+    <li>AI keys are stored per account and never returned to the browser. Connectors hide saved keys in their output. Uploaded archives and binaries are blocked, active HTML/SVG gets a warning, and a key or token found in an upload is revoked at once with an alert that gives the reason. The key-alert switch can turn alerts off; a key that belongs to your own account is still revoked.</li>
+    <li>Set <code>SMARTOAI_PUBLIC_URL</code> and run behind HTTPS in production. Every setting also accepts the old <code>VIGIL_*</code> name as an alias. The database file is <code>preview/app/data/smartoai.db</code>; an old <code>vigil.db</code> moves to the new name on first start. Set <code>SMARTOAI_DB</code> to use another path. Database and WAL files are owner-only (0600). Use a reverse proxy with its own request limits for a public host.</li>
   </ul>
 
   <h2>What Smartoai.code reports and exports</h2>

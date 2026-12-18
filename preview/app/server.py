@@ -24,12 +24,14 @@ from envcompat import env_value
 import argparse
 import gzip
 import hashlib
+import ipaddress
 import json
 import mimetypes
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -49,7 +51,9 @@ if str(APP_DIR) not in sys.path:
 import auth  # noqa: E402
 import cloud  # noqa: E402
 import connectors  # noqa: E402
+import leakguard  # noqa: E402
 import store  # noqa: E402
+import twofa  # noqa: E402
 ROOT = APP_DIR.parent.parent
 STATIC_DIR = APP_DIR / "static"
 LOCAL_ENGINE = APP_DIR / "local_engine.py"
@@ -70,7 +74,7 @@ SWARM: dict[str, subprocess.Popen] = {}
 FIX_LOCKS: dict[str, threading.Lock] = {}
 FIX_LOCKS_GUARD = threading.Lock()
 UPLOAD_SLOTS = threading.BoundedSemaphore(int(env_value("UPLOAD_SLOTS") or 8))
-RATE_BUCKETS: dict[str, list[float]] = {}
+REQUEST_SLOTS = threading.BoundedSemaphore(int(env_value("MAX_REQUESTS") or 256))
 RATE_GUARD = threading.Lock()
 AUTOPILOT_WAKE = threading.Event()
 AUTOPILOT_THREAD_NAME = "vigil-autopilot"
@@ -82,6 +86,17 @@ MAX_UNPACKED_FILES = 300_000
 MAX_UNPACKED_BYTES = 16 * 1024 * 1024 * 1024  # stop a zip bomb at 16 GiB
 UPLOAD_CHUNK = 1024 * 1024
 SKIP_PARTS = {".git", "node_modules", "__MACOSX", ".venv", "venv", "dist", "build", ".next"}
+# Uploads are never executed or served as pages. These types are still refused
+# because they are binaries or hidden archives, not source code to review.
+BLOCKED_UPLOAD_EXT = {
+    ".exe", ".dll", ".so", ".dylib", ".bat", ".cmd", ".com", ".msi", ".scr", ".pif",
+    ".jar", ".class", ".apk", ".ipa", ".deb", ".rpm", ".dmg", ".iso", ".zip", ".tar",
+    ".tgz", ".gz", ".bz2", ".xz", ".7z", ".rar",
+}
+BLOCKED_MAGIC = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xce",
+                 b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe")
+EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+ACTIVE_WORDS = (b"<script", b"javascript:", b"onerror=", b"onload=", b"<iframe", b"<object")
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -177,6 +192,7 @@ def load_settings(user_id: str | None = None) -> dict:
     settings.setdefault("max_budget", 10)
     settings.setdefault("engine", "auto")
     settings.setdefault("power", "saver")
+    settings.setdefault("key_alerts", True)
     if settings.get("power") not in {"saver", "balanced", "max"}:
         settings["power"] = "saver"
     return settings
@@ -201,6 +217,7 @@ def public_settings(user_id: str | None = None) -> dict:
         "max_budget": settings.get("max_budget", 10),
         "engine": settings.get("engine", "auto"),
         "power": settings.get("power", "saver"),
+        "key_alerts": bool(settings.get("key_alerts", True)),
     }
 
 
@@ -257,7 +274,9 @@ def needs_key(user_id: str | None = None) -> bool:
 def me_payload(user: dict | None) -> dict:
     flags = store.user_flags(user)
     uid = user["id"] if user else None
-    return {"user": user, "show_rating": flags["show_rating"], "needs_key": needs_key(uid)}
+    return {"user": user, "show_rating": flags["show_rating"], "needs_key": needs_key(uid),
+            "two_factor": store.twofa_status(uid),
+            "alerts_unread": store.alert_unread(uid)}
 
 
 def chat_path(chat_id: str) -> Path:
@@ -385,19 +404,62 @@ def _safe_rel(name: str) -> str | None:
     return "/".join(parts[:60])
 
 
+def _upload_verdict(rel: str, path: Path) -> tuple[str, str]:
+    """Check one uploaded file before it stays in the workspace.
+
+    Returns ``("ok", "")``, ``("warn", reason)`` or ``("blocked", reason)``.
+    Uploaded code is never served and never run; this stops binaries, hidden
+    archives and the EICAR test virus, and warns on active HTML/SVG markup.
+    """
+    ext = Path(rel).suffix.lower()
+    if ext in BLOCKED_UPLOAD_EXT:
+        return "blocked", f"{ext} is a binary or a nested archive"
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(2048)
+    except OSError:
+        return "ok", ""
+    if any(head.startswith(magic) for magic in BLOCKED_MAGIC):
+        return "blocked", "the file is an executable or a compiled binary"
+    if EICAR in head:
+        return "blocked", "the file is the EICAR antivirus test virus"
+    low = head.lower()
+    if ext in {".html", ".htm", ".xhtml", ".svg"} and any(word in low for word in ACTIVE_WORDS):
+        return "warn", "active script or frame markup in HTML/SVG (kept as text, never served)"
+    return "ok", ""
+
+
 def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
     """Unpack an upload into the chat workspace.
 
     Returns the number of files and bytes written, so the caller can update the
-    counters without a second walk of a very large tree.
+    counters without a second walk of a very large tree. Unsafe files are
+    removed and counted in ``blocked``.
     """
     dest.mkdir(parents=True, exist_ok=True)
     written = 0
     total = 0
     names: list[str] = []
+    blocked: list[dict] = []
+    warnings: list[dict] = []
 
-    def take(name: str, size: int) -> bool:
+    def take(rel: str, size: int) -> bool:
         return written < MAX_UNPACKED_FILES and total + size <= MAX_UNPACKED_BYTES
+
+    def keep(rel: str, target: Path, size: int) -> bool:
+        nonlocal written, total
+        verdict, reason = _upload_verdict(rel, target)
+        if verdict == "blocked":
+            target.unlink(missing_ok=True)
+            blocked.append({"path": rel, "reason": reason})
+            return False
+        if verdict == "warn":
+            warnings.append({"path": rel, "reason": reason})
+        written += 1
+        total += size
+        if len(names) < 400:
+            names.append(rel)
+        return True
 
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as zf:
@@ -416,11 +478,9 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
                             break
                         actual += len(chunk)
                         out.write(chunk)
-                written += 1
-                total += actual
-                if len(names) < 400:
-                    names.append(rel)
-        return {"files": written, "bytes": total, "names": names}
+                keep(rel, dest / rel, actual)
+        return {"files": written, "bytes": total, "names": names,
+                "blocked": blocked[:40], "warnings": warnings[:40]}
     if tarfile.is_tarfile(path):
         with tarfile.open(path) as tf:
             for member in tf.getmembers():
@@ -443,11 +503,9 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
                             break
                         actual += len(chunk)
                         out.write(chunk)
-                written += 1
-                total += actual
-                if len(names) < 400:
-                    names.append(rel)
-        return {"files": written, "bytes": total, "names": names}
+                keep(rel, dest / rel, actual)
+        return {"files": written, "bytes": total, "names": names,
+                "blocked": blocked[:40], "warnings": warnings[:40]}
     # A plain file. A folder upload keeps its relative path, so the tree stays.
     rel = _safe_rel(name or path.name)
     if not rel:
@@ -456,7 +514,15 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
         rel = safe_name
     (dest / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), dest / rel)
-    return {"files": 1, "bytes": (dest / rel).stat().st_size, "names": [rel]}
+    size = (dest / rel).stat().st_size
+    verdict, reason = _upload_verdict(rel, dest / rel)
+    if verdict == "blocked":
+        (dest / rel).unlink(missing_ok=True)
+        return {"files": 0, "bytes": 0, "names": [], "blocked": [{"path": rel, "reason": reason}],
+                "warnings": []}
+    if verdict == "warn":
+        warnings.append({"path": rel, "reason": reason})
+    return {"files": 1, "bytes": size, "names": [rel], "blocked": [], "warnings": warnings[:40]}
 
 
 def refresh_source(chat: dict) -> None:
@@ -805,6 +871,44 @@ def clean_target(value: str | None) -> tuple[str, str]:
     if len(target) > 600 or not TARGET_RE.fullmatch(target):
         return "", "The target is not valid. Use a URL, a domain, an IP or a source file name."
     return target, ""
+
+
+def safe_provider_base(url: str, kind: str = "local") -> tuple[bool, str]:
+    """Check a user-supplied provider base URL before the server fetches it.
+
+    Blocks cloud metadata, link-local, reserved and private addresses unless
+    ``SMARTOAI_ALLOW_PRIVATE_UPSTREAM=1``. Loopback is allowed for a local
+    model server only. Public hosts are resolved and every address is checked.
+    """
+    value = str(url or "").strip()
+    parts = urlsplit(value)
+    host = (parts.hostname or "").lower().strip(".")
+    if parts.scheme not in {"http", "https"} or not host:
+        return False, "The base URL must start with http:// or https://."
+    if host in {"169.254.169.254", "metadata.google.internal", "metadata", "instance-data"} or host.endswith(".metadata.google.internal"):
+        return False, "The base URL points to a cloud metadata address. It is refused."
+    allow_private = env_value("ALLOW_PRIVATE_UPSTREAM") == "1"
+    try:
+        infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        return False, "The base URL host could not be resolved."
+    if not infos:
+        return False, "The base URL host could not be resolved."
+    for info in infos:
+        raw = str(info[4][0]).split("%")[0]
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            return False, "The base URL host has an invalid address."
+        if ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False, "The base URL points to a reserved or link-local address. It is refused."
+        if ip.is_loopback:
+            if kind != "local" and not allow_private:
+                return False, "A cloud provider base URL cannot point to localhost."
+            continue
+        if ip.is_private and not allow_private:
+            return False, "The base URL points to a private network. Set SMARTOAI_ALLOW_PRIVATE_UPSTREAM=1 only if you trust that server."
+    return True, ""
 
 
 def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
@@ -1334,6 +1438,89 @@ def _mcp_ready(owner_id: str | None) -> list[dict]:
     ]
 
 
+FREE_SOLVER_PRESETS = ("opencode", "muse-code", "crush", "goose")
+FREE_MCP_PRESETS = ("mcp-freebuff", "mcp-everything", "mcp-fetch", "mcp-playwright", "mcp-context7")
+
+
+def _solvers(owner_id: str | None) -> dict:
+    """Workers this account can use to solve findings after it approves them."""
+    workers: list[dict] = []
+    if owner_id:
+        for row in connectors.list_connectors(owner_id):
+            full = connectors.get_connector(row["id"])
+            if full and row.get("kind") in {"mcp", "http", "agent"} and connectors.connector_ready(full) \
+                    and row.get("status") == "connected":
+                workers.append({"id": row["id"], "name": row["name"], "kind": row["kind"],
+                                "preset": row.get("preset") or "", "label": connectors.KIND_LABEL.get(row["kind"], row["kind"])})
+    free_agents: list[dict] = []
+    for pid in FREE_SOLVER_PRESETS:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        exe, wanted = connectors.resolve_command({"command": preset.get("command") or ""}, preset)
+        free_agents.append({"preset": pid, "name": preset.get("name") or pid,
+                            "command": preset.get("command") or wanted,
+                            "installed": bool(exe), "install": preset.get("install") or "",
+                            "note": "Installed on this machine. Auto can use it after your approval." if exe
+                            else "Not installed yet. Install it, or connect an MCP worker."})
+    free_mcp: list[dict] = []
+    for pid in FREE_MCP_PRESETS:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        free_mcp.append({"preset": pid, "name": preset.get("name") or pid,
+                         "description": preset.get("description") or "",
+                         "install": preset.get("install") or ""})
+    return {"workers": workers, "free_agents": free_agents, "free_mcp": free_mcp,
+            "auto_available": bool(workers or any(a["installed"] for a in free_agents))}
+
+
+def _auto_solver_connector(owner_id: str, preferred: str = "") -> tuple[dict | None, str]:
+    """Pick the best ready worker: a connected MCP first, then a free coding agent."""
+    if not owner_id:
+        return None, "Open the app first."
+    if not preferred:
+        ready = []
+        for c in connectors.list_connectors(owner_id):
+            full = connectors.get_connector(c["id"])
+            if full and c.get("kind") in {"mcp", "http", "agent"} and connectors.connector_ready(full) \
+                    and c.get("status") == "connected":
+                ready.append(c)
+        for kind in ("mcp", "http", "agent"):
+            for row in ready:
+                if row.get("kind") == kind:
+                    return connectors.get_connector(row["id"]), f"Connected {connectors.KIND_LABEL.get(kind, kind)}: {row['name']}."
+    # No MCP yet (or a specific free agent was picked). Use a free agent.
+    order = [preferred] if preferred in FREE_SOLVER_PRESETS else list(FREE_SOLVER_PRESETS)
+    for pid in order:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        exe, wanted = connectors.resolve_command({"command": preset.get("command") or ""}, preset)
+        if not exe:
+            continue
+        existing = next((c for c in connectors.list_connectors(owner_id)
+                         if c.get("kind") == "agent" and c.get("preset") == pid), None)
+        cid = existing["id"] if existing else ""
+        if not cid:
+            try:
+                made = connectors.save_connector({
+                    "preset": pid, "kind": "agent", "name": f"{preset.get('name') or pid} (free solver)",
+                    "description": "Free coding agent installed on this machine, used to solve approved findings.",
+                    "api_key": "",
+                }, owner_id=owner_id)
+                cid = made["id"]
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            test = connectors.test_connector(cid)
+        except Exception:  # noqa: BLE001
+            test = {"ok": False}
+        if test.get("ok"):
+            return connectors.get_connector(cid), f"Free coding agent on this machine: {preset.get('name') or pid}."
+    options = _solvers(owner_id)
+    hint = ", ".join(a["name"] for a in options["free_agents"]) or "OpenCode, Muse Code, Crush, Goose"
+    return None, (
+        "No connected MCP worker and no free coding agent was found on this machine. "
+        f"Connect an MCP server in the MCP panel, or install a free agent such as {hint}, then try again. "
+        "Free MCP bridges such as Freebuff, Fetch and Everything are listed in the MCP panel."
+    )
+
+
 def _fix_lock(chat_id: str) -> threading.Lock:
     with FIX_LOCKS_GUARD:
         lock = FIX_LOCKS.get(chat_id)
@@ -1388,13 +1575,24 @@ def check_email_signup(body: dict) -> tuple[dict | None, str]:
         return None, "Type your email. It cannot be empty."
     if len(email) > 254 or not EMAIL_RE.match(email) or ".." in email:
         return None, "Type a real email address, for example name@example.com."
+    age_raw = body.get("age")
+    if age_raw is None or str(age_raw).strip() == "":
+        return None, "Type your age. It cannot be empty."
+    try:
+        age = int(str(age_raw).strip())
+    except (TypeError, ValueError):
+        return None, "Your age must be a whole number."
+    if age < 13:
+        return None, "You must be 13 or older to create an account."
+    if age > 120:
+        return None, "Type an age from 13 to 120."
     if not password:
         return None, "Type a password. It cannot be empty."
     if len(password) < 8 or len(password) > 128:
         return None, "Your password must be 8 to 128 characters."
     if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
         return None, "Your password needs at least one letter and one number."
-    return {"name": name, "email": email, "password": password}, ""
+    return {"name": name, "email": email, "password": password, "age": age}, ""
 
 
 def _dashboard(user_id: str | None) -> dict:
@@ -1760,7 +1958,7 @@ def _static_entry(path: Path):
     except OSError:
         return None
     ctype, _ = mimetypes.guess_type(str(path))
-    etag = '"' + hashlib.sha1(raw).hexdigest()[:16] + '"'
+    etag = '"' + hashlib.sha256(raw).hexdigest()[:16] + '"'
     packed = gzip.compress(raw, 6) if len(raw) > 1024 else raw
     entry = (etag, raw, packed, ctype or "application/octet-stream")
     _STATIC_CACHE[key] = (stamp, *entry)
@@ -1797,8 +1995,36 @@ def _delete_account_data(uid: str) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Smartoai.code/1.0"
+    server_version = "Smartoai"
+    sys_version = ""
     protocol_version = "HTTP/1.1"
+    timeout = 20
+
+    def version_string(self) -> str:
+        return "Smartoai"
+
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.request.settimeout(20)
+        except OSError:
+            pass
+
+    def handle(self) -> None:
+        # A hard cap on active connections stops a flood from starting
+        # thousands of threads. Above the cap the server answers 503 fast.
+        if not REQUEST_SLOTS.acquire(blocking=False):
+            try:
+                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                    "ok": False, "error": "The server is busy. Try again in a moment.",
+                })
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        try:
+            super().handle()
+        finally:
+            REQUEST_SLOTS.release()
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A002
         pass
@@ -1808,8 +2034,10 @@ class Handler(BaseHTTPRequestHandler):
         """Hardening headers for every answer. The pages use no inline script."""
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("X-Permitted-Cross-Domain-Policies", "none")
+        self.send_header("X-DNS-Prefetch-Control", "off")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" or \
@@ -1820,7 +2048,7 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; "
-                "base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+                "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
             )
         else:
             self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
@@ -1843,9 +2071,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _server_error(self, exc: Exception) -> None:
-        """Log the real error on the server, send a safe message to the browser."""
+        """Log the real error on the server with secrets masked, and send only
+        a safe generic message to the browser."""
         try:
-            print(f"smartoai: request failed: {type(exc).__name__}: {exc}", flush=True)
+            detail = f"{type(exc).__name__}: {exc}"
+            detail = re.sub(r"(sk-[A-Za-z0-9_-]{6,}|vg_[A-Za-z0-9_-]{6,}|AKIA[0-9A-Z]{8,})",
+                            lambda m: m.group(0)[:4] + "…", detail)
+            print(f"smartoai: request failed: {detail}", flush=True)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -1969,30 +2201,50 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return store.token_verify(head.split(" ", 1)[1].strip())
 
-    def _rate_ok(self, limit: int, window: float = 60.0) -> bool:
-        """A small fixed-window limiter per client. A proxy header is trusted
-        only when the operator turns it on (SMARTOAI_TRUST_PROXY=1, old name VIGIL_TRUST_PROXY)."""
+    def _rate_ok(self, limit: int, window: float = 60.0, scope: str = "") -> bool:
+        """Shared fixed-window limiter in SQLite, so it survives restarts and
+        works across server processes. A proxy header is trusted only when the
+        operator turns it on (SMARTOAI_TRUST_PROXY=1). The right-most hop is
+        used, because a client can forge the left-most X-Forwarded-For value."""
         if env_value("RATE_LIMIT", "1") == "0":
             return True
         ip = self.client_address[0] if self.client_address else "?"
         if env_value("TRUST_PROXY") == "1":
-            ip = (self.headers.get("X-Forwarded-For") or ip).split(",")[0].strip() or ip
-        now = time.time()
-        with RATE_GUARD:
-            entry = RATE_BUCKETS.get(ip)
-            if entry is None or now - entry[0] > window:
-                RATE_BUCKETS[ip] = [now, 1]
+            hops = [h.strip() for h in (self.headers.get("X-Forwarded-For") or "").split(",") if h.strip()]
+            if hops:
+                ip = hops[-1]
+        try:
+            allowed, _retry = store.rate_hit(f"http:{scope or 'all'}:{ip}", int(limit), float(window))
+            return allowed
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _rate_user(self, limit: int, window: float = 60.0, scope: str = "user") -> bool:
+        uid = self._uid()
+        if uid:
+            try:
+                allowed, _retry = store.rate_hit(f"user:{scope}:{uid}", int(limit), float(window))
+                return allowed
+            except Exception:  # noqa: BLE001
                 return True
-            if entry[1] >= limit:
-                return False
-            entry[1] += 1
-            if len(RATE_BUCKETS) > 50_000:
-                # Keep memory flat under a flood of different addresses.
-                cutoff = now - window
-                for key, val in list(RATE_BUCKETS.items()):
-                    if val[0] < cutoff:
-                        RATE_BUCKETS.pop(key, None)
-        return True
+        return self._rate_ok(limit, window, scope)
+
+    def _step_up(self) -> bool:
+        """Require a valid 2FA code for an important action when 2FA is on."""
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+            return False
+        ok, reason = store.twofa_verify(uid, self.headers.get("X-2FA-Code"))
+        if ok:
+            return True
+        message = ("Enter your 2FA code to continue." if reason == "missing"
+                   else "That 2FA code is not correct, or it was already used. Try the next code.")
+        self._json(HTTPStatus.FORBIDDEN, {
+            "ok": False, "error": message, "code": "two_factor_required",
+            "two_factor_invalid": reason != "missing",
+        })
+        return False
 
     def _connector_payload(self) -> dict:
         return self._connectors_payload()
@@ -2067,33 +2319,36 @@ class Handler(BaseHTTPRequestHandler):
     def _auth_ip(self) -> str:
         ip = self.client_address[0] if self.client_address else "?"
         if env_value("TRUST_PROXY") == "1":
-            ip = (self.headers.get("X-Forwarded-For") or ip).split(",")[0].strip() or ip
+            hops = [h.strip() for h in (self.headers.get("X-Forwarded-For") or "").split(",") if h.strip()]
+            if hops:
+                ip = hops[-1]
         return ip
 
     def _email_auth(self, action: str) -> None:
         """Create or sign in a real email + password account.
 
-        Every field is required. Passwords are stored only as salted scrypt
-        hashes. Attempts are rate-limited per client address.
+        Every field is required, including age. Passwords are stored only as
+        salted scrypt hashes. Attempts are rate-limited per client address and
+        per account in shared SQLite storage. When 2FA is on, a valid code or
+        backup code is required before a session is made.
         """
         body = self._body()
         ip = self._auth_ip()
-        now = time.time()
-        bucket = f"{ip}|{action}"
-        with AUTH_GUARD_LOCK:
-            tries = [t for t in AUTH_GUARD.get(bucket, []) if now - t < 300]
-            if len(tries) >= 10:
-                AUTH_GUARD[bucket] = tries
+        email_guess = str(body.get("email") or "").strip().lower()[:254]
+        acct_hash = hashlib.sha256(email_guess.encode("utf-8")).hexdigest()[:24]
+        allowed, retry = store.rate_hit(f"auth:{action}:{ip}", 10, 300)
+        if not allowed:
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {
+                "ok": False, "error": f"Too many tries. Wait {retry} seconds and try again.",
+            })
+            return
+        if email_guess:
+            allowed, retry = store.rate_hit(f"auth:{action}-account:{acct_hash}", 5, 3600)
+            if not allowed:
                 self._json(HTTPStatus.TOO_MANY_REQUESTS, {
-                    "ok": False, "error": "Too many tries. Wait a few minutes and try again.",
+                    "ok": False, "error": f"Too many tries for this account. Wait {retry} seconds and try again.",
                 })
                 return
-            tries.append(now)
-            AUTH_GUARD[bucket] = tries
-            if len(AUTH_GUARD) > 20_000:
-                for k, v in list(AUTH_GUARD.items()):
-                    if not v or now - v[-1] > 300:
-                        AUTH_GUARD.pop(k, None)
         if action == "register":
             clean, problem = check_email_signup(body)
             if clean is None:
@@ -2105,14 +2360,14 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return
             try:
-                user = store.create_email_user(clean["email"], clean["name"], clean["password"])
+                user = store.create_email_user(clean["email"], clean["name"], clean["password"], clean["age"])
             except Exception:  # noqa: BLE001
                 self._json(HTTPStatus.CONFLICT, {
                     "ok": False, "error": "An account with this email already exists. Sign in instead.",
                 })
                 return
         else:
-            email = str(body.get("email") or "").strip().lower()
+            email = email_guess
             password = str(body.get("password") or "")
             if not email or not password:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Type your email and password."})
@@ -2123,8 +2378,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Email or password is not correct."})
                 return
             user = store._user(row) or {}  # noqa: SLF001
+            ok2, reason = store.twofa_verify(user["id"], body.get("two_factor_code") or body.get("code"))
+            if not ok2:
+                message = ("Enter your 6-digit 2FA code or a backup code." if reason == "missing"
+                           else "That 2FA code is not correct, or it was already used.")
+                self._json(HTTPStatus.UNAUTHORIZED, {
+                    "ok": False, "error": message, "two_factor_required": True,
+                })
+                return
         token = store.create_session(user["id"])
-        query = parse_qs(urlsplit(self.path).query)
         vid = store.note_visit(self._cookie(VISITOR_COOKIE), "/welcome")
         jars = [
             self._cookie_header(SESSION_COOKIE, token),
@@ -2172,6 +2434,11 @@ class Handler(BaseHTTPRequestHandler):
         if chat is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
             return
+        if not self._rate_user(10, 60, "swarm-start"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many swarm starts. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         size = body.get("size")
         if size is None or size == "":
             size = 0
@@ -2216,6 +2483,8 @@ class Handler(BaseHTTPRequestHandler):
         if self._owned_chat(chat_id) is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
             return
+        if not self._step_up():
+            return
         enabled = bool(body.get("enabled"))
         try:
             interval = int(float(body.get("interval_min") or 60))
@@ -2258,26 +2527,52 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _apply_fix(self) -> None:
-        """The user said yes to a fix or to all fixes."""
+        """The user said yes to a fix or to all fixes.
+
+        ``auto_solve: true`` lets the server pick a worker: a connected MCP
+        first, then a free coding agent installed on this machine (OpenCode,
+        Muse Code, Crush, Goose). If no worker is there, it says why and lists
+        the free options instead of changing files.
+        """
         body = self._body()
         chat_id = str(body.get("chat_id") or "")
         chat = self._owned_chat(chat_id)
         if chat is None:
             self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
             return
+        if not self._rate_user(10, 60, "fix"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many fix requests. Wait a minute."})
+            return
         if body.get("approve") is not True:
             self._json(HTTPStatus.BAD_REQUEST, {
                 "ok": False, "error": "Fixes only run after you agree. Send approve: true.",
             })
             return
+        if not self._step_up():
+            return
         if not (SOURCES_DIR / chat_id).is_dir():
             self._json(HTTPStatus.OK, {"ok": False, "error": "Add the source code first."})
             return
         ids = body.get("finding_ids")
-        if not isinstance(ids, list):
+        if isinstance(ids, list):
+            ids = [int(x) for x in ids if str(x).isdigit()][:500]
+        else:
             ids = None
         uid = self._uid()
+        auto_solve = bool(body.get("auto_solve"))
         connector_id = str(body.get("connector_id") or "").strip()
+        solver_note = ""
+        if auto_solve and (not connector_id or connector_id.startswith("free:")):
+            preferred = connector_id[5:] if connector_id.startswith("free:") else ""
+            row, solver_note = _auto_solver_connector(uid or "", preferred)
+            if row is None:
+                store.activity_add(uid, chat_id, "fix", "Self-solve needs a worker: " + solver_note)
+                self._json(HTTPStatus.OK, {
+                    "ok": False, "need_worker": True, "error": solver_note,
+                    "solvers": _solvers(uid),
+                })
+                return
+            connector_id = str(row["id"])
         if connector_id:
             row = self._owned_connector(connector_id)
             if row is None or row.get("kind") not in {"agent", "mcp", "http"}:
@@ -2286,6 +2581,8 @@ class Handler(BaseHTTPRequestHandler):
             if not connectors.connector_ready(row):
                 self._json(HTTPStatus.OK, {"ok": False, "error": f"{row['name']} has no API key. Add one in MCP first."})
                 return
+            if not solver_note:
+                solver_note = f"Worker: {row['name']}."
         else:
             # Continue with the same worker that found the bugs, if it is an MCP
             # server, wrapper or coding agent of this account.
@@ -2296,18 +2593,148 @@ class Handler(BaseHTTPRequestHandler):
                 row = self._owned_connector(str(run_row["connector"]))
                 if row and row.get("kind") in {"agent", "mcp", "http"} and connectors.connector_ready(row):
                     connector_id = str(row["id"])
+                    solver_note = f"Same worker that found the bugs: {row['name']}."
         result = apply_approved_fixes(chat_id, ids, connector_id, active_route(uid))
-        text = (
-            f"Fix approved. Applied {result.get('checked', 0)}; verified {result.get('verified', 0)}, "
-            f"needs a person {result.get('manual', 0)}."
-        )
         cfix = result.get("connector_fix") or {}
+        parts = [
+            f"Solve pass finished. Approved findings checked: {result.get('checked', 0)}; "
+            f"verified: {result.get('verified', 0)}; patched: {result.get('patched', 0)}; "
+            f"need a person: {result.get('manual', 0)}."
+        ]
+        if solver_note:
+            parts.append(solver_note)
         if cfix.get("ran"):
-            text += (f" Worker {cfix.get('name')} changed {len(cfix.get('changed') or [])} file(s)"
-                     + (f", put back {len(cfix.get('rejected') or [])} with syntax errors" if cfix.get("rejected") else "") + ".")
-        store.activity_add(uid, chat_id, "fix", text)
+            changed = cfix.get("changed") or []
+            rejected = cfix.get("rejected") or []
+            parts.append(
+                f"Worker {cfix.get('name') or 'worker'} changed {len(changed)} file(s)"
+                + (f" ({', '.join(str(x) for x in changed[:20])})" if changed else "")
+                + (f", put back {len(rejected)} with syntax errors ({', '.join(str(x) for x in rejected[:20])})" if rejected else "")
+                + "."
+            )
+            if cfix.get("error"):
+                parts.append(f"Worker message: {str(cfix.get('error'))[:300]}")
+        elif connector_id:
+            parts.append("The worker did not run, or there was no fix line for it to apply.")
+        else:
+            parts.append("The built-in line fixer ran; no external worker was used.")
+        text = " ".join(parts)[:4000]
+        chat.setdefault("messages", []).append({
+            "role": "agent", "text": text, "ts": time.time(), "kind": "fix_result",
+        })
+        save_chat(chat)
+        store.activity_add(uid, chat_id, "fix", text[:500])
         store.bump_use(uid)
-        self._json(HTTPStatus.OK, {"ok": True, "result": result, "swarm": store.swarm_state(chat_id)})
+        self._json(HTTPStatus.OK, {"ok": True, "result": result, "report": text,
+                                  "swarm": store.swarm_state(chat_id), "solvers": _solvers(uid)})
+
+    # -- security and 2FA
+    def _security_payload(self, uid: str | None) -> dict:
+        user = self._user() if uid else None
+        settings = load_settings(uid) if uid else {}
+        return {
+            "ok": True,
+            "two_factor": store.twofa_status(uid),
+            "key_alerts": bool(settings.get("key_alerts", True)),
+            "alerts": store.alert_list(uid, 50) if uid else [],
+            "unread": store.alert_unread(uid),
+            "account": {
+                "name": (user or {}).get("name") or "",
+                "email": (user or {}).get("email") or "",
+                "provider": (user or {}).get("provider") or "",
+                "age": (user or {}).get("age") or 0,
+            },
+            "database": {
+                "engine": "SQLite", "private": True, "file_mode": "600", "dir_mode": "700",
+                "ownership": "Every chat, connector, setting, token and alert is filtered by owner_id.",
+                "rls": "SQLite has no native row-level security. The app enforces owner checks on every query and database triggers refuse empty owners or owner changes. The database file is never served.",
+            },
+        }
+
+    def _twofa_setup(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+            return
+        if not self._rate_user(10, 300, "twofa"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many 2FA changes. Wait a few minutes."})
+            return
+        if store.twofa_status(uid).get("enabled") and not self._step_up():
+            return
+        user = self._user() or {}
+        try:
+            secret = store.twofa_setup(uid)
+        except ValueError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+        self._json(HTTPStatus.OK, {
+            "ok": True, "secret": secret,
+            "otpauth": twofa.otpauth_url(secret, user.get("email") or user.get("name") or "account"),
+            "manual_entry": secret, "digits": twofa.DIGITS, "period": twofa.STEP,
+            "message": "Add this secret to your authenticator app, then type the 6 digit code to turn 2FA on.",
+        })
+
+    def _twofa_enable(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+            return
+        if not self._rate_user(10, 300, "twofa"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many 2FA tries. Wait a few minutes."})
+            return
+        body = self._body()
+        ok, codes, message = store.twofa_enable(uid, str(body.get("code") or ""))
+        if not ok:
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": message})
+            return
+        store.activity_add(uid, "", "security", "Two-factor authentication turned on.")
+        payload = self._security_payload(uid)
+        payload.update({"backup_codes": codes, "message": message})
+        self._json(HTTPStatus.OK, payload)
+
+    def _twofa_disable(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+            return
+        if not self._rate_user(10, 300, "twofa"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many 2FA tries. Wait a few minutes."})
+            return
+        if not self._step_up():
+            return
+        store.twofa_disable(uid)
+        store.activity_add(uid, "", "security", "Two-factor authentication turned off.")
+        self._json(HTTPStatus.OK, self._security_payload(uid))
+
+    def _security_settings(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+            return
+        if not self._step_up():
+            return
+        body = self._body()
+        settings = load_settings(uid)
+        if "key_alerts" in body:
+            settings["key_alerts"] = bool(body.get("key_alerts"))
+            store.settings_set(uid, settings)
+            store.activity_add(uid, "", "security",
+                               "Key-leak alerts turned " + ("on." if settings["key_alerts"] else "off."))
+        self._json(HTTPStatus.OK, self._security_payload(uid))
+
+    def _alerts_read(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.OK, {"ok": True, "alerts": [], "unread": 0})
+            return
+        body = self._body()
+        alert_id = body.get("id")
+        try:
+            alert_id = int(alert_id) if alert_id not in (None, "") else None
+        except (TypeError, ValueError):
+            alert_id = None
+        store.alert_mark_read(uid, alert_id)
+        self._json(HTTPStatus.OK, self._security_payload(uid))
 
     # -- connectors
     def _connectors_payload(self) -> dict:
@@ -2332,6 +2759,11 @@ class Handler(BaseHTTPRequestHandler):
         if not uid:
             self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
             return
+        if not self._rate_user(20, 60, "connector-add"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many connector changes. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         cid = str(body.get("id") or "").strip()
         if cid and self._owned_connector(cid) is None:
             self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
@@ -2349,6 +2781,14 @@ class Handler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, payload)
 
     def _connector_test(self) -> None:
+        if not self._uid():
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(30, 60, "connector-test"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many connector tests. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         cid = str(self._body().get("id") or "").strip()
         if self._owned_connector(cid) is None:
             self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
@@ -2363,6 +2803,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, payload)
 
     def _connector_delete(self) -> None:
+        if not self._uid():
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._step_up():
+            return
         cid = str(self._body().get("id") or "").strip()
         if not connectors.delete_connector(cid, self._uid()):
             self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "That connector is not in your account."})
@@ -2372,6 +2817,14 @@ class Handler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, payload)
 
     def _connector_run(self) -> None:
+        if not self._uid():
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(30, 60, "connector-run"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many connector runs. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         body = self._body()
         cid = str(body.get("id") or "").strip()
         chat = self._owned_chat(str(body.get("chat_id") or ""))
@@ -2493,6 +2946,9 @@ class Handler(BaseHTTPRequestHandler):
                         "me": user,
                         "show_rating": flags["show_rating"],
                         "needs_key": needs_key(uid),
+                        "two_factor": store.twofa_status(uid),
+                        "alerts_unread": store.alert_unread(uid),
+                        "key_alerts": bool(load_settings(uid).get("key_alerts", True)),
                         "mcp": _mcp_ready(uid),
                         "swarm_cap": swarm_cap(),
                         "roster": _roster(),
@@ -2521,6 +2977,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/auth/me":
                 self._json(HTTPStatus.OK, me_payload(self._user()))
+                return
+            if path == "/api/security":
+                self._json(HTTPStatus.OK, self._security_payload(self._uid()))
                 return
             if path == "/api/dashboard":
                 self._json(HTTPStatus.OK, _dashboard(self._uid()))
@@ -2593,6 +3052,7 @@ class Handler(BaseHTTPRequestHandler):
                 state["roster"] = _roster()
                 state["roster_count"] = _roster_count()
                 state["skills"] = SKILLS
+                state["solvers"] = _solvers(self._uid())
                 self._json(HTTPStatus.OK, state)
                 return
             if path == "/api/preflight":
@@ -2700,6 +3160,15 @@ class Handler(BaseHTTPRequestHandler):
                 if user is None:
                     self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
                     return
+                if not self._rate_user(5, 3600, "account-delete"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many account requests. Wait a while."})
+                    return
+                body = self._body()
+                if str(body.get("confirm") or "") != "DELETE":
+                    self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Type DELETE to confirm account deletion."})
+                    return
+                if not self._step_up():
+                    return
                 _delete_account_data(user["id"])
                 store.delete_account(user["id"])
                 self._json(
@@ -2713,6 +3182,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not uid:
                     self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
                     return
+                if not self._rate_user(10, 60, "tokens"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many token changes. Wait a minute."})
+                    return
+                if not self._step_up():
+                    return
                 made = store.token_create(uid, str(self._body().get("name") or "CI token")[:60])
                 store.activity_add(uid, "", "token", f"Created API token {made['name']}.")
                 self._json(HTTPStatus.OK, {"ok": True, "token": made, "tokens": store.token_list(uid)})
@@ -2722,9 +3196,29 @@ class Handler(BaseHTTPRequestHandler):
                 if not uid:
                     self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
                     return
+                if not self._rate_user(20, 60, "tokens"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many token changes. Wait a minute."})
+                    return
+                if not self._step_up():
+                    return
                 tid = str(self._body().get("id") or "")
                 ok = store.token_revoke(uid, tid)
                 self._json(HTTPStatus.OK, {"ok": ok, "tokens": store.token_list(uid)})
+                return
+            if path == "/api/security/twofa/setup":
+                self._twofa_setup()
+                return
+            if path == "/api/security/twofa/enable":
+                self._twofa_enable()
+                return
+            if path == "/api/security/twofa/disable":
+                self._twofa_disable()
+                return
+            if path == "/api/security/settings":
+                self._security_settings()
+                return
+            if path == "/api/security/alerts/read":
+                self._alerts_read()
                 return
             if path == "/api/swarm/start":
                 self._start_swarm()
@@ -2777,6 +3271,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._save_settings()
                 return
             if path == "/api/engine/install":
+                user = self._user()
+                if user is None:
+                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
+                    return
+                if user.get("provider") == "guest":
+                    self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Create an email account to install the engine. Guests cannot start installs."})
+                    return
+                if not self._rate_user(1, 600, "engine-install"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "The engine install can run once every 10 minutes."})
+                    return
+                if not self._step_up():
+                    return
                 install_engine()
                 self._json(HTTPStatus.OK, preflight(self._uid(), wait=True))
                 return
@@ -2816,6 +3322,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             self._json(HTTPStatus.FORBIDDEN, {"error": "This request came from another site, so it was refused."})
             return
+        if not self._step_up():
+            return
         match = re.fullmatch(r"/api/chats/([a-f0-9]{12})", path)
         if not match:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
@@ -2847,6 +3355,11 @@ class Handler(BaseHTTPRequestHandler):
         if not uid:
             self._json(HTTPStatus.UNAUTHORIZED, {"error": "Open the app first."})
             return
+        if not self._rate_user(20, 60, "settings"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many settings changes. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         body = self._body()
         pid = str(body.get("provider") or "").strip()
         if pid not in PROVIDER_BY_ID:
@@ -2869,9 +3382,14 @@ class Handler(BaseHTTPRequestHandler):
         # Only a local server needs a base URL. Saving one on a cloud provider
         # would send its key to the wrong host.
         if PROVIDER_BY_ID[pid].get("needs_base"):
-            if api_base and not re.match(r"^https?://[A-Za-z0-9.\-:/\[\]_]+$", api_base):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "The base URL must start with http:// or https:// and hold no spaces."})
-                return
+            if api_base:
+                if not re.match(r"^https?://[A-Za-z0-9.\-:/\[\]_]+$", api_base):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "The base URL must start with http:// or https:// and hold no spaces."})
+                    return
+                ok_url, why = safe_provider_base(api_base, PROVIDER_BY_ID[pid]["kind"])
+                if not ok_url:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": why})
+                    return
             entry["api_base"] = api_base
         else:
             entry.pop("api_base", None)
@@ -2905,6 +3423,11 @@ class Handler(BaseHTTPRequestHandler):
         if not uid:
             self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "detail": "Open the app first."})
             return
+        if not self._rate_user(10, 60, "provider-test"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "detail": "Too many connection tests. Wait a minute."})
+            return
+        if not self._step_up():
+            return
         body = self._body()
         pid = str(body.get("provider") or "").strip()
         if pid not in PROVIDER_BY_ID:
@@ -2924,13 +3447,9 @@ class Handler(BaseHTTPRequestHandler):
         if provider["kind"] != "local":
             api_base = None
         if api_base:
-            parts = urlsplit(api_base)
-            host = (parts.hostname or "").lower()
-            if parts.scheme not in {"http", "https"} or not host:
-                self._json(HTTPStatus.OK, {"ok": False, "detail": "The base URL must start with http:// or https://."})
-                return
-            if host in {"169.254.169.254", "metadata.google.internal"} or host.endswith(".metadata.google.internal"):
-                self._json(HTTPStatus.OK, {"ok": False, "detail": "The base URL points to a cloud metadata address. It is refused."})
+            ok_url, why = safe_provider_base(api_base, provider["kind"])
+            if not ok_url:
+                self._json(HTTPStatus.OK, {"ok": False, "detail": why})
                 return
 
         # The LiteLLM client lives in the Strix interpreter, not in the one that
@@ -3024,6 +3543,9 @@ class Handler(BaseHTTPRequestHandler):
         if (chat.get("run") or {}).get("status") == "running":
             self._json(HTTPStatus.CONFLICT, {"error": "a scan is running"})
             return
+        if not self._rate_user(30, 60, "upload"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many uploads. Wait a minute."})
+            return
         raw_name = self.headers.get("X-Filename") or "upload.bin"
         full_name = unquote(raw_name)
         name = Path(full_name).name or "upload.bin"
@@ -3066,16 +3588,33 @@ class Handler(BaseHTTPRequestHandler):
         if not chat.get("target"):
             chat["target"] = chat["source"]["path"]
         source = chat["source"] or {}
+        blocked = added.get("blocked") or []
+        warnings = added.get("warnings") or []
         text = f"Added {name}. The workspace now holds {source.get('files', 0)} file(s)."
-        if int(added.get("files") or 0) == 0:
+        if int(added.get("files") or 0) == 0 and not blocked:
             text = f"{name} held no usable file, so nothing was added."
+        if blocked:
+            text += (f" Blocked {len(blocked)} unsafe file(s): "
+                     + "; ".join(f"{b.get('path')} ({b.get('reason')})" for b in blocked[:6])
+                     + (" …" if len(blocked) > 6 else "") + ".")
+        if warnings:
+            text += (f" Warning: {len(warnings)} file(s) hold active HTML/SVG markup and are kept as text, "
+                     "never served or run: " + "; ".join(str(w.get("path")) for w in warnings[:5]) + ".")
+        uid = self._uid()
+        leak = leakguard.inspect(uid or "", chat["id"], dest)
+        if leak.get("revoked_keys") or leak.get("revoked_tokens"):
+            bits = [f"saved {k['provider']} key {k['key']} from {k['path']}:{k['line']}" for k in leak.get("revoked_keys") or []]
+            bits += [f"API token {t['name']} ({t['prefix']}…) from {t['path']}:{t['line']}" for t in leak.get("revoked_tokens") or []]
+            text += " SECURITY: a leaked key was found in the upload and revoked at once: " + "; ".join(bits[:6]) + ". Open Security for the reason and next steps."
+        elif leak.get("alerts"):
+            text += f" Security check made {leak['alerts']} warning(s). Open Security to see them."
         chat.setdefault("messages", []).append(
-            {"role": "system", "text": text, "ts": time.time()}
+            {"role": "system", "text": text[:4000], "ts": time.time()}
         )
         save_chat(chat)
         user = self._user()
         store.bump_use(user["id"] if user else None)
-        store.activity_add(user["id"] if user else None, chat["id"], "upload", text)
+        store.activity_add(user["id"] if user else None, chat["id"], "upload", text[:500])
         if cloud.configured():
             threading.Thread(
                 target=cloud.sync_source, args=(chat["id"], dest), name=f"cloud-{chat['id'][:6]}", daemon=True
@@ -3123,15 +3662,20 @@ class Handler(BaseHTTPRequestHandler):
         rel = unquote(path).lstrip("/") or "index.html"
         if rel.endswith("/"):
             rel += "index.html"
+        # Never answer a probe for a dotfile, env file, database or backup
+        # with the app page. It gets a plain 404.
+        parts = rel.split("/")
+        if any(part.startswith(".") for part in parts) or rel.lower().endswith(
+                (".db", ".sqlite", ".env", ".py", ".json", ".log", ".bak", ".map")):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
         root = STATIC_DIR.resolve()
         candidate = (root / rel).resolve()
         if root != candidate and root not in candidate.parents:
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         if not candidate.is_file():
-            candidate = root / "index.html"
-        if not candidate.is_file():
-            self._json(HTTPStatus.NOT_FOUND, {"error": "not built"})
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         entry = _static_entry(candidate)
         if entry is None:

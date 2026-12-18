@@ -39,6 +39,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from envcompat import env_value
+
 import store
 
 APP_DIR = Path(__file__).resolve().parent
@@ -114,7 +116,7 @@ PRESETS: list[dict] = [
         "preset": "opencode", "kind": "agent", "name": "OpenCode", "maker": "OpenCode",
         "description": "OpenCode in non-interactive run mode.",
         "command": "opencode", "args": ["run", "{prompt}"],
-        "key_env": ["OPENCODE_API_KEY"],
+        "key_env": ["OPENCODE_API_KEY"], "key_optional": True,
         "version_args": ["--version"], "install": "npm install -g opencode-ai",
         "auth": "Smartoai.code sends your API key as OPENCODE_API_KEY. Add an environment line for your provider name too, for example OPENAI_API_KEY={api_key}.",
         "docs": "https://docs.opencode.ai/docs/cli/",
@@ -123,7 +125,7 @@ PRESETS: list[dict] = [
         "preset": "muse-code", "kind": "agent", "name": "Muse Code", "maker": "Meta",
         "description": "Meta's coding agent for the terminal and CI. Run one prompt to completion with muse exec.",
         "command": "muse", "args": ["exec", "--disable-approval", "{prompt}"],
-        "key_env": ["META_API_KEY"],
+        "key_env": ["META_API_KEY"], "key_optional": True,
         "version_args": ["--version"], "install": "curl -fsSL https://dev.meta.ai/install.sh | bash",
         "auth": "Smartoai.code sends your key as META_API_KEY, SMARTOAI_API_KEY and VIGIL_API_KEY.",
         "docs": "https://dev.meta.ai/docs/muse-code/extending",
@@ -141,7 +143,7 @@ PRESETS: list[dict] = [
         "preset": "goose", "kind": "agent", "name": "Goose", "maker": "Block",
         "description": "Goose in headless run mode.",
         "command": "goose", "args": ["run", "--text", "{prompt}", "--no-session", "--quiet"],
-        "key_env": ["OPENAI_API_KEY"],
+        "key_env": ["OPENAI_API_KEY"], "key_optional": True,
         "version_args": ["--version"], "install": "See https://goose-docs.ai/docs/getting-started/installation/",
         "auth": "Smartoai.code sends your API key as OPENAI_API_KEY. Add an environment line for another provider name, for example ANTHROPIC_API_KEY={api_key}.",
         "docs": "https://goose-docs.ai/",
@@ -168,7 +170,7 @@ PRESETS: list[dict] = [
         "preset": "crush", "kind": "agent", "name": "Crush", "maker": "Charm",
         "description": "Crush in non-interactive run mode.",
         "command": "crush", "args": ["run", "--quiet", "{prompt}"],
-        "key_env": [],
+        "key_env": [], "key_optional": True,
         "version_args": ["--version"], "install": "See https://github.com/charmbracelet/crush",
         "auth": "Smartoai.code sends your API key as SMARTOAI_API_KEY and VIGIL_API_KEY. Add an environment line for the name Crush wants, for example ANTHROPIC_API_KEY={api_key}.",
         "docs": "https://github.com/charmbracelet/crush",
@@ -750,9 +752,24 @@ def save_connector(payload: dict, owner_id: str = "") -> dict:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             raise ConnectorError("Add a full URL that starts with http:// or https://")
-        host = (parts.hostname or "").lower()
-        if host in {"169.254.169.254", "metadata.google.internal"} or host.endswith(".metadata.google.internal"):
+        host = (parts.hostname or "").lower().strip(".")
+        if host in {"169.254.169.254", "metadata.google.internal", "metadata", "instance-data"} or host.endswith(".metadata.google.internal"):
             raise ConnectorError("That address is a cloud metadata endpoint. Smartoai.code will not send code there.")
+        try:
+            import ipaddress  # noqa: PLC0415
+            import socket  # noqa: PLC0415
+            for info in socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80),
+                                           type=socket.SOCK_STREAM):
+                raw_ip = info[4][0].split("%")[0]
+                ip = ipaddress.ip_address(raw_ip)
+                if ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+                    raise ConnectorError("That address is reserved or link-local. Smartoai.code will not send code there.")
+                if ip.is_private and not ip.is_loopback and env_value("ALLOW_PRIVATE_UPSTREAM") != "1":
+                    raise ConnectorError("That address is on a private network. Smartoai.code will not send code there unless SMARTOAI_ALLOW_PRIVATE_UPSTREAM=1 is set.")
+        except ConnectorError:
+            raise
+        except Exception:  # noqa: BLE001
+            raise ConnectorError("That URL host could not be resolved. Check the URL.") from None
         method = str(payload.get("method") or old_cfg.get("method") or "POST").upper()
         if method not in {"POST", "GET", "PUT", "PATCH"}:
             method = "POST"
@@ -1253,13 +1270,17 @@ def _stop_mcp(proc: subprocess.Popen) -> None:
         pass
 
 
-def _fill_source(value, source: str):
+def _fill_source(value, source: str, depth: int = 0):
+    """Recursive walk with a hard depth cap, so nested tool args cannot
+    exhaust the Python stack or call itself for ever."""
+    if depth > 24:
+        return value
     if isinstance(value, str):
         return value.replace("{source}", source)
     if isinstance(value, list):
-        return [_fill_source(item, source) for item in value]
+        return [_fill_source(item, source, depth + 1) for item in value]
     if isinstance(value, dict):
-        return {key: _fill_source(item, source) for key, item in value.items()}
+        return {key: _fill_source(item, source, depth + 1) for key, item in value.items()}
     return value
 
 
@@ -1371,7 +1392,7 @@ def snapshot_tree(root: Path) -> dict[str, tuple]:
         digest = None
         if stat.st_size <= 2_000_000:
             try:
-                digest = hashlib.sha1(path.read_bytes()).hexdigest()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
             except OSError:
                 digest = None
         result[str(rel)] = (stat.st_size, stat.st_mtime_ns, digest)

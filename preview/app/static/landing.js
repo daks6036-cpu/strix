@@ -106,12 +106,14 @@ function wire() {
     $("#etab-register").setAttribute("aria-selected", String(reg));
     $("#etab-login").setAttribute("aria-selected", String(!reg));
     $("#email-name-wrap").hidden = !reg;
+    $("#email-age-wrap").hidden = !reg;
+    $("#email-2fa-wrap").hidden = reg;
     $("#email-password").autocomplete = reg ? "new-password" : "current-password";
     $("#email-password").placeholder = reg ? "At least 8 characters, letters and numbers" : "Your password";
     $("#email-submit").textContent = reg ? "Create account" : "Sign in";
     $("#email-note").textContent = reg
-      ? "Name, email and password are required. No field may be left empty."
-      : "Email and password are required. No field may be left empty.";
+      ? "Name, email, age and password are required. No field may be left empty."
+      : "Email and password are required. Add a 2FA code if 2FA is on for your account.";
   };
   $("#etab-register").addEventListener("click", () => setMode("register"));
   $("#etab-login").addEventListener("click", () => setMode("login"));
@@ -122,11 +124,18 @@ function wire() {
     const name = $("#email-name").value.trim();
     const email = $("#email-email").value.trim().toLowerCase();
     const password = $("#email-password").value;
+    const age = $("#email-age").value.trim();
+    const twofaCode = $("#email-2fa").value.trim();
     const fail = (text) => { note.className = "email-note err"; note.textContent = text; };
     if (emailMode === "register" && !name) return fail("Type your name. It cannot be empty.");
     if (emailMode === "register" && name.length < 2) return fail("Your name must be 2 to 60 characters.");
     if (!email) return fail("Type your email. It cannot be empty.");
     if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) return fail("Type a real email address, for example name@example.com.");
+    if (emailMode === "register" && !age) return fail("Type your age. It cannot be empty.");
+    if (emailMode === "register") {
+      const years = Number(age);
+      if (!Number.isInteger(years) || years < 13 || years > 120) return fail("Type your age as a whole number from 13 to 120.");
+    }
     if (!password) return fail("Type your password. It cannot be empty.");
     if (emailMode === "register" && (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password))) {
       return fail("Your password needs 8 or more characters, with at least one letter and one number.");
@@ -136,7 +145,9 @@ function wire() {
     note.className = "email-note";
     note.textContent = emailMode === "register" ? "Creating your account…" : "Signing in…";
     try {
-      const payload = emailMode === "register" ? { name, email, password } : { email, password };
+      const payload = emailMode === "register"
+        ? { name, email, age: Number(age), password }
+        : { email, password, two_factor_code: twofaCode || undefined };
       const data = await json(emailMode === "register" ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
         body: JSON.stringify(payload),
@@ -146,6 +157,10 @@ function wire() {
       button.disabled = false;
       note.className = "email-note err";
       note.textContent = error.message || "That did not work. Try again.";
+      if (emailMode === "login" && /2FA/i.test(error.message || "")) {
+        $("#email-2fa-wrap").hidden = false;
+        $("#email-2fa").focus();
+      }
     }
   });
 

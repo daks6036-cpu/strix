@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen REAL NOT NULL,
     uses INTEGER NOT NULL DEFAULT 0,
     rating_dismissed INTEGER NOT NULL DEFAULT 0,
-    password_hash TEXT
+    password_hash TEXT,
+    age INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS users_subject ON users(provider, subject);
 CREATE TABLE IF NOT EXISTS ratings (
@@ -231,6 +232,34 @@ CREATE TABLE IF NOT EXISTS ai_cache (
     value TEXT NOT NULL,
     at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_2fa (
+    user_id TEXT PRIMARY KEY,
+    secret TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    backup_codes TEXT NOT NULL DEFAULT '[]',
+    last_step INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    enabled_at REAL
+);
+CREATE TABLE IF NOT EXISTS security_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    chat_id TEXT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'high',
+    path TEXT,
+    line INTEGER,
+    created_at REAL NOT NULL,
+    read_at REAL
+);
+CREATE INDEX IF NOT EXISTS alerts_user ON security_alerts(user_id, id);
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    started REAL NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS findings_line ON swarm_findings(chat_id, path, line);
 CREATE INDEX IF NOT EXISTS tasks_claim ON swarm_tasks(chat_id, status, id);
 """
@@ -243,6 +272,9 @@ def conn() -> sqlite3.Connection:
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA busy_timeout=15000")
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA trusted_schema=OFF")
+    db.execute("PRAGMA secure_delete=ON")
     return db
 
 
@@ -262,9 +294,36 @@ def init() -> None:
             user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
             for name, ddl in (("uses", "INTEGER NOT NULL DEFAULT 0"),
                               ("rating_dismissed", "INTEGER NOT NULL DEFAULT 0"),
-                              ("password_hash", "TEXT")):
+                              ("password_hash", "TEXT"), ("age", "INTEGER")):
                 if name not in user_columns:
                     db.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+            # Row-level ownership guards for SQLite. SQLite has no native RLS,
+            # so triggers refuse rows with no owner and refuse owner changes.
+            db.executescript("""
+CREATE TRIGGER IF NOT EXISTS connectors_owner_insert BEFORE INSERT ON connectors
+WHEN NEW.owner_id IS NULL OR NEW.owner_id = ''
+BEGIN SELECT RAISE(ABORT, 'connectors need an owner'); END;
+CREATE TRIGGER IF NOT EXISTS connectors_owner_update BEFORE UPDATE OF owner_id ON connectors
+WHEN OLD.owner_id != '' AND NEW.owner_id != OLD.owner_id
+BEGIN SELECT RAISE(ABORT, 'connector owner cannot change'); END;
+CREATE TRIGGER IF NOT EXISTS api_tokens_owner_update BEFORE UPDATE OF user_id ON api_tokens
+WHEN NEW.user_id != OLD.user_id
+BEGIN SELECT RAISE(ABORT, 'api token owner cannot change'); END;
+CREATE TRIGGER IF NOT EXISTS settings_owner_update BEFORE UPDATE OF user_id ON user_settings
+WHEN NEW.user_id != OLD.user_id
+BEGIN SELECT RAISE(ABORT, 'settings owner cannot change'); END;
+CREATE TRIGGER IF NOT EXISTS alerts_owner_update BEFORE UPDATE OF user_id ON security_alerts
+WHEN NEW.user_id != OLD.user_id
+BEGIN SELECT RAISE(ABORT, 'alert owner cannot change'); END;
+""")
+            # Files next to the database must stay private too.
+            try:
+                for suffix in ("-wal", "-shm"):
+                    side = Path(str(DB_PATH) + suffix)
+                    if side.exists():
+                        os.chmod(side, 0o600)
+            except OSError:
+                pass
             # Owner columns isolate every chat and connector by account.
             for table in ("connectors", "connector_runs"):
                 cols = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -422,6 +481,7 @@ def _user(row: sqlite3.Row | None) -> dict | None:
         "avatar": row["avatar"] or "",
         "created_at": row["created_at"],
         "last_seen": row["last_seen"],
+        "age": int(row["age"] or 0) if "age" in row.keys() else 0,
         "uses": int(row["uses"] or 0) if "uses" in row.keys() else 0,
         "rating_dismissed": bool(row["rating_dismissed"]) if "rating_dismissed" in row.keys() else False,
     }
@@ -493,16 +553,16 @@ def email_account(email: str) -> sqlite3.Row | None:
         ).fetchone()
 
 
-def create_email_user(email: str, name: str, password: str) -> dict:
+def create_email_user(email: str, name: str, password: str, age: int = 0) -> dict:
     """Make one real email account. The caller has already checked the fields."""
     init()
     now = time.time()
     uid = uuid.uuid4().hex[:16]
     with _LOCK, conn() as db:
         db.execute(
-            "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen, password_hash)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
-            (uid, "email", email, email, name, "", now, now, hash_password(password)),
+            "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen, password_hash, age)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (uid, "email", email, email, name, "", now, now, hash_password(password), int(age or 0)),
         )
         row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     _STATS["at"] = 0.0
@@ -631,6 +691,8 @@ def delete_account(user_id: str | None) -> None:
         db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM user_settings WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM user_2fa WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM security_alerts WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 
@@ -640,6 +702,203 @@ def drop_session(token: str | None) -> None:
     init()
     with _LOCK, conn() as db:
         db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+# --------------------------------------------------------------- rate limits
+
+
+def rate_hit(key: str, limit: int, window: float) -> tuple[bool, int]:
+    """Shared fixed-window limiter in SQLite. Works across restarts and workers.
+
+    Returns ``(allowed, retry_after_seconds)``. The database is the source of
+    truth, so two server processes see the same counters.
+    """
+    init()
+    now = time.time()
+    bucket = str(key or "")[:300]
+    if not bucket:
+        return True, 0
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT started, hits FROM rate_limits WHERE key = ?", (bucket,)
+        ).fetchone()
+        if row is None or now - float(row["started"] or 0) >= window:
+            db.execute(
+                "INSERT INTO rate_limits(key, started, hits) VALUES(?,?,1)"
+                " ON CONFLICT(key) DO UPDATE SET started = excluded.started, hits = 1",
+                (bucket, now),
+            )
+            # Keep the table small. Old rows cannot block anyone again.
+            if secrets.randbelow(200) == 0:
+                db.execute("DELETE FROM rate_limits WHERE started < ?", (now - 86400,))
+            return True, 0
+        hits = int(row["hits"] or 0)
+        if hits >= limit:
+            return False, max(1, int(window - (now - float(row["started"] or 0))))
+        db.execute("UPDATE rate_limits SET hits = hits + 1 WHERE key = ?", (bucket,))
+        return True, 0
+
+
+# ------------------------------------------------------------------- 2FA
+
+
+def twofa_status(user_id: str | None) -> dict:
+    if not user_id:
+        return {"enabled": False, "pending": False, "backup_codes_left": 0}
+    init()
+    with conn() as db:
+        row = db.execute("SELECT * FROM user_2fa WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {"enabled": False, "pending": False, "backup_codes_left": 0}
+    try:
+        codes = json.loads(row["backup_codes"] or "[]")
+    except (TypeError, ValueError):
+        codes = []
+    return {"enabled": bool(row["enabled"]), "pending": not bool(row["enabled"]),
+            "backup_codes_left": len(codes) if isinstance(codes, list) else 0}
+
+
+def twofa_setup(user_id: str) -> str:
+    """Create a new pending secret for this account. Replaces an old pending one."""
+    import twofa  # noqa: PLC0415
+
+    init()
+    with conn() as db:
+        row = db.execute("SELECT enabled FROM user_2fa WHERE user_id = ?", (user_id,)).fetchone()
+    if row and row["enabled"]:
+        raise ValueError("Two-factor authentication is already on. Turn it off first to set it up again.")
+    secret = twofa.new_secret()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO user_2fa(user_id, secret, enabled, backup_codes, last_step, created_at, enabled_at)"
+            " VALUES(?,?,0,'[]',0,?,NULL) ON CONFLICT(user_id) DO UPDATE SET secret = excluded.secret,"
+            " enabled = 0, backup_codes = '[]', last_step = 0, created_at = excluded.created_at",
+            (user_id, secret, time.time()),
+        )
+    return secret
+
+
+def twofa_enable(user_id: str, code: str) -> tuple[bool, list[str], str]:
+    import twofa  # noqa: PLC0415
+
+    init()
+    with conn() as db:
+        row = db.execute("SELECT * FROM user_2fa WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return False, [], "Start two-factor setup first."
+    if row["enabled"]:
+        return False, [], "Two-factor authentication is already on."
+    step = twofa.match_step(str(row["secret"]), code)
+    if step is None:
+        return False, [], "That code is not correct. Check your authenticator app and try again."
+    plain, hashed = twofa.new_backup_codes()
+    with _LOCK, conn() as db:
+        db.execute(
+            "UPDATE user_2fa SET enabled = 1, backup_codes = ?, last_step = ?, enabled_at = ? WHERE user_id = ?",
+            (json.dumps(hashed), step, time.time(), user_id),
+        )
+    return True, plain, "Two-factor authentication is on."
+
+
+def twofa_verify(user_id: str | None, code: str | None) -> tuple[bool, str]:
+    """Check a 2FA code or a backup code for an important action or login."""
+    import twofa  # noqa: PLC0415
+
+    if not user_id:
+        return False, "no-user"
+    state = twofa_status(user_id)
+    if not state["enabled"]:
+        return True, "not-enabled"
+    given = str(code or "").strip()
+    if not given:
+        return False, "missing"
+    init()
+    with conn() as db:
+        row = db.execute("SELECT * FROM user_2fa WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None or not row["enabled"]:
+        return True, "not-enabled"
+    step = twofa.match_step(str(row["secret"]), given)
+    if step is not None:
+        if step <= int(row["last_step"] or 0):
+            return False, "reused"
+        with _LOCK, conn() as db:
+            db.execute("UPDATE user_2fa SET last_step = ? WHERE user_id = ?", (step, user_id))
+        return True, "totp"
+    try:
+        codes = json.loads(row["backup_codes"] or "[]")
+    except (TypeError, ValueError):
+        codes = []
+    if isinstance(codes, list):
+        ok, remaining = twofa.use_backup_code(codes, given)
+        if ok:
+            with _LOCK, conn() as db:
+                db.execute("UPDATE user_2fa SET backup_codes = ? WHERE user_id = ?",
+                           (json.dumps(remaining), user_id))
+            return True, "backup"
+    return False, "invalid"
+
+
+def twofa_disable(user_id: str) -> None:
+    init()
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM user_2fa WHERE user_id = ?", (user_id,))
+
+
+# ---------------------------------------------------------- security alerts
+
+
+def alert_add(user_id: str, chat_id: str | None, kind: str, title: str, reason: str,
+              severity: str = "high", path: str = "", line: int = 0) -> dict:
+    init()
+    now = time.time()
+    with _LOCK, conn() as db:
+        cur = db.execute(
+            "INSERT INTO security_alerts(user_id, chat_id, kind, title, reason, severity, path, line, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
+            (user_id, chat_id or "", kind[:40], title[:200], reason[:1500], severity[:20],
+             str(path or "")[:400], int(line or 0), now),
+        )
+        alert_id = int(cur.lastrowid)
+    return {"id": alert_id, "kind": kind[:40], "title": title[:200], "reason": reason[:1500],
+            "severity": severity[:20], "path": str(path or "")[:400], "line": int(line or 0),
+            "chat_id": chat_id or "", "created_at": now, "read_at": None}
+
+
+def alert_list(user_id: str | None, limit: int = 50) -> list[dict]:
+    if not user_id:
+        return []
+    init()
+    limit = max(1, min(200, int(limit)))
+    with conn() as db:
+        rows = db.execute(
+            "SELECT * FROM security_alerts WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def alert_unread(user_id: str | None) -> int:
+    if not user_id:
+        return 0
+    init()
+    with conn() as db:
+        row = db.execute(
+            "SELECT COUNT(*) FROM security_alerts WHERE user_id = ? AND read_at IS NULL", (user_id,)
+        ).fetchone()
+    return int(row[0] or 0)
+
+
+def alert_mark_read(user_id: str, alert_id: int | None = None) -> None:
+    if not user_id:
+        return
+    init()
+    with _LOCK, conn() as db:
+        if alert_id is None:
+            db.execute("UPDATE security_alerts SET read_at = ? WHERE user_id = ? AND read_at IS NULL",
+                       (time.time(), user_id))
+        else:
+            db.execute("UPDATE security_alerts SET read_at = ? WHERE user_id = ? AND id = ?",
+                       (time.time(), user_id, int(alert_id)))
 
 
 # ------------------------------------------------------------------ swarm read

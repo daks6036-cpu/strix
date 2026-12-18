@@ -25,7 +25,7 @@
   <section class="how">
     <h2>What Smartoai.code stores</h2>
     <div class="steps">
-      <article><b>Account</b><p>When you sign in with Google, Apple or email, Smartoai.code stores your name, email, avatar link and a user id. An email account also stores a salted scrypt password hash, never the clear password. A guest account is one random id.</p></article>
+      <article><b>Account</b><p>When you sign in with Google, Apple or email, Smartoai.code stores your name, email, avatar link and a user id. Email sign-up also asks for your age and stores it. An email account also stores a salted scrypt password hash, never the clear password. If you turn on 2FA, the server stores the 2FA secret and hashed single-use backup codes, never in the browser. A guest account is one random id.</p></article>
       <article><b>Session</b><p>A random cookie keeps you signed in. It is HttpOnly and SameSite=Lax. It ends when you sign out.</p></article>
       <article><b>Counters</b><p>Smartoai.code counts page views, accounts, agent tasks, findings, patches and star ratings. The home page shows these real numbers.</p></article>
       <article><b>Work data</b><p>Your chats, uploaded source code, scan findings and connector runs stay in the app database and folders on this server.</p></article>
@@ -44,7 +44,7 @@
 
   <section class="how">
     <h2>Your choices</h2>
-    <p class="sub">Open the account menu in the app to delete your account, sign-in and rating. You can delete a chat and its uploaded source at any time. To remove everything, stop the server and delete the data folder.</p>
+    <p class="sub">Open <b>Security</b> in the app sidebar to sign out, turn on 2FA, change key alerts or delete your account. Account deletion asks for confirmation and your 2FA code when 2FA is on, then removes your account, settings, keys, tokens, alerts, chats and uploaded source. You can delete a chat and its uploaded source at any time. To remove everything, stop the server and delete the data folder.</p>
   </section>
 </main>
 <footer>

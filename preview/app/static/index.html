@@ -54,6 +54,11 @@
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="8" cy="15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 12l8-8M16 7l2.5 2.5M13.5 9.5L16 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         API tokens
       </button>
+      <button type="button" class="nav-item" id="side-security">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3l7 3v5c0 4-2.8 7.5-7 9-4.2-1.5-7-5-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Security
+        <span class="badge" id="alerts-badge" hidden>0</span>
+      </button>
     </nav>
 
     <div class="side-label-row">
@@ -87,6 +92,7 @@
         </div>
         <button class="signout-btn" id="signout-btn" type="button" title="Sign out">Sign out</button>
       </div>
+      <button class="acct-del" id="delete-account-btn" type="button" title="Delete your account and all of its data">Delete account</button>
       <p class="attrib"><a href="/guide" target="_blank" rel="noopener">Guide</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
     </div>
   </aside>
@@ -342,6 +348,16 @@
       <span class="side-label">Findings — waiting for your approval</span>
       <button class="primary tiny" type="button" id="fix-all-btn" hidden>Approve all fixes</button>
     </div>
+    <label class="field" id="fix-worker-wrap">
+      <span>Fix worker</span>
+      <select id="fix-worker">
+        <option value="">Auto — connected MCP first, then a free coding agent</option>
+      </select>
+      <small id="fix-worker-hint">No changes run until you approve. Auto picks OpenCode, Muse Code, Crush or Goose if one is installed and no MCP is connected.</small>
+    </label>
+    <div class="form-actions">
+      <button class="primary tiny" type="button" id="solve-all-btn" hidden>Solve all by itself</button>
+    </div>
     <div class="fix-bar" id="fix-bar" hidden></div>
     <div class="swarm-findings" id="swarm-findings"></div>
   </div>
@@ -495,6 +511,70 @@
   -d '{"chat_id":"YOUR_CHAT_ID"}'</pre>
     <div class="side-label">Your tokens</div>
     <div class="token-list" id="token-list"></div>
+  </div>
+</aside>
+
+<!-- Security drawer -->
+<aside class="drawer" id="security-panel" hidden aria-hidden="true" aria-label="Security">
+  <div class="drawer-head">
+    <div>
+      <span class="drawer-kicker">Your account</span>
+      <h2>Security</h2>
+      <p>Two-factor authentication, key-leak alerts and account data controls. These checks run on the server.</p>
+    </div>
+    <button class="icon-btn" id="security-close" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="guide-card">
+      <b>Two-factor authentication (2FA)</b>
+      <p id="twofa-status">Checking…</p>
+      <div class="form-actions">
+        <button class="primary tiny" type="button" id="twofa-setup-btn">Set up 2FA</button>
+        <button class="ghost tiny" type="button" id="twofa-disable-btn" hidden>Turn off 2FA</button>
+      </div>
+      <div id="twofa-setup-box" hidden>
+        <p class="tiny-note">Add this secret to your authenticator app (Google Authenticator, Aegis, 1Password and others), then type the 6 digit code below.</p>
+        <code class="code-box" id="twofa-secret"></code>
+        <button class="ghost tiny" type="button" id="twofa-copy-btn">Copy secret</button>
+        <label class="field">
+          <span>6 digit code from the app</span>
+          <input id="twofa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" />
+        </label>
+        <button class="primary tiny" type="button" id="twofa-enable-btn">Turn on 2FA</button>
+      </div>
+      <div id="twofa-backup-box" hidden>
+        <b>Save these backup codes now</b>
+        <p class="tiny-note">Each code works once. They are shown only this time. Keep them somewhere safe.</p>
+        <pre class="code-box" id="twofa-backup-codes"></pre>
+      </div>
+      <p class="form-note" id="twofa-note"></p>
+    </div>
+
+    <div class="guide-card">
+      <label class="auto-toggle">
+        <input type="checkbox" id="key-alerts-toggle" checked />
+        <span><b>Key-leak and secret alerts</b>
+          <small>When on, an uploaded key or API token is revoked at once and you get a warning with the file, line and reason. Common hardcoded secrets also raise a warning. Turn it off to stop these alerts; your own leaked keys are still revoked.</small></span>
+      </label>
+      <div class="form-actions">
+        <button class="ghost tiny" type="button" id="key-alerts-save">Save alert setting</button>
+      </div>
+      <p class="form-note" id="alerts-note"></p>
+    </div>
+
+    <div class="side-label-row">
+      <span class="side-label">Security alerts</span>
+      <button class="ghost tiny" type="button" id="alerts-read-btn">Mark all read</button>
+    </div>
+    <div class="alert-list" id="alert-list"></div>
+    <div class="guide-card">
+      <b>Session</b>
+      <p class="tiny-note">Sign out or delete the account from the sidebar. Deletion removes chats, source files, findings, MCP connections, API tokens, settings, 2FA and alerts.</p>
+      <div class="form-actions">
+        <button class="ghost tiny danger" type="button" id="security-signout">Sign out</button>
+        <button class="ghost tiny danger" type="button" id="security-delete">Delete account</button>
+      </div>
+    </div>
   </div>
 </aside>
 

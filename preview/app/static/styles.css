@@ -717,3 +717,29 @@ pre { margin: 0; font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Security panel and account deletion */
+.acct-del {
+  width: 100%; margin: 6px 0 2px; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer; text-align: center;
+}
+.acct-del:hover { border-color: #ff8ea0; color: #ffb3bf; }
+.code-box {
+  display: block; margin: 8px 0; padding: 9px 11px; border-radius: 8px;
+  background: var(--card-2); border: 1px solid var(--line); color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  word-break: break-all; white-space: pre-wrap;
+}
+.alert-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.alert-row {
+  padding: 10px 11px; border-radius: 10px; border: 1px solid rgba(255, 120, 140, 0.35);
+  background: rgba(255, 120, 140, 0.07);
+}
+.alert-row.read { opacity: 0.62; border-color: var(--line); background: var(--card); }
+.alert-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; }
+.alert-row p { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink); }
+#twofa-setup-box, #twofa-backup-box { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+#security-panel .guide-card { margin-bottom: 12px; }
+#solve-all-btn { width: 100%; }
+#fix-worker-wrap { margin: 4px 0 8px; }
