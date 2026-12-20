@@ -44,6 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import connectors  # noqa: E402
+import envcompat  # noqa: E402
 import store  # noqa: E402
 
 try:  # litellm is the full router. The plain HTTP call below is the fallback.
@@ -54,7 +55,8 @@ except Exception:  # noqa: BLE001
     HAS_LITELLM = False
 
 APP_DIR = Path(__file__).resolve().parent
-SWARM_ROOT = APP_DIR / "data" / "swarm"
+DATA_DIR = envcompat.runtime_data_dir(APP_DIR)
+SWARM_ROOT = DATA_DIR / "swarm"
 
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -1502,7 +1504,7 @@ def apply_pending_fixes(chat: str, finding_ids: list[int] | None = None) -> dict
     the patched working copy (never the uploaded source), then the file is
     parsed again. A patch that does not parse is marked for a person.
     """
-    source = APP_DIR / "data" / "sources" / chat
+    source = DATA_DIR / "sources" / chat
     with store._LOCK, store.conn() as db:  # noqa: SLF001
         rows = db.execute(
             "SELECT * FROM swarm_findings WHERE chat_id = ? AND status IN ('found', 'patched', 'needs-person')"
@@ -1559,7 +1561,7 @@ def fix_with_connector(chat: str, connector_id: str, finding_ids: list[int] | No
     ][:12]
     if not approved:
         return {"ran": False, "note": "No approved finding with a fix line."}
-    source = APP_DIR / "data" / "sources" / chat
+    source = DATA_DIR / "sources" / chat
     work = patched_root(chat)
     connectors.seed_workcopy(source, work)
     backup = SWARM_ROOT / chat / "fix_backup"

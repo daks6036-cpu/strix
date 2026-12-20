@@ -57,6 +57,10 @@ dependencies = [
 [project.scripts]
 strix = "strix.interface.main:main"
 
+# Vercel Python runtime entrypoint for the Smartoai.code web app.
+[tool.vercel]
+entrypoint = "api.index:app"
+
 [dependency-groups]
 dev = [
   "mypy>=1.16.0",

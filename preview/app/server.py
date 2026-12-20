@@ -19,10 +19,9 @@ Usage:
 
 from __future__ import annotations
 
-from envcompat import env_value
-
 import argparse
 import gzip
+import io
 import hashlib
 import ipaddress
 import json
@@ -39,6 +38,7 @@ import threading
 import time
 import uuid
 import zipfile
+from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +47,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
+
+from envcompat import env_value, runtime_data_dir  # noqa: E402
 
 import auth  # noqa: E402
 import cloud  # noqa: E402
@@ -57,7 +59,7 @@ import twofa  # noqa: E402
 ROOT = APP_DIR.parent.parent
 STATIC_DIR = APP_DIR / "static"
 LOCAL_ENGINE = APP_DIR / "local_engine.py"
-DATA_DIR = APP_DIR / "data"
+DATA_DIR = runtime_data_dir(APP_DIR)
 CHATS_DIR = DATA_DIR / "chats"
 SOURCES_DIR = DATA_DIR / "sources"
 SETTINGS_PATH = DATA_DIR / "settings.json"
@@ -525,6 +527,14 @@ def extract_upload(path: Path, dest: Path, name: str | None = None) -> dict:
     return {"files": 1, "bytes": size, "names": [rel], "blocked": [], "warnings": warnings[:40]}
 
 
+def _display_path(path: Path) -> str:
+    """Path for the chat record. A data folder outside the repo is kept absolute."""
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
 def refresh_source(chat: dict) -> None:
     """Add the files of one upload to the chat counters, with no second walk."""
     dest = SOURCES_DIR / chat["id"]
@@ -532,7 +542,7 @@ def refresh_source(chat: dict) -> None:
     files = [str(n) for n in (source.get("names") or [])]
     try:
         chat["source"] = {
-            "path": str(dest.relative_to(ROOT)),
+            "path": _display_path(dest),
             "files": int(source.get("files") or 0),
             "bytes": int(source.get("bytes") or 0),
             "names": files[:400],
@@ -557,7 +567,7 @@ def add_source_files(chat: dict, added: dict) -> None:
         if rel not in names and len(names) < 400:
             names.append(rel)
     chat["source"] = {
-        "path": str((SOURCES_DIR / chat["id"]).relative_to(ROOT)),
+        "path": _display_path(SOURCES_DIR / chat["id"]),
         "files": int(source.get("files") or 0) + int(added.get("files") or 0),
         "bytes": int(source.get("bytes") or 0) + int(added.get("bytes") or 0),
         "names": names,
@@ -3706,6 +3716,105 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def _prepare_runtime() -> None:
+    """Create the data folders and database before the first request."""
+    for folder in (CHATS_DIR, SOURCES_DIR, SWARM_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+    store.init()
+    prune_empty_chats()
+
+
+_WSGI_BOOTED = False
+_WSGI_LOCK = threading.Lock()
+
+
+def _wsgi_boot() -> None:
+    global _WSGI_BOOTED
+    if _WSGI_BOOTED:
+        return
+    with _WSGI_LOCK:
+        if _WSGI_BOOTED:
+            return
+        if os.environ.get("VERCEL"):
+            # Vercel sits in front of the function and sets a clean X-Forwarded-For.
+            os.environ.setdefault("SMARTOAI_TRUST_PROXY", "1")
+        _prepare_runtime()
+        _WSGI_BOOTED = True
+
+
+def _wsgi_request(environ: dict, start_response):
+    """Run one request through the real stdlib Handler, so Vercel (WSGI) and
+    the normal server share the same routes, checks and security headers."""
+    method = (environ.get("REQUEST_METHOD") or "GET").upper()
+    raw_uri = environ.get("RAW_URI") or environ.get("REQUEST_URI") or ""
+    if raw_uri:
+        path = raw_uri
+    else:
+        path = quote(environ.get("PATH_INFO") or "/", safe="/:@!$&'()*+,;=-._~%")
+        query = environ.get("QUERY_STRING") or ""
+        if query and "?" not in path:
+            path = f"{path}?{query}"
+    headers = Message()
+    for key, value in environ.items():
+        if key.startswith("HTTP_") and value:
+            name = "-".join(part.capitalize() for part in key[5:].split("_"))
+            headers.add_header(name, str(value))
+        elif key in {"CONTENT_TYPE", "CONTENT_LENGTH"} and value:
+            headers.add_header(key.replace("_", "-").title(), str(value))
+    handler = object.__new__(Handler)
+    handler.command = method
+    handler.path = path
+    handler.request_version = "HTTP/1.1"
+    handler.requestline = f"{method} {path} HTTP/1.1"
+    handler.client_address = (str(environ.get("REMOTE_ADDR") or "127.0.0.1"), 0)
+    handler.server = None
+    handler.headers = headers
+    handler.rfile = environ.get("wsgi.input") or io.BytesIO(b"")
+    handler.wfile = io.BytesIO()
+    handler.close_connection = True
+    do = getattr(handler, f"do_{method}", None)
+    if callable(do):
+        do()
+    else:
+        handler.send_error(HTTPStatus.NOT_IMPLEMENTED, "Unsupported method")
+    raw = handler.wfile.getvalue()
+    head, _, body = raw.partition(b"\r\n\r\n")
+    lines = head.split(b"\r\n")
+    if not lines or not lines[0]:
+        start_response("500 Internal Server Error", [("Content-Type", "text/plain")])
+        return [b"Server error"]
+    status = lines[0].split(b" ", 2)[1:]
+    status_text = b" ".join(status).decode("latin-1") or "500 Internal Server Error"
+    out_headers: list[tuple[str, str]] = []
+    for line in lines[1:]:
+        key, sep, value = line.partition(b":")
+        if sep:
+            out_headers.append((key.decode("latin-1").strip(), value.decode("latin-1").strip()))
+    start_response(status_text, out_headers)
+    return [body]
+
+
+def _wsgi_app(environ: dict, start_response):
+    try:
+        _wsgi_boot()
+        return _wsgi_request(environ, start_response)
+    except Exception as exc:  # noqa: BLE001
+        detail = re.sub(r"(sk-[A-Za-z0-9_-]{6,}|vg_[A-Za-z0-9_-]{6,}|AKIA[0-9A-Z]{8,})",
+                        lambda m: m.group(0)[:4] + "...", f"{type(exc).__name__}: {exc}")
+        print(f"smartoai: wsgi request failed: {detail}", flush=True)
+        payload = b'{"ok":false,"error":"Something went wrong on the server. Try again."}'
+        start_response("500 Internal Server Error", [
+            ("Content-Type", "application/json"),
+            ("Content-Length", str(len(payload))),
+            ("Cache-Control", "no-store"),
+        ])
+        return [payload]
+
+
+# Vercel (and other WSGI hosts) look for a top-level ``app`` callable.
+app = _wsgi_app
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Smartoai.code app server (Apache-2.0, open-source foundation).")
     parser.add_argument("--port", type=int, default=3000)
@@ -3714,10 +3823,7 @@ def main() -> None:
                         help="Do not start the 24/7 autopilot loop.")
     args = parser.parse_args()
 
-    for folder in (CHATS_DIR, SOURCES_DIR, SWARM_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
-    store.init()
-    prune_empty_chats()
+    _prepare_runtime()
 
     if args.no_autopilot or env_value("AUTOPILOT") == "0":
         print("smartoai: autopilot is off for this start", flush=True)

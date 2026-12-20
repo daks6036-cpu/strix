@@ -22,7 +22,7 @@ Signature Version 4.
 
 from __future__ import annotations
 
-from envcompat import env_value
+from envcompat import env_value, runtime_data_dir
 
 import datetime as dt
 import hashlib
@@ -40,7 +40,7 @@ import zipfile
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
-DATA_DIR = APP_DIR / "data"
+DATA_DIR = runtime_data_dir(APP_DIR)
 CLOUD_DIR = DATA_DIR / "cloud"
 MAX_SYNC_BYTES = 64 * 1024 * 1024
 

@@ -39,12 +39,12 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from envcompat import env_value
+from envcompat import env_value, runtime_data_dir
 
 import store
 
 APP_DIR = Path(__file__).resolve().parent
-DATA_DIR = APP_DIR / "data"
+DATA_DIR = runtime_data_dir(APP_DIR)
 RUNS_DIR = DATA_DIR / "connectors" / "runs"
 MAX_OUTPUT = 60_000
 MAX_DETAIL = 500

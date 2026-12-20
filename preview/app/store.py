@@ -28,7 +28,7 @@ import time
 import uuid
 from pathlib import Path
 
-from envcompat import env_value
+from envcompat import env_value, runtime_data_dir
 
 APP_DIR = Path(__file__).resolve().parent
 
@@ -42,7 +42,7 @@ def _resolve_db_path() -> Path:
     override = (env_value("DB") or "").strip()
     if override:
         return Path(override).expanduser()
-    data = APP_DIR / "data"
+    data = runtime_data_dir(APP_DIR)
     new = data / "smartoai.db"
     old = data / "vigil.db"
     if not new.exists() and old.exists():
