@@ -491,6 +491,36 @@ def _user(row: sqlite3.Row | None) -> dict | None:
     }
 
 
+# One fixed local account. There is no sign-in wall: every visitor is this
+# operator, so chats, uploads and scans work the moment the page opens. The
+# row lives in SQLite, so history and findings survive a restart.
+LOCAL_SUBJECT = "local-operator"
+
+
+def local_user() -> dict:
+    """The always-signed-in local operator. Created on first use."""
+    init()
+    now = time.time()
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT * FROM users WHERE provider = 'local' AND subject = ?",
+            (LOCAL_SUBJECT,),
+        ).fetchone()
+        if row is None:
+            uid = uuid.uuid4().hex[:16]
+            db.execute(
+                "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (uid, "local", LOCAL_SUBJECT, "", "Operator", "", now, now),
+            )
+            row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        elif now - float(row["last_seen"] or 0) > 300:
+            db.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?", (now, row["id"])
+            )
+    return _user(row) or {}
+
+
 def upsert_user(
     provider: str, subject: str, email: str = "", name: str = "", avatar: str = ""
 ) -> dict:

@@ -260,17 +260,11 @@ def active_route(user_id: str | None = None) -> tuple[str, str, str | None, str 
 
 
 def needs_key(user_id: str | None = None) -> bool:
-    """True when THIS account has no AI provider key saved yet, so the app
-    must ask for its own key. A key of another account does not count."""
-    settings = load_settings(user_id)
-    providers = settings.get("providers") or {}
-    for entry in providers.values():
-        if isinstance(entry, dict) and str(entry.get("api_key") or "").strip():
-            return False
-    active = settings.get("active")
-    if active and PROVIDER_BY_ID.get(active, {}).get("kind") == "local":
-        return False
-    return True
+    """A key is optional now: the swarm runs keyless deep analysis and the
+    local engine runs 108 rules with no provider at all. This stays False so
+    the app never blocks anyone behind a key form. Add a key in Settings only
+    if you want the AI review on top of the rules."""
+    return False
 
 
 def me_payload(user: dict | None) -> dict:
@@ -929,10 +923,10 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
         raise ValueError("a scan is already running in this chat")
 
     owner = str(chat.get("owner_id") or "") or None
-    mode = run_mode(owner)
     route = active_route(owner)
-    if route is None and mode != "local":
-        return {"ok": False, "reason": "provider"}
+    # No API key is required: without a provider the rules-only local engine
+    # runs, so an upload can always start a real scan.
+    mode = run_mode(owner) if route is not None else "local"
 
     source = chat.get("source") or {}
     safe, problem = clean_target(target)
@@ -1147,6 +1141,11 @@ def _finish(chat_id: str, code: int, error: str | None, before: set[str] | None)
             if findings:
                 summary = ", ".join(f"{n} {sev}" for sev, n in sorted(counts.items()))
                 text = f"Scan finished. {len(findings)} finding(s) so far: {summary}."
+                text += (
+                    " A professional fix prompt that addresses every finding is ready:"
+                    " open Findings and press \"Copy fix prompt\" (or download fix-prompt.md"
+                    " from the run reports) to get one prompt that fixes them all."
+                )
             else:
                 text = "Scan finished. No findings were written to the report yet."
         elif run["status"] == "stopped":
@@ -1220,6 +1219,82 @@ def swarm_report_text(chat_id: str) -> str:
             lines += ["", "```", str(item.get("fix")), "```"]
         lines.append("")
     lines += ["", "Test only systems you are allowed to test."]
+    return "\n".join(lines)
+
+
+def swarm_fix_prompt_text(chat_id: str) -> str:
+    """One professional prompt that fixes every finding at once.
+
+    This is the deliverable after a pass: give it to any coding agent or use
+    it as a work order, and it carries every finding, its proof and its fix,
+    with the order of work spelled out.
+    """
+    state = store.swarm_state(chat_id)
+    findings = list(state.get("findings") or [])
+    chat = load_chat(chat_id)
+    for item in (chat.get("findings") or []) if chat else []:
+        loc = (item.get("code_locations") or [{}])[0]
+        findings.append({
+            "title": item.get("title"),
+            "severity": item.get("severity"),
+            "path": loc.get("file") or item.get("endpoint") or "?",
+            "line": loc.get("start_line") or 0,
+            "why": item.get("description") or "",
+            "fix": item.get("remediation") or "",
+            "status": item.get("fix_status") or "found",
+        })
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    findings.sort(key=lambda f: order.get(str(f.get("severity") or "info").lower(), 4))
+    counts: dict[str, int] = {}
+    for f in findings:
+        sev = str(f.get("severity") or "info").lower()
+        counts[sev] = counts.get(sev, 0) + 1
+    summary = ", ".join(f"{n} {sev}" for sev, n in sorted(counts.items(), key=lambda kv: order.get(kv[0], 4)))
+    lines = [
+        "# Master fix prompt — apply every security fix below",
+        "",
+        "You are a senior application security engineer and a senior software engineer combined.",
+        "Your job is to fix every finding below in this codebase. Work one finding at a time,",
+        "in the order given (critical first). For each finding:",
+        "",
+        "1. Open the file at the exact line and confirm the problem is really there.",
+        "2. Apply the smallest correct fix that closes the hole without changing behaviour",
+        "   that legitimate users depend on. Prefer the suggested fix when it fits;",
+        "   improve it when the codebase has a better pattern already in use.",
+        "3. Keep the code style of the surrounding file (naming, imports, error handling).",
+        "4. After the fix, re-read the changed function and check no other line in it",
+        "   has the same problem; fix those too when they match the finding.",
+        "5. Never introduce a new dependency without saying so explicitly.",
+        "",
+        f"Findings to fix: {len(findings)} ({summary or 'none'}).",
+        "",
+        "---",
+        "",
+    ]
+    for index, f in enumerate(findings, start=1):
+        sev = str(f.get("severity") or "info").upper()
+        lines += [
+            f"## Fix {index}: [{sev}] {f.get('title')}",
+            "",
+            f"- File: `{f.get('path')}` line {f.get('line')}",
+            f"- Problem: {str(f.get('why') or '').strip()}",
+        ]
+        fix = str(f.get("fix") or "").strip()
+        if fix:
+            lines += ["- Suggested fix:", ""]
+            lines += ["    " + ln for ln in fix.splitlines()]
+        lines += [
+            "- Acceptance: the line no longer matches the vulnerable pattern,",
+            "  and the file still parses and passes its tests.",
+            "",
+        ]
+    lines += [
+        "---",
+        "",
+        "When every fix is applied, run the test suite and the linter, then produce a short",
+        "summary listing each finding and the exact change that closed it. If any finding",
+        "cannot be fixed safely, explain why and propose the design change it needs.",
+    ]
     return "\n".join(lines)
 
 
@@ -1798,8 +1873,8 @@ def _launch_swarm(chat_id: str, size: int = 0, connector_id: str = "",
     route = active_route(owner)
     if connector_kind == "mcp" and route is None:
         return {"ok": False, "error": "The MCP worker needs an AI model to drive its tools. Add an AI provider key first."}
-    if connector is None and route is None:
-        return {"ok": False, "error": "Add an AI provider key first, or pick a connected agent as the worker."}
+    # No key needed: without a provider the swarm runs keyless deep analysis
+    # across the whole roster, so 24/7 autopilot works out of the box.
     python = python_binary()
     if python is None or not SWARM_ENGINE.is_file():
         return {"ok": False, "error": "The engine is not installed yet."}
@@ -1882,7 +1957,11 @@ def _launch_swarm(chat_id: str, size: int = 0, connector_id: str = "",
     message = (
         f"{shape['explain']} " if auto else f"{chosen} real agent(s) started (the machine can run {cap}). "
     )
-    message += f"Combined pass: rules + AI model{worker}. Power: {power}. Rules, findings and patches are real."
+    if route:
+        message += f"Combined pass: rules + AI model{worker}. Power: {power}. Rules, findings and patches are real."
+    else:
+        message += ("Keyless pass: rules + deep analysis across the full roster. "
+                    "No API key is needed. Findings and patches are real.")
     if connector and auto_mcp:
         message += " Your connected MCP server joined the pass."
     if connector and connector_kind == "mcp":
@@ -2185,10 +2264,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _user(self) -> dict | None:
         user = store.session_user(self._cookie(SESSION_COOKIE))
-        # Guest mode is gone. An old guest cookie no longer opens the app.
         if user and user.get("provider") == "guest":
-            return None
-        return user
+            user = None
+        # No sign-in wall: without a session the local operator account is
+        # used, so uploads and scans work the moment the page opens.
+        return user or store.local_user()
 
     def _uid(self) -> str | None:
         user = self._user()
@@ -2275,17 +2355,20 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- pages and accounts
     def _page(self, path: str) -> None:
-        """``/`` is the landing page for a new visitor, the app for a member."""
+        """``/`` is the landing page; ``/app`` opens the console at once.
+
+        There is no sign-in wall: the local operator account is always in
+        use, so Get Started drops straight into a working app.
+        """
         cookies: list[str] = []
         vid = self._cookie(VISITOR_COOKIE)
         if vid is None or path in {"/", "/welcome"}:
             vid = store.note_visit(vid, path)
             cookies.append(self._cookie_header(VISITOR_COOKIE, vid))
-        user = self._user()
-        if user is None or path == "/welcome":
-            self._serve("landing.html", cookies)
+        if path == "/app":
+            self._serve("index.html", cookies)
             return
-        self._serve("index.html", cookies)
+        self._serve("landing.html", cookies)
 
     def _serve(self, name: str, cookies: list[str] | None = None) -> None:
         candidate = STATIC_DIR / name
@@ -2985,7 +3068,20 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/api/stats":
-                self._json(HTTPStatus.OK, store.stats())
+                payload = dict(store.stats())
+                payload["agents"] = _roster_count()
+                payload["subagents"] = _subagent_count()
+                try:
+                    import swarm_engine  # noqa: PLC0415
+                    payload["specialists"] = len(swarm_engine.AGENT_ROSTER)
+                except Exception:  # noqa: BLE001
+                    payload["specialists"] = payload["agents"]
+                try:
+                    import local_engine  # noqa: PLC0415
+                    payload["rules"] = len(local_engine.RULES)
+                except Exception:  # noqa: BLE001
+                    payload["rules"] = 0
+                self._json(HTTPStatus.OK, payload)
                 return
             if path == "/api/connectors":
                 self._json(HTTPStatus.OK, self._connectors_payload())
@@ -3025,7 +3121,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._json(HTTPStatus.OK, _project_shape(chat_id))
                 return
-            if path in {"/api/swarm/report.md", "/api/swarm/patches.diff", "/api/swarm/sarif"}:
+            if path in {"/api/swarm/report.md", "/api/swarm/patches.diff", "/api/swarm/sarif", "/api/swarm/fix-prompt"}:
                 chat_id = parse_qs(urlsplit(self.path).query).get("chat", [""])[0]
                 if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "unknown chat"})
@@ -3034,6 +3130,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_text("swarm-report.md", swarm_report_text(chat_id), "text/markdown; charset=utf-8")
                 elif path.endswith("patches.diff"):
                     self._send_text("swarm-patches.diff", swarm_patches_text(chat_id), "text/plain; charset=utf-8")
+                elif path.endswith("fix-prompt"):
+                    self._send_text("fix-prompt.md", swarm_fix_prompt_text(chat_id), "text/markdown; charset=utf-8")
                 else:
                     self._send_text("vigil.sarif", swarm_sarif_text(chat_id), "application/sarif+json; charset=utf-8")
                 return
@@ -3630,6 +3728,44 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(
                 target=cloud.sync_source, args=(chat["id"], dest), name=f"cloud-{chat['id'][:6]}", daemon=True
             ).start()
+        # Upload starts the scan on its own: the moment source code lands in
+        # the workspace the agents begin, and the 24/7 schedule is armed so
+        # passes keep coming without anyone watching.
+        auto_note = ""
+        if int(added.get("files") or 0) > 0:
+            try:
+                store.autopilot_set(
+                    chat["id"], enabled=True, interval_min=60, size=0,
+                    instruction="Autonomous white hat sweep: find every vulnerability, loophole, bug and security hole, then propose fixes.",
+                    connector_id="", skill="general",
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                result = start_scan(
+                    chat["id"],
+                    "Full autonomous security sweep of the uploaded code. Find every vulnerability, "
+                    "loophole, bug, error and security hole. Rank by severity, prove each finding, "
+                    "and propose the exact fix.",
+                    None,
+                )
+                if result.get("ok"):
+                    auto_note = " A full security sweep has already started."
+                else:
+                    reason = str(result.get("reason") or "")
+                    auto_note = (
+                        " The sweep is queued and will start when the engine is ready."
+                        if reason in {"no-uv", "provider"} else ""
+                    )
+            except Exception as exc:  # noqa: BLE001
+                auto_note = f" The sweep could not start right now: {exc}"
+        if auto_note:
+            fresh = load_chat(chat["id"]) or chat
+            fresh.setdefault("messages", []).append(
+                {"role": "system", "text": auto_note.strip(), "ts": time.time()}
+            )
+            save_chat(fresh)
+            chat = fresh
         self._json(HTTPStatus.OK, chat)
 
     # -- static

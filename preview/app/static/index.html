@@ -45,6 +45,10 @@
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="3.5" y="5" width="17" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 20h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         Preview
       </button>
+      <button type="button" class="nav-item" data-view="foundation" id="nav-foundation">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 20h16M6 20V9l6-5 6 5v11M10 20v-6h4v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        Foundation
+      </button>
       <button type="button" class="nav-item" id="side-mcp">
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         MCP
@@ -84,14 +88,12 @@
       </div>
 
       <div class="acct-card">
-        <span class="acct-av" id="acct-av" aria-hidden="true">A</span>
+        <span class="acct-av" id="acct-av" aria-hidden="true">◎</span>
         <div class="acct-txt">
-          <b id="acct-name">Account</b>
-          <small id="acct-sub">Signed in</small>
+          <b id="acct-name">Local operator</b>
+          <small id="acct-sub">No account needed</small>
         </div>
-        <button class="signout-btn" id="signout-btn" type="button" title="Sign out">Sign out</button>
       </div>
-      <button class="acct-del" id="delete-account-btn" type="button" title="Delete your account and all of its data">Delete account</button>
       <p class="attrib"><a href="/guide" target="_blank" rel="noopener">Guide</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
     </div>
   </aside>
@@ -175,6 +177,80 @@
         <div class="preview-frame-wrap" id="preview-frame-wrap">
           <div class="pv-chrome"><i></i><i></i><i></i><span id="pv-url">/welcome</span></div>
           <iframe id="preview-frame" src="/welcome" title="Live preview of the app"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-foundation" aria-label="Foundation">
+      <div class="foundation">
+        <div class="fdn-hero">
+          <span class="fdn-kicker">Provenance</span>
+          <h2>This app was made on the foundation of Strix</h2>
+          <p>
+            Smartoai.code stands on <b>Strix</b>, the open-source AI security agent
+            engine by the Strix project. The scan engine, agent pipeline, report
+            writers and sandbox tooling derive from it. Everything else here —
+            the local no-Docker engine, the keyless swarm, the black-and-white
+            console — is built on top of that foundation.
+          </p>
+          <div class="fdn-links">
+            <a class="swarm-btn" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
+            <a class="ghost" href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener">Read the license</a>
+            <a class="ghost" href="/license" target="_blank" rel="noopener">License in this app</a>
+          </div>
+        </div>
+
+        <div class="fdn-grid">
+          <div class="fdn-card">
+            <h3>License check</h3>
+            <p>
+              The upstream Strix repository publishes its code under the
+              <b>Apache License, Version 2.0</b> (verified against the
+              <code>LICENSE</code> file and <code>pyproject.toml</code> of
+              <code>usestrix/strix</code>). It is <b>not</b> AGPL. The Apache-2.0
+              terms allow use, modification and redistribution, including in
+              commercial products, provided the license and notices are kept and
+              no one is told the license gives extra patent rights.
+            </p>
+            <ul class="fdn-list">
+              <li><b>SPDX:</b> Apache-2.0</li>
+              <li><b>Source:</b> <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">github.com/usestrix/strix</a></li>
+              <li><b>Notice kept:</b> this app ships the license text at <a href="/license" target="_blank" rel="noopener">/license</a></li>
+              <li><b>Warranty:</b> none — the software is provided “as is”</li>
+            </ul>
+          </div>
+
+          <div class="fdn-card">
+            <h3>What comes from Strix</h3>
+            <ul class="fdn-list">
+              <li>Agent planning and the multi-agent pipeline (<code>strix/agents/</code>)</li>
+              <li>Report writers: Markdown, JSON, CSV, SARIF</li>
+              <li>Sandbox execution tooling and skill packs</li>
+              <li>CLI / TUI / viewer interfaces and the runtime</li>
+            </ul>
+            <h3 class="fdn-sub">What is built here on top</h3>
+            <ul class="fdn-list">
+              <li>Local no-Docker engine with 108 static rules</li>
+              <li>Keyless swarm: hundreds of autonomous agents, no API key needed</li>
+              <li>24/7 autopilot, leak guard, master fix prompts</li>
+            </ul>
+          </div>
+
+          <div class="fdn-card">
+            <h3>Attribution</h3>
+            <p>
+              Copyright the Strix project contributors. Licensed under the
+              Apache License, Version 2.0. Portions of this product are derived
+              from Strix; the full license text ships with this application and
+              is available from the upstream repository.
+            </p>
+            <p class="fdn-note">
+              “Strix” and the Strix project names belong to their respective
+              owners. This project is not affiliated with or endorsed by the
+              Strix project; it is built on the open-source foundation Strix
+              published.
+            </p>
+          </div>
         </div>
       </div>
     </section>
@@ -568,11 +644,7 @@
     <div class="alert-list" id="alert-list"></div>
     <div class="guide-card">
       <b>Session</b>
-      <p class="tiny-note">Sign out or delete the account from the sidebar. Deletion removes chats, source files, findings, MCP connections, API tokens, settings, 2FA and alerts.</p>
-      <div class="form-actions">
-        <button class="ghost tiny danger" type="button" id="security-signout">Sign out</button>
-        <button class="ghost tiny danger" type="button" id="security-delete">Delete account</button>
-      </div>
+      <p class="tiny-note">Smartoai.code runs in local operator mode — there is no account to sign out of. Chats, source files, findings, MCP connections, API tokens, settings and alerts live in this browser session and its local store.</p>
     </div>
   </div>
 </aside>

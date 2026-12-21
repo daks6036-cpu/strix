@@ -160,16 +160,8 @@ async function bootstrap() {
     await openChat(S.chats[0].id, { silent: true });
   }
   renderAll();
-  const params = new URLSearchParams(window.location.search);
-  const justSignedIn = params.get("signin") === "1";
-  if (justSignedIn) history.replaceState(null, "", "/app");
-  const skippedKey = S.me && localStorage.getItem(`vigil.keySkip.${S.me.id}`);
-  const skippedMcp = S.me && localStorage.getItem(`vigil.mcpSkip.${S.me.id}`);
-  if (data.needs_key && (justSignedIn || !skippedKey)) {
-    openOnboard(1);
-  } else if (!data.mcp.length && !skippedMcp && (justSignedIn || !skippedKey)) {
-    openOnboard(2);
-  }
+  // No sign-in wall and no key form: the app works the moment it opens.
+  // Key setup stays available in Settings for anyone who wants AI review.
   if (data.show_rating) setTimeout(() => showRating(), 1400);
 }
 
@@ -323,20 +315,13 @@ function renderProviderPill() {
 }
 
 function renderAccount() {
-  const me = S.me;
   const av = $("#acct-av");
   const name = $("#acct-name");
   const sub = $("#acct-sub");
-  if (!me) {
-    name.textContent = "Account";
-    av.textContent = "A";
-    sub.textContent = "Not signed in";
-    return;
-  }
-  const label = me.name || me.email || "Signed in";
-  name.textContent = label;
-  av.textContent = label.slice(0, 1).toUpperCase();
-  sub.textContent = me.email || `${me.provider} account`;
+  if (!name) return;
+  name.textContent = "Local operator";
+  if (av) av.textContent = "◎";
+  if (sub) sub.textContent = "No account needed";
 }
 
 function renderTabs() {
@@ -345,6 +330,7 @@ function renderTabs() {
   $("#view-scan").classList.toggle("active", S.view === "scan");
   $("#view-posture").classList.toggle("active", S.view === "posture");
   $("#view-preview").classList.toggle("active", S.view === "preview");
+  $("#view-foundation").classList.toggle("active", S.view === "foundation");
 }
 
 function setView(view) {
@@ -431,11 +417,14 @@ function renderThread(force = false) {
 
   if (findings.length) {
     const counts = severityCounts(findings);
+    const id = chat.id;
     parts.push(`
       <div class="local-findings">
         <div class="findings-head">
           <b>${findings.length} finding(s)</b>
           <span>${SEV_ORDER.filter((s) => counts[s]).map((s) => `${counts[s]} ${s}`).join(" · ")}</span>
+          <button class="ghost tiny" type="button" id="copy-fix-prompt-btn">Copy fix prompt</button>
+          <a class="ghost tiny" href="/api/swarm/fix-prompt?chat=${esc(id)}" download="fix-prompt.md">Download fix-prompt.md</a>
         </div>
         ${findings.map((f) => `
           <div class="finding-card sev-${esc(String(f.severity || "info").toLowerCase())}">
@@ -1928,7 +1917,7 @@ function renderSecurity() {
   const tf = d.two_factor || {};
   $("#twofa-status").textContent = tf.enabled
     ? `2FA is on. Backup codes left: ${tf.backup_codes_left || 0}. Login and important actions ask for a code or a backup code.`
-    : "2FA is off. Turn it on to protect login, AI keys, API tokens, MCP changes, fixes and account deletion.";
+    : "2FA is off. Turn it on to protect AI keys, API tokens, MCP changes, fixes and other sensitive actions.";
   $("#twofa-setup-btn").hidden = !!tf.enabled;
   $("#twofa-disable-btn").hidden = !tf.enabled;
   $("#twofa-setup-box").hidden = !(S.twofaSetupSecret && !tf.enabled);
@@ -1986,7 +1975,7 @@ async function enableTwofa() {
 }
 
 async function disableTwofa() {
-  const ok = await askConfirm("Turn off 2FA?", "Your account will only need your password to sign in and to change keys or delete data.", "Turn off 2FA");
+  const ok = await askConfirm("Turn off 2FA?", "Sensitive actions will only need this session, with no second factor when changing keys or deleting data.", "Turn off 2FA");
   if (!ok) return;
   const note = $("#twofa-note");
   try {
@@ -2027,28 +2016,6 @@ async function markAlertsRead() {
   } catch (error) { toast(error.message, 5000); }
 }
 
-async function deleteAccount() {
-  const ok = await askConfirm("Delete your account and all data?", "This removes every chat, source file, finding, MCP connection, API token, setting, 2FA secret and alert for this account. It cannot be undone.", "Delete account");
-  if (!ok) return;
-  const typed = window.prompt("Type DELETE to confirm account deletion.");
-  if (typed !== "DELETE") { toast("Account not deleted."); return; }
-  try {
-    await api("/api/account/delete", { method: "POST", body: JSON.stringify({ confirm: "DELETE" }) });
-    window.location.href = "/welcome";
-  } catch (error) {
-    toast(error.message, 6000);
-  }
-}
-
-/* ---------------------------------------------------------------- account */
-
-async function signOut() {
-  const ok = await askConfirm("Sign out?", "Your chats, source files and MCP connections stay tied to this account. You can open them again after you sign back in.", "Sign out");
-  if (!ok) return;
-  try { await api("/api/auth/logout", { method: "POST" }); } catch (error) { /* go to welcome */ }
-  window.location.href = "/welcome";
-}
-
 /* ------------------------------------------------------------------- wire */
 
 function wire() {
@@ -2065,8 +2032,6 @@ function wire() {
   $("#btn-swarm").addEventListener("click", openSwarm);
   $("#btn-settings").addEventListener("click", openDrawer);
   $("#provider-pill").addEventListener("click", openDrawer);
-  $("#signout-btn").addEventListener("click", signOut);
-  $("#delete-account-btn").addEventListener("click", deleteAccount);
 
   // Security
   $("#security-close").addEventListener("click", closeSecurity);
@@ -2079,8 +2044,6 @@ function wire() {
   });
   $("#key-alerts-save").addEventListener("click", saveAlertSetting);
   $("#alerts-read-btn").addEventListener("click", markAlertsRead);
-  $("#security-signout").addEventListener("click", signOut);
-  $("#security-delete").addEventListener("click", deleteAccount);
 
   // Chat list
   $("#chat-list").addEventListener("click", (event) => {
@@ -2090,8 +2053,26 @@ function wire() {
     openChat(item.dataset.id);
   });
 
-  // Thread empty actions
-  $("#thread").addEventListener("click", (event) => {
+  // Thread empty actions + fix prompt
+  $("#thread").addEventListener("click", async (event) => {
+    const copyFix = event.target.closest("#copy-fix-prompt-btn");
+    if (copyFix) {
+      const id = (S.chat && S.chat.id) || "";
+      if (!id) return;
+      copyFix.disabled = true;
+      try {
+        const res = await fetch(`/api/swarm/fix-prompt?chat=${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error("Could not build the fix prompt.");
+        const text = await res.text();
+        await navigator.clipboard.writeText(text);
+        toast("Fix prompt copied — paste it into your coding agent to fix every finding.");
+      } catch (error) {
+        toast(error.message || "Could not copy the fix prompt.", 5000);
+      } finally {
+        copyFix.disabled = false;
+      }
+      return;
+    }
     const act = event.target.closest("[data-empty]");
     if (!act) return;
     if (act.dataset.empty === "add") { openPicker("#file-input"); }

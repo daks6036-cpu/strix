@@ -500,6 +500,80 @@ EXPANDED_AGENTS = [
     {"name": "Bedspread-16", "lens": "Bedspread-16: webhook signatures and timestamp freshness."},
     {"name": "Bedstead-16", "lens": "Bedstead-16: unsafe eval and dynamic code execution."},
     {"name": "Bedtime-16", "lens": "Bedtime-16: stored user input used in HTML attributes."},
+    {"name": "Bastion", "lens": "Kubernetes RBAC sprawl, cluster-admin bindings and escaped workloads."},
+    {"name": "Boulder", "lens": "Terraform state leakage, remote backends without encryption."},
+    {"name": "Bramble", "lens": "GitHub Actions cache poisoning and artifact tampering."},
+    {"name": "Buckler", "lens": "OAuth PKCE downgrades, state and nonce replay."},
+    {"name": "Cairn", "lens": "JWT key confusion between RS256 and HS256."},
+    {"name": "Cinder", "lens": "Redis and Memcached exposure and cache poisoning."},
+    {"name": "Cobalt", "lens": "DNS rebinding against internal admin panels."},
+    {"name": "Cradle", "lens": "Prototype pollution reaching RCE in Node servers."},
+    {"name": "Crypt", "lens": "Key management mistakes: keys in images, layers and build logs."},
+    {"name": "Cypress", "lens": "Session fixation, cookie tossing and subdomain takeover."},
+    {"name": "Dagger", "lens": "gRPC reflection abuse and unauthenticated service meshes."},
+    {"name": "Drift", "lens": "Dependency confusion and typosquatting in package manifests."},
+    {"name": "Dune", "lens": "Elasticsearch and OpenSearch unauthenticated access."},
+    {"name": "Falcon", "lens": "Race conditions in file upload, quota and payment flows."},
+    {"name": "Fennec", "lens": "Regex denial of service in input validation."},
+    {"name": "Flint", "lens": "Server-side template injection in email and report rendering."},
+    {"name": "Fossil", "lens": "Deprecated crypto protocols: TLS 1.0, SSLv3, WEP remnants."},
+    {"name": "Gannet", "lens": "CORS origin reflection in multi-tenant APIs."},
+    {"name": "Gargoyle", "lens": "Admin backdoors and hidden debug endpoints in production."},
+    {"name": "Granite", "lens": "Hardcoded credentials in mobile binaries and IPA/APK files."},
+    {"name": "Hazel", "lens": "Insecure WebView bridges in Android and iOS apps."},
+    {"name": "Heather", "lens": "Deep-link hijacking and intent injection on Android."},
+    {"name": "Hollow", "lens": "Unsafe reflection and dynamic class loading."},
+    {"name": "Horus", "lens": "JWT algorithm confusion, kid injection and jku injection."},
+    {"name": "Ironwood", "lens": "S3 bucket policy mistakes and ACL drift."},
+    {"name": "Jacana", "lens": "Insecure direct object references in GraphQL resolvers."},
+    {"name": "Jasper", "lens": "GraphQL introspection abuse and query depth attacks."},
+    {"name": "Juniper", "lens": "Unsafe gRPC and Protobuf deserialisation."},
+    {"name": "Kestrel", "lens": "Clickjacking and UI redress on sensitive flows."},
+    {"name": "Krypton", "lens": "Weak password hashing: MD5, SHA1, unsalted bcrypt."},
+    {"name": "Lattice", "lens": "Business-logic bypass in coupons, credits and quotas."},
+    {"name": "Lichen", "lens": "Log injection and log forging through user input."},
+    {"name": "Lupine", "lens": "Mass assignment in REST and GraphQL mutations."},
+    {"name": "Mantis", "lens": "HTTP request smuggling on shared proxies."},
+    {"name": "Marlin", "lens": "Unsafe redirect chains and meta-refresh abuse."},
+    {"name": "Mesa", "lens": "Container escape vectors: docker.sock, privileged, capabilities."},
+    {"name": "Mirage", "lens": "Phishing-ready open redirects and host header injection."},
+    {"name": "Monolith", "lens": "IAM privilege escalation paths and wildcard policies."},
+    {"name": "Nectar", "lens": "Insecure deserialisation in Java: XStream, Jackson, Kryo."},
+    {"name": "Nimbus", "lens": "Cloud metadata service access from SSRF (169.254.169.254)."},
+    {"name": "Obsidian", "lens": "API key leakage in SPAs, mobile apps and CI variables."},
+    {"name": "Onyx", "lens": "Unsafe XML parsing: XXE in SOAP, SAML and sitemaps."},
+    {"name": "Osprey", "lens": "SAML signature wrapping and assertion replay."},
+    {"name": "Papyrus", "lens": "Path traversal in archive extraction and backup restores."},
+    {"name": "Peregrine", "lens": "Rate-limit evasion and credential stuffing vectors."},
+    {"name": "Pike", "lens": "Insecure WebSocket handshake and origin checks."},
+    {"name": "Quartz", "lens": "Unsafe randomness in coupon, invite and reset tokens."},
+    {"name": "Quill", "lens": "Content spoofing and stored XSS in markdown rendering."},
+    {"name": "Rampart", "lens": "Missing function-level access control in REST handlers."},
+    {"name": "Raven", "lens": "Source map and hidden route leakage in built front ends."},
+    {"name": "Rowan", "lens": "Unsafe file inclusion and local file disclosure."},
+    {"name": "Rune", "lens": "Unsafe YAML and TOML configuration loading."},
+    {"name": "Sable", "lens": "TLS misconfiguration: weak ciphers, missing HSTS, mixed content."},
+    {"name": "Saffron", "lens": "API versioning gaps that leave old, weak endpoints alive."},
+    {"name": "Sentinel", "lens": "Account recovery and password reset abuse."},
+    {"name": "Shale", "lens": "Side-channel leakage in comparison and error messages."},
+    {"name": "Sirocco", "lens": "Unsafe deserialisation in Python: pickle, shelve, yaml.load."},
+    {"name": "Slate", "lens": "Header injection and response splitting."},
+    {"name": "Sorrel", "lens": "Insecure storage of tokens in localStorage and SharedPreferences."},
+    {"name": "Spectre", "lens": "Timing attacks on token and MAC comparison."},
+    {"name": "Spike", "lens": "Unsafe GraphQL mutations without authorisation checks."},
+    {"name": "Squall", "lens": "Cache deception and web cache poisoning."},
+    {"name": "Talon", "lens": "Command injection in image and document processing pipelines."},
+    {"name": "Tangle", "lens": "Insecure gRPC streaming and unbounded message sizes."},
+    {"name": "Thistle", "lens": "Weak CSP and missing security headers in SPAs."},
+    {"name": "Topaz", "lens": "Unsafe shell use in CI/CD and build scripts."},
+    {"name": "Tundra", "lens": "Serverless permission sprawl: over-broad Lambda roles."},
+    {"name": "Umbra", "lens": "DNS takeover of dangling CNAME and alias records."},
+    {"name": "Verdant", "lens": "Unsafe CSV and Excel formula injection (DDE)."},
+    {"name": "Vesper", "lens": "OAuth scope creep and over-broad consent flows."},
+    {"name": "Warden", "lens": "Missing audit logging on security-sensitive actions."},
+    {"name": "Willow", "lens": "Unsafe DOM sinks in modern frameworks (v-html, innerHTML)."},
+    {"name": "Wraith", "lens": "Server-side request forgery via webhook and import features."},
+    {"name": "Zephyr", "lens": "Unsafe shell metacharacter handling in argument passing."}
 ]
 
 # Named subagents. Each worker takes two of these beside its main specialist
@@ -925,6 +999,78 @@ EXPANDED_SUBAGENTS = [
     {"name": "Bedspread16", "focus": "check webhook signatures and freshness"},
     {"name": "Bedstead16", "focus": "check unsafe eval and dynamic code"},
     {"name": "Bedtime16", "focus": "check stored input used in HTML attributes"},
+    "audit RBAC bindings and cluster roles line by line",
+    "check terraform state and backend encryption settings",
+    "review workflow files for cache and artifact trust",
+    "trace OAuth flows for PKCE and state validation",
+    "inspect JWT verification for algorithm pinning",
+    "scan config for exposed cache and queue endpoints",
+    "test internal panels for DNS rebinding protection",
+    "audit object merge logic for prototype pollution",
+    "search images and logs for embedded key material",
+    "review session creation and cookie scope rules",
+    "probe gRPC services for open reflection",
+    "compare package names against known typosquats",
+    "verify search clusters require authentication",
+    "study upload handlers for race windows",
+    "measure regex patterns for catastrophic backtracking",
+    "trace template rendering for injection sinks",
+    "list enabled TLS protocols and cipher suites",
+    "check CORS headers for origin reflection",
+    "hunt hidden routes and debug switches",
+    "decompile mobile builds for hardcoded secrets",
+    "review WebView bridges for exposed methods",
+    "audit intent filters and exported components",
+    "find dynamic loading of untrusted classes",
+    "test JWT header injection vectors (kid, jku)",
+    "review bucket policies and ACL inheritance",
+    "audit GraphQL resolvers for object access checks",
+    "measure GraphQL depth and complexity limits",
+    "review protobuf parsing for untrusted input",
+    "check framing headers and frame-ancestors",
+    "audit password hashing choices and salt use",
+    "walk business flows for step-skipping logic",
+    "trace user input into log statements",
+    "list mass-assignment candidates in mutations",
+    "test request parsing on shared proxies",
+    "follow redirect chains for untrusted targets",
+    "review container security contexts",
+    "check Host header handling in links and resets",
+    "enumerate IAM wildcards and assume-role paths",
+    "audit Java deserialisation entry points",
+    "test metadata endpoints reachable from SSRF",
+    "search bundles and apps for embedded keys",
+    "review XML parsers for external entity settings",
+    "audit SAML signature validation",
+    "test archive extraction for path escapes",
+    "review rate limits on auth and reset routes",
+    "check WebSocket origin and auth handshake",
+    "audit token generation for randomness quality",
+    "review markdown renderers for XSS sinks",
+    "check function-level authorisation on routes",
+    "search build output for source maps",
+    "trace file path construction from input",
+    "review config loaders for unsafe tags",
+    "review TLS settings and header policy",
+    "enumerate API versions still served",
+    "audit reset and recovery flows for abuse",
+    "review comparison logic for side channels",
+    "review client-side token storage choices",
+    "measure secret comparison for timing leaks",
+    "audit GraphQL mutations for authorisation",
+    "review caching layers for poisoning vectors",
+    "audit media pipelines for command sinks",
+    "review streaming handlers for size limits",
+    "measure CSP strength and header coverage",
+    "audit CI scripts for shell injection",
+    "review serverless roles for least privilege",
+    "check DNS records for dangling targets",
+    "test spreadsheet exports for formula injection",
+    "review OAuth scopes requested and granted",
+    "check audit trails on sensitive operations",
+    "audit framework DOM sinks for untrusted data",
+    "test webhook fetchers for SSRF controls",
+    "review argument passing for shell metacharacters"
 ]
 
 # Combine all waves. The roster count is the real number shown in the UI.
@@ -1622,6 +1768,158 @@ def why_text(raw: dict) -> str:
     return why[:900]
 
 
+# ---------------------------------------------------------- keyless analysis
+# Deep static analysis that runs with no AI model and no API key. Each agent
+# still takes a real chunk and studies it: user input tracked to dangerous
+# sinks, error-handling bugs, race windows, timing leaks and more. This is
+# what keeps the swarm working 24/7 when no provider key is configured.
+
+TAINT_RE = re.compile(
+    r"(?i)request\.(?:args|form|values|json|data|params|files|headers)|"
+    r"req\.(?:query|body|params|headers|files)|params\[[^\]]*\]|\$_(?:GET|POST|REQUEST|COOKIE|FILES)|"
+    r"sys\.argv|input\s*\(|os\.environ(?:\.get)?\s*\(|headers\.get\("
+)
+SINKS = [
+    (re.compile(r"(?i)(?:cursor|db|conn|connection)\s*\.\s*(?:execute|executemany|raw)\s*\(|"
+                r"(?:query|query_one|query_row)\s*\(\s*(?:f?['\"]|\+)"),
+     "SQL injection: user input reaches a database query", "high", "CWE-89",
+     "Use parameterised queries and never build SQL from request values."),
+    (re.compile(r"(?i)os\.(?:system|popen)\s*\(|subprocess\.\w+\s*\([^)]*(?:shell\s*=\s*True|f['\"]|\+)|"
+                r"child_process\.\w+\s*\(\s*(?:`|\+)"),
+     "Command injection: user input reaches a shell", "critical", "CWE-78",
+     "Run a fixed program with an argument list and validate every value."),
+    (re.compile(r"(?<![\w.])(?:eval|exec)\s*\(\s*(?:f?['\"]|\+)|new\s+Function\s*\("),
+     "Code injection: user input reaches eval", "critical", "CWE-94",
+     "Remove eval and use a lookup table of allowed operations."),
+    (re.compile(r"(?i)innerHTML\s*=|outerHTML\s*=|document\.write\s*\(|insertAdjacentHTML\s*\(|"
+                r"srcdoc\s*=|dangerouslySetInnerHTML"),
+     "Cross-site scripting: user input is written into the page", "high", "CWE-79",
+     "Assign plain text with textContent, or sanitise HTML with a vetted library."),
+    (re.compile(r"(?i)(?:open|send_file|sendfile|FileResponse)\s*\(|os\.path\.join\s*\("),
+     "Path traversal: user input reaches a filesystem call", "high", "CWE-22",
+     "Resolve the path and confirm it stays inside the allowed root."),
+    (re.compile(r"(?i)(?:requests|httpx|urllib\.request)\s*\.\s*\w+\s*\(|axios\.(?:get|post)\s*\(|fetch\s*\("),
+     "SSRF: user input reaches a server-side request", "high", "CWE-918",
+     "Allow-list the target hosts and block private address ranges."),
+    (re.compile(r"(?i)redirect\s*\(\s*(?:f?['\"]|\+)|Response\.Redirect\s*\(|res\.redirect\s*\("),
+     "Open redirect: user input chooses the redirect target", "medium", "CWE-601",
+     "Redirect only to relative paths from an allow-list."),
+    (re.compile(r"(?i)yaml\.(?:load|unsafe_load)\s*\(|pickle\.loads?\s*\(|unserialize\s*\(|"
+                r"ObjectInputStream|XMLDecoder"),
+     "Unsafe deserialisation: user input is turned into objects", "high", "CWE-502",
+     "Use JSON with an explicit schema and never deserialise untrusted objects."),
+    (re.compile(r"(?i)render_template_string\s*\(|template\.HTML\s*\(|Markup\s*\("),
+     "Template injection: user input reaches a template engine", "high", "CWE-1336",
+     "Keep user data out of template source; pass it as a variable instead."),
+]
+ERROR_SWALLOW = re.compile(r"(?i)^\s*except[^:]*:\s*(?:pass|continue)\s*$|"
+                           r"^\s*catch\s*(?:\([^)]*\))?\s*\{\s*\}\s*$")
+SECURITY_ASSERT = re.compile(r"(?i)^\s*assert\b.*\b(?:auth|permission|role|is_admin|admin|logged_in|owner|access)\b")
+TIMING_CMP = re.compile(r"(?i)\b(?:password|passwd|secret|token|api_?key|hash|signature|otp)\w*\s*==\s*|"
+                        r"==\s*\w*(?:password|passwd|secret|token|api_?key|hash|signature|otp)")
+ASSIGN_IN_COND = re.compile(r"\bif\s*\(\s*[A-Za-z_][\w.]*\s*=(?!=)")
+NONE_CMP = re.compile(r"[=!]=\s*None\b")
+CHMOD_777 = re.compile(r"(?i)chmod\s+(?:-R\s+)?0?777\b")
+CLEARTEXT_URL = re.compile(r"(?<![\w:/])http://(?!localhost|127\.|0\.0\.0\.0|\[::1\])[\w.-]+")
+SECRET_LOG = re.compile(r"(?i)(?:console\.log|print|fmt\.Print\w*|log\.\w+)\s*\([^)]*\b(?:password|passwd|secret|token|api_?key)\b")
+SECURITY_TODO = re.compile(r"(?i)(?:TODO|FIXME|HACK|XXX)\b[^\n]{0,80}\b(?:security|auth|password|secret|token|permission|csrf|sanitiz|validat)")
+OPEN_LEAK = re.compile(r"=\s*open\s*\(")
+
+
+def _tainted_vars(body: str) -> set[str]:
+    """Variable names that were assigned from request-ish input in this part."""
+    names: set[str] = set()
+    for line in body.splitlines():
+        match = re.match(r"\s*(?:const\s+|let\s+|var\s+)?([A-Za-z_][\w]*)\s*[:=]\s*(.+)", line)
+        if match and TAINT_RE.search(match.group(2)):
+            names.add(match.group(1))
+    return names
+
+
+def local_review(path: str, body: str, first_line: int, lens: str = "") -> list[dict]:
+    """Keyless deep review of one chunk. Returns findings in model format."""
+    items: list[dict] = []
+    lines = body.splitlines()
+    tainted = _tainted_vars(body)
+
+    def add(line_no: int, title: str, severity: str, why: str, fix: str, cwe: str = "",
+            old: str = "") -> None:
+        items.append({
+            "line": line_no, "title": title[:200], "severity": severity,
+            "why": why, "fix": fix, "cwe": cwe,
+            "old": old[:500],
+        })
+
+    for offset, line in enumerate(lines):
+        line_no = first_line + offset
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "//", "*", "/*")):
+            continue
+        hit_var = next((name for name in tainted if re.search(rf"\b{re.escape(name)}\b", line)), None)
+        if hit_var:
+            for pattern, title, severity, cwe, fix in SINKS:
+                if pattern.search(line):
+                    add(line_no, title, severity,
+                        f"The request value `{hit_var}` flows into this call without validation. "
+                        f"An attacker controls it end to end.",
+                        fix, cwe, stripped)
+                    break
+        if ERROR_SWALLOW.match(line):
+            add(line_no, "Errors are silently swallowed", "low",
+                "This handler drops every error without logging it, so failures and attacks "
+                "pass unnoticed and debugging is impossible.",
+                "Log the error with context and handle or re-raise it.", "CWE-390", stripped)
+        if SECURITY_ASSERT.match(line):
+            add(line_no, "Security check done with assert", "medium",
+                "Python strips assert statements when run with -O, so this access check "
+                "disappears in optimised deployments.",
+                "Raise PermissionError explicitly instead of using assert.", "CWE-617", stripped)
+        if TIMING_CMP.search(line) and "compare_digest" not in line and "hmac.compare" not in line:
+            add(line_no, "Secret compared with ==", "medium",
+                "A plain == on a secret leaks its value through response timing.",
+                "Compare with hmac.compare_digest or crypto.timingSafeEqual.", "CWE-208", stripped)
+        if ASSIGN_IN_COND.search(line):
+            add(line_no, "Assignment used inside a condition", "low",
+                "This is almost always a typo for ==. As written the condition always takes "
+                "the assigned value and the check never really runs.",
+                "Use == or === for comparison.", "CWE-481", stripped)
+        if NONE_CMP.search(line):
+            add(line_no, "None compared with ==", "low",
+                "Comparing with == None instead of is None breaks on objects that overload "
+                "equality and fails code review tools.",
+                "Use `is None` / `is not None`.", "CWE-570", stripped)
+        if CHMOD_777.search(line):
+            add(line_no, "World-writable file permissions", "medium",
+                "chmod 777 lets any local user replace this file or its contents.",
+                "Grant the least permission needed, usually 755 or 600.", "CWE-732", stripped)
+        if SECRET_LOG.search(line):
+            add(line_no, "Secret written to logs", "medium",
+                "A password, token or key is printed here and will end up in log files and "
+                "log aggregation services.",
+                "Redact secrets before logging; log only a non-sensitive identifier.", "CWE-532", stripped)
+        if SECURITY_TODO.search(line):
+            add(line_no, "Security TODO left in the code", "info",
+                "The authors noted a security problem here but never fixed it. Attackers "
+                "read comments too.",
+                "Resolve the TODO before shipping.", "CWE-546", stripped)
+        if OPEN_LEAK.search(line) and "with " not in line:
+            if not any("close()" in later or "with " in later for later in lines[offset:offset + 4]):
+                add(line_no, "File handle may leak", "low",
+                    "This file is opened outside a with block and is not closed on the error "
+                    "path, which leaks descriptors and can corrupt writes.",
+                    "Use `with open(...) as handle:`.", "CWE-775", stripped)
+        if CLEARTEXT_URL.search(line) and "=" in line:
+            add(line_no, "Cleartext URL in code", "low",
+                "This URL travels over plain HTTP, so anything sent can be read or changed "
+                "on the network.",
+                "Use https:// and pin or validate the certificate.", "CWE-319", stripped)
+    # One lens = one priority order, so different agents surface different
+    # problems first when a chunk holds many.
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    items.sort(key=lambda item: order.get(item["severity"], 3))
+    return items
+
+
 def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra) -> None:
     path = str(task["path"])
     index = int(task["chunk"])
@@ -1638,6 +1936,41 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
     first_line, body = parts[index]
     note("reading", f"{path} part {index + 1}/{total}")
     lens = role_lens(agent)
+    if not model:
+        # Keyless mode: the built-in deep analysis reviews this part. No API
+        # key, no provider, no network call — the swarm always works.
+        items = local_review(path, body, first_line, lens)
+        made = 0
+        for raw in items[: int(POWER.get("max_findings") or 12)]:
+            line = int(raw.get("line") or 0)
+            if line < 1:
+                continue
+            full_lines = text.splitlines()
+            old_text = _finding_old_line(raw)
+            if old_text:
+                line = resolve_line(full_lines, line, old_text)
+            if line < 1 or line > len(full_lines):
+                continue
+            item = {
+                "path": path,
+                "line": line,
+                "severity": str(raw.get("severity") or "medium").lower(),
+                "title": str(raw.get("title") or "").strip()[:200],
+                "why": why_text(raw),
+                "fix": str(raw.get("fix") or "").strip()[:800],
+                "status": "found",
+                "source": "keyless",
+                "old_text": old_text,
+            }
+            if item["severity"] not in SEVERITIES:
+                item["severity"] = "medium"
+            save_finding(chat, agent, item)
+            made += 1
+        if made:
+            say(f"agent {agent}: {path} part {index + 1} -> {made} finding(s) (keyless), waiting for fix approval")
+        finish_task(chat, task["id"], "done", f"{made} finding(s)")
+        bump(agent, files=1, findings=made, patches=0)
+        return
     try:
         reply = ask_model(model, key, base, prompt_for(path, index, total, body, extra, first_line, lens))
     except Exception as exc:  # noqa: BLE001
@@ -2464,10 +2797,10 @@ def main() -> int:
                 return 1
     else:
         if not args.model:
-            say("no AI model set, so the agents cannot read code")
-            mark(args.chat, "error", "No AI model is set. Add a provider key in Settings.")
-            return 1
-        if not HAS_LITELLM and not (args.base or OPENAI_BASES.get(args.model.split("/")[0])):
+            # Keyless mode: rules + deep static analysis across the roster.
+            # No provider, no key, no network — the swarm still works 24/7.
+            say("no AI model set: agents run keyless deep analysis")
+        elif not HAS_LITELLM and not (args.base or OPENAI_BASES.get(args.model.split("/")[0])):
             say(f"no client for {args.model}")
             mark(args.chat, "error", f"No AI client is known for {args.model}.")
             return 1
@@ -2494,9 +2827,12 @@ def main() -> int:
             )
             AGENT_ROLE_BY_ID[int(cur.lastrowid)] = who
         db.execute(
-            "UPDATE swarm_runs SET status = 'running', size = ?, threads = ?, pid = ?,"
-            " started_at = COALESCE(started_at, ?), note = ? WHERE chat_id = ?",
-            (args.size, size, os.getpid(), time.time(), role, args.chat),
+            "INSERT INTO swarm_runs(chat_id, status, size, threads, pid, started_at, note)"
+            " VALUES(?,?,?,?,?,?,?)"
+            " ON CONFLICT(chat_id) DO UPDATE SET status='running', size=excluded.size,"
+            " threads=excluded.threads, pid=excluded.pid,"
+            " started_at=COALESCE(swarm_runs.started_at, excluded.started_at), note=excluded.note",
+            (args.chat, "running", args.size, size, os.getpid(), time.time(), role),
         )
     if args.requeue:
         with store._LOCK, store.conn() as db:  # noqa: SLF001

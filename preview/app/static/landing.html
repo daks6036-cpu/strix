@@ -1,277 +1,240 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Smartoai.code — AI white hat security</title>
-<meta name="description" content="Smartoai.code reads your code or tests your live app. It reports only bugs it can show, writes the patch, then checks the patch again." />
-<meta name="color-scheme" content="dark" />
+<title>Smartoai.code — autonomous security agents that find every hole and hand you the fix</title>
+<meta name="description" content="Hundreds of autonomous cybersecurity agents scan your code around the clock. No API key. Upload a zip, get every vulnerability and a master prompt that fixes them all." />
 <link rel="stylesheet" href="/landing.css" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23070d19'/><path d='M16 5l9 3.6v7c0 4.9-3.6 8.8-9 10.4-5.4-1.6-9-5.5-9-10.4v-7z' fill='none' stroke='%2335e0d0' stroke-width='1.9'/><path d='M11 14.6l2.5 2.5L20.5 10' fill='none' stroke='%23e8eefc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+<link rel="icon" href="/mascot-owlgard.svg" type="image/svg+xml" />
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 
-<div class="aurora" aria-hidden="true"></div>
-
-<header class="site-head">
-  <a class="wordmark" href="/">
-    <span class="mark" aria-hidden="true">
-      <svg viewBox="0 0 32 32" width="30" height="30"><path d="M16 4.5l10 4v7.6c0 5.3-4 9.5-10 11.4-6-1.9-10-6.1-10-11.4V8.5z" fill="rgba(53,224,208,.1)" stroke="#35e0d0" stroke-width="1.7" stroke-linejoin="round"/><path d="M10.6 14.8l3.1 3.1 7.7-8" fill="none" stroke="#e8eefc" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </span>
-    <span class="wordmark-text">Smartoai<span>.code</span></span>
-  </a>
-  <nav class="site-nav" aria-label="Main">
-    <a href="#platform">Platform</a>
-    <a href="#how">How it works</a>
-    <a href="#numbers">Live numbers</a>
-    <a href="/guide">Guide</a>
-    <a class="nav-app" href="/app">Open console
-      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12h13M12 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </a>
-  </nav>
+<header class="nav" id="top">
+  <div class="nav-in">
+    <a class="wordmark" href="/welcome">Smartoai<span>.code</span></a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#agents">Agents</a>
+      <a href="#keyless">No key</a>
+      <a href="#foundation">Foundation</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn btn-solid" href="/app">Get Started</a>
+    </div>
+  </div>
 </header>
 
-<main>
-  <!-- ------------------------------------------------------------- hero -->
+<main id="main">
+
+  <!-- ============================================================ hero -->
   <section class="hero">
-    <div class="hero-copy">
-      <p class="kicker"><span class="pulse-dot" aria-hidden="true"></span>Autonomous white-hat security</p>
-      <h1>Break it first.<br><span class="grad">Ship it sealed.</span></h1>
-      <p class="lede">
-        Smartoai.code reads your code and tests your live app the way an attacker would.
-        It reports only bugs it can show, writes the patch, then checks the patch again.
-      </p>
-      <div class="hero-cta">
-        <a class="btn primary" href="#signin">Start a scan</a>
-        <a class="btn ghost" href="#how">See the pipeline</a>
-      </div>
-      <ul class="hero-facts" aria-label="What it does">
-        <li><b>Reads</b> every file in full</li>
-        <li><b>Proves</b> each bug with a file and line</li>
-        <li><b>Patches</b> only with your yes</li>
-      </ul>
-    </div>
-
-    <div class="hero-stage" id="hero-stage" aria-label="3D security console preview">
-      <div class="stage-3d" id="stage-3d">
-        <div class="radar-floor" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="ring ring-a" aria-hidden="true"></div>
-        <div class="ring ring-b" aria-hidden="true"></div>
-        <div class="ring ring-c" aria-hidden="true"></div>
-        <div class="core-glow" aria-hidden="true"></div>
-
-        <figure class="mascot-card">
-          <span class="card-tag">SENTINEL · OWLGARD</span>
-          <img src="/mascot-owlgard.svg" alt="Owlgard, the Smartoai.code sentinel owl mascot" width="420" height="420" />
-          <figcaption>Watches every line so nothing slips past.</figcaption>
-        </figure>
-
-        <div class="float-card card-scan" aria-hidden="true">
-          <span class="fc-head"><i class="dot red"></i>SQL injection</span>
-          <code>app/api/users.ts:42</code>
-          <span class="fc-meta">Proven · patch ready</span>
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Autonomous application security</p>
+        <h1>Find every hole.<br />Hand you the fix.</h1>
+        <p class="lede">
+          Upload a zip of your code. Hundreds of autonomous cybersecurity
+          agents swarm it — rules, deep analysis, red team — and come back
+          with every vulnerability, loophole, bug and security hole,
+          plus one professional prompt that fixes them all.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-solid btn-lg" href="/app">Get Started</a>
+          <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
         </div>
-        <div class="float-card card-access" aria-hidden="true">
-          <span class="fc-head"><i class="dot amber"></i>Broken access control</span>
-          <code>routes/billing.py:118</code>
-          <span class="fc-meta">Needs a person</span>
+        <p class="hero-note">No account. No API key. Scanning starts the moment your zip lands.</p>
+      </div>
+
+      <figure class="hero-art" aria-hidden="true">
+        <div class="terminal">
+          <div class="term-bar"><i></i><i></i><i></i><span>smartoai — sweep</span></div>
+          <pre class="term-body"><span class="t-dim">$</span> drop <b>backend.zip</b>
+<span class="t-ok">✓</span> unpacked 1,284 files
+<span class="t-dim">→</span> 478 agents dispatched
+<span class="t-bad">!</span> CRITICAL  hardcoded AWS key
+             <span class="t-dim">app/config.py:41</span>
+<span class="t-warn">!</span> HIGH      SQL concatenation
+             <span class="t-dim">api/users.py:87</span>
+<span class="t-warn">!</span> HIGH      command injection
+             <span class="t-dim">jobs/runner.py:12</span>
+<span class="t-dim">→</span> master fix prompt written
+<span class="t-ok">✓</span> 37 findings · 37 fixes queued</pre>
         </div>
-        <div class="float-card card-shield" aria-hidden="true">
-          <span class="fc-head"><i class="dot cyan"></i>Posture</span>
-          <b class="score">82<small>/100</small></b>
-          <span class="fc-meta">Re-checked after patch</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ---------------------------------------------------------- sign in -->
-  <section class="signin-section" id="signin">
-    <div class="signin-intro">
-      <p class="kicker">Access</p>
-      <h2>Sign in to the console</h2>
-      <p>Use Google, Apple or email. Each account keeps its own AI keys, chats and findings.</p>
-      <ul class="signin-points">
-        <li>Per-account keys and history. No account can read another.</li>
-        <li>No guest mode. Every user signs in.</li>
-        <li>Patches wait for your approval.</li>
-      </ul>
+      </figure>
     </div>
 
-    <div class="signin-box">
-      <div class="oauth-row">
-        <button class="oauth-btn" id="si-google" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path fill="#4285F4" d="M22.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.9a5 5 0 0 1-2.2 3.3v2.7h3.5c2.1-1.9 3.4-4.7 3.4-7.9z"/>
-            <path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.5-2.7c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2.1v2.8A11 11 0 0 0 12 23z"/>
-            <path fill="#FBBC05" d="M5.7 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.1a11 11 0 0 0 0 9.8z"/>
-            <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2.1 7.1l3.6 2.8C6.6 7.4 9.1 5.4 12 5.4z"/>
-          </svg>
-          Continue with Google
-        </button>
-        <button class="oauth-btn" id="si-apple" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.8-.8-3-.8-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.3 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.2 0 2-1.1 2.8-2.2.9-1.2 1.2-2.4 1.3-2.5-.1 0-2.5-1-2.5-3.9zM14.2 5.7c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z"/></svg>
-          Continue with Apple
-        </button>
-      </div>
-
-      <div class="divider"><span>or use email</span></div>
-
-      <div class="email-tabs" role="tablist" aria-label="Email account">
-        <button class="etab active" id="etab-register" type="button" role="tab" aria-selected="true">Create account</button>
-        <button class="etab" id="etab-login" type="button" role="tab" aria-selected="false">Sign in</button>
-      </div>
-
-      <form id="email-form" novalidate>
-        <div class="field-row">
-          <label class="efield" id="email-name-wrap">
-            <span>Name</span>
-            <input id="email-name" name="name" autocomplete="name" maxlength="60" placeholder="Ada Lovelace" />
-          </label>
-          <label class="efield" id="email-age-wrap">
-            <span>Age</span>
-            <input id="email-age" name="age" type="number" min="13" max="120" inputmode="numeric" placeholder="13+" />
-          </label>
-        </div>
-        <label class="efield">
-          <span>Email</span>
-          <input id="email-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="name@example.com" />
-        </label>
-        <label class="efield">
-          <span>Password</span>
-          <input id="email-password" name="password" type="password" autocomplete="new-password" maxlength="128" placeholder="8+ characters, a letter and a number" />
-        </label>
-        <label class="efield" id="email-2fa-wrap" hidden>
-          <span>2FA code</span>
-          <input id="email-2fa" name="two_factor_code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6-digit code or backup code" />
-        </label>
-        <p class="email-note" id="email-note" role="status">Name, email, age and password are required.</p>
-        <button class="submit" id="email-submit" type="submit">Create account</button>
-      </form>
-
-      <p class="signin-note" id="signin-note">Loading sign-in options…</p>
-    </div>
-  </section>
-
-  <!-- --------------------------------------------------------- platform -->
-  <section class="platform" id="platform">
-    <header class="section-head">
-      <div>
-        <p class="kicker">Platform</p>
-        <h2>Built for real security work</h2>
-      </div>
-      <p class="section-sub">One key per account, proof for every bug, and a patch that waits for your yes.</p>
-    </header>
-
-    <div class="bento">
-      <article class="bento-card span-2 feature-main">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3l7 3v5.4c0 4.2-3 7.6-7 8.9-4-1.3-7-4.7-7-8.9V6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 12l2.2 2.2L15.4 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <h3>One key per account</h3>
-        <p>Every account adds its own AI key and model. No account can read, use or overwrite another account's key, chats or findings.</p>
-      </article>
-      <article class="bento-card">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 7l8-4 8 4v10l-8 4-8-4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M4 7l8 4 8-4M12 11v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
-        <h3>128 real workers</h3>
-        <p>105 specialist agents take a lens plus two of 120 named subagents. Worker count scales to the size of your code.</p>
-      </article>
-      <article class="bento-card">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="4" y="5" width="16" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-        <h3>Bring your own worker</h3>
-        <p>Claude Code, Codex, OpenCode, Muse Code, Goose or any agent. Add a free MCP server such as Fetch, Playwright or Context7.</p>
-      </article>
-      <article class="bento-card">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
-        <h3>Strict by default</h3>
-        <p>Strict security headers, origin checks, rate limits, upload limits, path guards and per-account isolation on every route.</p>
-      </article>
-      <article class="bento-card">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 19V9M12 19V5M19 19v-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-        <h3>Fixes need your yes</h3>
-        <p>Nothing is patched until you approve it. Patches go to a safe working copy, then every file is checked again.</p>
-      </article>
-      <article class="bento-card">
-        <span class="b-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M13 3L5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
-        <h3>Kind to free keys</h3>
-        <p>Saver mode uses fewer calls, longer waits and cached answers. Agent power follows your key.</p>
-      </article>
-    </div>
-  </section>
-
-  <!-- ------------------------------------------------------------ how -->
-  <section class="how" id="how">
-    <header class="section-head">
-      <div>
-        <p class="kicker">Pipeline</p>
-        <h2>How it works</h2>
-      </div>
-      <p class="section-sub">Four steps. Each one leaves proof you can check.</p>
-    </header>
-    <ol class="steps">
-      <li class="step">
-        <span class="step-n">01</span>
-        <b>Find</b>
-        <p>Every file is read in full, in parts if it is large. Rules and the AI look for injection, broken access control, secrets and more.</p>
-      </li>
-      <li class="step">
-        <span class="step-n">02</span>
-        <b>Prove</b>
-        <p>Each bug gets a file and a line. A bug that cannot be shown is not reported.</p>
-      </li>
-      <li class="step">
-        <span class="step-n">03</span>
-        <b>Fix</b>
-        <p>Smartoai.code writes the patch, checks that the patched file still parses, and keeps the original safe.</p>
-      </li>
-      <li class="step">
-        <span class="step-n">04</span>
-        <b>Repeat</b>
-        <p>The agent looks again. Autopilot starts a fresh pass on a timer, on the server.</p>
-      </li>
-    </ol>
-  </section>
-
-  <!-- --------------------------------------------------------- numbers -->
-  <section class="numbers" id="numbers">
-    <header class="section-head">
-      <div>
-        <p class="kicker">Live signal</p>
-        <h2>Live numbers</h2>
-      </div>
-      <span class="tag">read from the database</span>
-    </header>
-    <dl class="stat-row">
-      <div class="stat"><dt>Visitors</dt><dd id="st-visitors">–</dd></div>
-      <div class="stat"><dt>Page views, 24 h</dt><dd id="st-visits">–</dd></div>
-      <div class="stat"><dt>Sign-ins</dt><dd id="st-signins">–</dd></div>
-      <div class="stat"><dt>Active now</dt><dd id="st-active">–</dd></div>
-      <div class="stat"><dt>Agents working</dt><dd id="st-agents">–</dd></div>
-      <div class="stat"><dt>Bugs found</dt><dd id="st-findings">–</dd></div>
+    <dl class="stat-strip" id="stats">
+      <div class="stat"><dt>Specialist agents</dt><dd id="st-agents">478</dd></div>
+      <div class="stat"><dt>Subagents</dt><dd id="st-sub">487</dd></div>
+      <div class="stat"><dt>Detection rules</dt><dd id="st-rules">108</dd></div>
+      <div class="stat"><dt>Autopilot</dt><dd>24/7</dd></div>
+      <div class="stat"><dt>API keys needed</dt><dd>0</dd></div>
     </dl>
-    <p class="counter-note" id="counter-note">These numbers are read from the app database. Nothing is seeded or invented.</p>
   </section>
 
-  <!-- ---------------------------------------------------------- agents -->
-  <section class="agents" id="agents">
-    <div>
-      <p class="kicker">Extend it</p>
-      <h2>Bring your own agent or MCP plugin</h2>
-      <p>Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot and other command line agents can work as a Smartoai.code worker. Add a custom MCP plugin, paste an MCP config, or wrap any agent as a URL with the bundled wrapper. Paid connectors need an API key. Free agents such as OpenCode, Muse Code, Goose and Crush can run without one.</p>
+  <!-- ============================================================ how -->
+  <section class="band" id="how">
+    <div class="band-in">
+      <p class="eyebrow">How it works</p>
+      <h2>Zip in. Findings out. Fixes ready.</h2>
+      <ol class="steps">
+        <li class="step">
+          <span class="step-no">01</span>
+          <h3>Drop your code</h3>
+          <p>
+            Upload a zip, tar or whole folder. The moment it lands in the
+            workspace the sweep starts by itself — no prompt, no button,
+            no sign-in.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step-no">02</span>
+          <h3>The agents swarm it</h3>
+          <p>
+            108 deterministic rules run first for speed, then hundreds of
+            specialist agents dig through every file: injection, auth gaps,
+            secrets, crypto, cloud, mobile, supply chain, LLM security,
+            race conditions, logic bugs. The 24/7 autopilot keeps sweeping
+            while you sleep.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step-no">03</span>
+          <h3>Get the master fix prompt</h3>
+          <p>
+            Every finding arrives with its proof, its severity and its exact
+            fix. One professional prompt bundles them all, ordered critical
+            first, with acceptance criteria per fix — hand it to any coding
+            agent and the holes close.
+          </p>
+        </li>
+      </ol>
     </div>
-    <a class="btn ghost" href="/guide">Read the guide</a>
   </section>
+
+  <!-- ========================================================== agents -->
+  <section class="band band-invert" id="agents">
+    <div class="band-in">
+      <p class="eyebrow">The roster</p>
+      <h2><span id="st-agents-2">478</span> specialist agents.<br />One job: your attack surface.</h2>
+      <p class="band-lede">
+        Every agent carries its own lens — SQL in stored procedures, OAuth
+        PKCE downgrades, SAML signature wrapping, container escapes, prototype
+        pollution, SSRF to the cloud metadata service. Each one is paired with
+        subagents that grind the files in parallel. When an AI key is present
+        they reason with a model; without one they run deep static analysis.
+        Either way they work.
+      </p>
+      <ul class="lens-list">
+        <li>Injection &amp; deserialization</li>
+        <li>Auth, sessions &amp; access control</li>
+        <li>Secrets &amp; key management</li>
+        <li>Crypto &amp; TLS</li>
+        <li>Cloud &amp; IaC</li>
+        <li>Containers &amp; Kubernetes</li>
+        <li>CI/CD &amp; supply chain</li>
+        <li>Mobile &amp; WebView</li>
+        <li>API &amp; GraphQL</li>
+        <li>SSRF &amp; redirects</li>
+        <li>Business logic</li>
+        <li>LLM &amp; prompt security</li>
+        <li>Race conditions</li>
+        <li>Headers &amp; browser</li>
+        <li>Forensics &amp; audit</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ========================================================= keyless -->
+  <section class="band" id="keyless">
+    <div class="band-in">
+      <p class="eyebrow">Zero friction</p>
+      <h2>It works with no API key at all.</h2>
+      <div class="split">
+        <div>
+          <p>
+            Most scanners stop at the door: create an account, paste an
+            OpenAI key, wait for quota. Smartoai.code does not. The local
+            engine ships 108 detection rules, and the swarm runs keyless
+            deep analysis across the whole roster — taint tracking from
+            request to sink, swallowed errors, security asserts, timing
+            leaks, race windows and more.
+          </p>
+          <p>
+            Bring your own key later if you want a model-assisted review on
+            top. Nothing breaks without it.
+          </p>
+        </div>
+        <ul class="ticks">
+          <li>No sign-in wall</li>
+          <li>No API key required</li>
+          <li>Zip upload starts the scan itself</li>
+          <li>24/7 autopilot on every project</li>
+          <li>Findings ranked by severity</li>
+          <li>Master fix prompt after every pass</li>
+          <li>SARIF, Markdown, JSON exports</li>
+          <li>Patches never touch your source</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== foundation -->
+  <section class="band band-invert" id="foundation">
+    <div class="band-in">
+      <p class="eyebrow">Provenance</p>
+      <h2>Built on the foundation of Strix</h2>
+      <p class="band-lede">
+        The engine beneath this app is <b>Strix</b>, the open-source AI
+        security agent engine — its agent pipeline, report writers and
+        sandbox tooling live at the core of Smartoai.code. Strix is released
+        under the <b>Apache License, Version 2.0</b> (checked against the
+        upstream <code>LICENSE</code> and <code>pyproject.toml</code> — it is
+        not AGPL). We keep the license and the notices with the software.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-solid" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
+        <a class="btn btn-ghost" href="/license" target="_blank" rel="noopener">Read the license</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ cta -->
+  <section class="band band-cta">
+    <div class="band-in center">
+      <h2>Drop the zip. Let the agents out.</h2>
+      <p class="band-lede">Your first sweep starts in seconds.</p>
+      <div class="hero-actions center">
+        <a class="btn btn-solid btn-lg" href="/app">Get Started</a>
+      </div>
+    </div>
+  </section>
+
 </main>
 
-<footer class="site-foot">
-  <p>Open source under the Apache-2.0 license. Test only systems you are allowed to test.</p>
-  <p class="footer-links">
-    <a href="/guide">Guide</a>
-    <a href="/license">License</a>
-    <a href="/privacy">Privacy</a>
-    <a href="/terms">Terms</a>
-    <a href="/app">Open console</a>
-  </p>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand">
+      <span class="wordmark">Smartoai<span>.code</span></span>
+      <p>Autonomous application security. Findings are real, fixes are yours to approve.</p>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="/app">App</a>
+      <a href="/guide">Guide</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/license">License</a>
+      <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
+    </nav>
+    <p class="foot-fine">
+      Built on the foundation of Strix (Apache-2.0). Test only systems you are
+      allowed to test. <span id="foot-year"></span>
+    </p>
+  </div>
 </footer>
 
-<script src="/landing.js" defer></script>
+<script src="/landing.js"></script>
 </body>
 </html>

@@ -1164,6 +1164,87 @@ def recheck_fixes(run_dir: Path, reports: list[dict]) -> dict:
 # ------------------------------------------------------------------------ main
 
 
+def write_fix_prompt(run_dir: Path, reports: list[dict]) -> None:
+    """One professional prompt that fixes every finding at once.
+
+    ``fix_prompt.md`` is the master work order: give it to any coding agent
+    and it carries every finding, its proof and its exact fix, ordered by
+    severity, with acceptance criteria per fix.
+    """
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    ranked = sorted(reports, key=lambda r: order.get(str(r.get("severity") or "info").lower(), 4))
+    counts: dict[str, int] = {}
+    for report in reports:
+        sev = str(report.get("severity") or "info").lower()
+        counts[sev] = counts.get(sev, 0) + 1
+    summary = ", ".join(
+        f"{n} {sev}" for sev, n in sorted(counts.items(), key=lambda kv: order.get(kv[0], 4))
+    )
+    lines = [
+        "# Master fix prompt — apply every security fix below",
+        "",
+        "You are a senior application security engineer and a senior software engineer combined.",
+        "Your job is to fix every finding below in this codebase. Work one finding at a time,",
+        "in the order given (critical first). For each finding:",
+        "",
+        "1. Open the file at the exact line and confirm the problem is really there.",
+        "2. Apply the smallest correct fix that closes the hole without changing behaviour",
+        "   that legitimate users depend on. Prefer the suggested fix when it fits;",
+        "   improve it when the codebase has a better pattern already in use.",
+        "3. Keep the code style of the surrounding file (naming, imports, error handling).",
+        "4. After the fix, re-read the changed function and check no other line in it",
+        "   has the same problem; fix those too when they match the finding.",
+        "5. Never introduce a new dependency without saying so explicitly.",
+        "",
+        f"Findings to fix: {len(ranked)} ({summary or 'none'}).",
+        "",
+        "---",
+        "",
+    ]
+    for index, report in enumerate(ranked, start=1):
+        sev = str(report.get("severity") or "info").upper()
+        cwe = str(report.get("cwe") or "").strip()
+        loc = (report.get("code_locations") or [{}])[0]
+        where = str(loc.get("file") or report.get("endpoint") or "?")
+        line = loc.get("start_line") or 0
+        snippet = str(loc.get("snippet") or "").strip()
+        lines += [
+            f"## Fix {index}: [{sev}] {report.get('title')}",
+            "",
+            f"- File: `{where}`" + (f" line {line}" if line else ""),
+        ]
+        if cwe:
+            lines.append(f"- {cwe}")
+        if snippet:
+            lines += ["- Current code:", "", "    " + snippet]
+        if report.get("description"):
+            lines += ["- Problem:", ""]
+            lines += ["    " + ln for ln in str(report["description"]).splitlines()]
+        if report.get("technical_analysis"):
+            lines += ["- Evidence:", ""]
+            lines += ["    " + ln for ln in str(report["technical_analysis"]).splitlines()[:6]]
+        fix = str(report.get("remediation_steps") or "").strip()
+        if fix:
+            lines += ["- Suggested fix:", ""]
+            lines += ["    " + ln for ln in fix.splitlines()]
+        proposed = str(report.get("proposed_fix") or "").strip()
+        if proposed:
+            lines += ["- Replacement code:", "", "    " + proposed]
+        lines += [
+            "- Acceptance: the line no longer matches the vulnerable pattern,",
+            "  and the file still parses and passes its tests.",
+            "",
+        ]
+    lines += [
+        "---",
+        "",
+        "When every fix is applied, run the test suite and the linter, then produce a short",
+        "summary listing each finding and the exact change that closed it. If any finding",
+        "cannot be fixed safely, explain why and propose the design change it needs.",
+    ]
+    (run_dir / "fix_prompt.md").write_text("\n".join(lines), encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Strix local engine (no Docker).")
     parser.add_argument("--source", required=True)
@@ -1246,6 +1327,9 @@ def main() -> int:
     if not write_with_strix(run_dir, reports, run_record):
         write_plain(run_dir, reports, run_record)
         log("the Strix report writers were not importable, so plain artifacts were written")
+    if reports:
+        write_fix_prompt(run_dir, reports)
+        log("the master fix prompt was written to fix_prompt.md")
     log(f"artifacts written to {run_dir}")
     if reports:
         log("exit code 2 (findings found)")
