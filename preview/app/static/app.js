@@ -50,6 +50,9 @@ async function api(path, opts = {}, retried = false) {
         return api(path, { ...opts, headers: { ...headers, "X-2FA-Code": code.trim() } }, true);
       }
     }
+    if (res.status === 401) {
+      window.location.replace("/app");
+    }
     const error = new Error(data.error || res.statusText || "Request failed");
     error.code = data.code || "";
     error.status = res.status;
@@ -325,21 +328,15 @@ function renderAccount() {
   const name = $("#acct-name");
   const sub = $("#acct-sub");
   if (!me) {
-    name.textContent = "Guest";
-    av.textContent = "V";
-    sub.textContent = "Private session";
+    name.textContent = "Account";
+    av.textContent = "A";
+    sub.textContent = "Not signed in";
     return;
   }
-  if (me.provider !== "guest") {
-    const label = me.name || me.email || "Signed in";
-    name.textContent = label;
-    av.textContent = label.slice(0, 1).toUpperCase();
-    sub.textContent = me.email || `${me.provider} account`;
-  } else {
-    name.textContent = "Guest";
-    av.textContent = "V";
-    sub.textContent = "Private session";
-  }
+  const label = me.name || me.email || "Signed in";
+  name.textContent = label;
+  av.textContent = label.slice(0, 1).toUpperCase();
+  sub.textContent = me.email || `${me.provider} account`;
 }
 
 function renderTabs() {

@@ -7,7 +7,12 @@ library is needed. A vendor is on only when its keys are in the environment:
     GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
     APPLE_CLIENT_ID, APPLE_CLIENT_SECRET    (Apple wants a JWT here)
     APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY  (optional: build that JWT)
-    VIGIL_PUBLIC_URL                        (the https base, for the callback)
+    SMARTOAI_PUBLIC_URL                     (the https base, for the callback)
+
+Each vendor also needs the callback URL added in its console:
+
+    https://<your host>/api/auth/google/callback
+    https://<your host>/api/auth/apple/callback
 
 The callback URL to add in each vendor console is::
 
@@ -67,22 +72,40 @@ def apple_secret() -> str:
     if not (team and key_id and pem and client):
         return ""
     try:
-        import jwt  # noqa: PLC0415
-
-        return jwt.encode(
-            {
-                "iss": team,
-                "iat": int(time.time()),
-                "exp": int(time.time()) + 3600,
-                "aud": "https://appleid.apple.com",
-                "sub": client,
-            },
-            pem.replace("\\n", "\n"),
-            algorithm="ES256",
-            headers={"kid": key_id},
-        )
+        return _es256_jwt(team, key_id, pem.replace("\\n", "\n"), client)
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _es256_jwt(team: str, key_id: str, pem: str, client: str) -> str:
+    """Build the short-lived Apple client secret with the declared crypto library."""
+    from cryptography.hazmat.primitives import hashes, serialization  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec, utils  # noqa: PLC0415
+
+    key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise ValueError("Apple key is not an EC key.")
+    header = _b64url(json.dumps({"alg": "ES256", "kid": key_id}, separators=(",", ":")).encode("utf-8"))
+    now = int(time.time())
+    claims = _b64url(json.dumps(
+        {
+            "iss": team,
+            "iat": now,
+            "exp": now + 3600,
+            "aud": "https://appleid.apple.com",
+            "sub": client,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8"))
+    signing = f"{header}.{claims}".encode("ascii")
+    der = key.sign(signing, ec.ECDSA(hashes.SHA256()))
+    r, s = utils.decode_dss_signature(der)
+    raw = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    return f"{header}.{claims}.{_b64url(raw)}"
 
 
 def configured() -> dict:

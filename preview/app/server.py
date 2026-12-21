@@ -2184,7 +2184,11 @@ class Handler(BaseHTTPRequestHandler):
         return owner.scheme in {"http", "https"} and owner.netloc.lower() in {a.lower() for a in allowed}
 
     def _user(self) -> dict | None:
-        return store.session_user(self._cookie(SESSION_COOKIE))
+        user = store.session_user(self._cookie(SESSION_COOKIE))
+        # Guest mode is gone. An old guest cookie no longer opens the app.
+        if user and user.get("provider") == "guest":
+            return None
+        return user
 
     def _uid(self) -> str | None:
         user = self._user()
@@ -2259,15 +2263,6 @@ class Handler(BaseHTTPRequestHandler):
     def _connector_payload(self) -> dict:
         return self._connectors_payload()
 
-    def _ensure_user(self) -> tuple[dict, str | None]:
-        """A guest account, so every visitor has a real row and a real id."""
-        user = self._user()
-        if user:
-            return user, None
-        user = store.upsert_user("guest", uuid.uuid4().hex, name="Guest")
-        token = store.create_session(user["id"])
-        return user, self._cookie_header(SESSION_COOKIE, token)
-
     def _redirect(self, url: str, cookies: list[str] | None = None) -> None:
         self.send_response(HTTPStatus.FOUND)
         self.send_header("Location", url)
@@ -2287,11 +2282,8 @@ class Handler(BaseHTTPRequestHandler):
             vid = store.note_visit(vid, path)
             cookies.append(self._cookie_header(VISITOR_COOKIE, vid))
         user = self._user()
-        if path == "/welcome" or (path == "/" and user is None):
+        if user is None or path == "/welcome":
             self._serve("landing.html", cookies)
-            return
-        if user is None:
-            self._redirect("/welcome")
             return
         self._serve("index.html", cookies)
 
@@ -2319,12 +2311,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
-
-    def _guest(self) -> None:
-        user, cookie = self._ensure_user()
-        vid = store.note_visit(self._cookie(VISITOR_COOKIE), "/welcome")
-        jars = [c for c in (cookie, self._cookie_header(VISITOR_COOKIE, vid)) if c]
-        self._json(HTTPStatus.OK, {"ok": True, "user": user}, cookies=jars)
 
     def _auth_ip(self) -> str:
         ip = self.client_address[0] if self.client_address else "?"
@@ -2414,7 +2400,7 @@ class Handler(BaseHTTPRequestHandler):
             return str(form.get(name) or (query.get(name) or [""])[0] or "")
 
         state = field("state")
-        if not auth.check_state(state):
+        if not store.oauth_state_take(state):
             self._redirect("/welcome?auth=expired")
             return
         if field("error"):
@@ -2429,6 +2415,21 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             self._redirect("/welcome?auth=failed")
             return
+        if vendor == "apple":
+            raw_user = field("user")
+            if raw_user:
+                try:
+                    info = json.loads(raw_user)
+                    name_info = info.get("name") if isinstance(info, dict) else None
+                    if isinstance(name_info, dict):
+                        first = str(name_info.get("firstName") or "").strip()
+                        last = str(name_info.get("lastName") or "").strip()
+                        if not profile.get("name"):
+                            profile["name"] = f"{first} {last}".strip()
+                    if not profile.get("email") and isinstance(info, dict):
+                        profile["email"] = str(info.get("email") or "")
+                except (TypeError, ValueError):
+                    pass
         user = store.upsert_user(
             profile["provider"], profile["subject"], profile["email"],
             profile["name"], profile["avatar"],
@@ -2943,7 +2944,12 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return
             if path == "/api/bootstrap":
-                user, new_cookie = self._ensure_user()
+                user = self._user()
+                if user is None:
+                    self._json(HTTPStatus.UNAUTHORIZED, {
+                        "ok": False, "error": "Sign in first.", "signin": "/app",
+                    })
+                    return
                 flags = store.user_flags(user)
                 uid = user["id"]
                 self._json(
@@ -2976,7 +2982,6 @@ class Handler(BaseHTTPRequestHandler):
                         "subagents": _subagent_count(),
                         "version": "preview",
                     },
-                    cookies=[new_cookie] if new_cookie else None,
                 )
                 return
             if path == "/api/stats":
@@ -3044,7 +3049,9 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     return
                 base = self._base()
-                self._redirect(auth.start_url(vendor, base, auth.new_state()))
+                state = auth.new_state()
+                store.oauth_state_save(state)
+                self._redirect(auth.start_url(vendor, base, state))
                 return
             if path in {"/api/auth/google/callback", "/api/auth/apple/callback"}:
                 self._oauth_callback("google" if "google" in path else "apple", {})
@@ -3109,9 +3116,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path in {"/api/auth/google/callback", "/api/auth/apple/callback"}:
                 self._oauth_callback("google" if "google" in path else "apple", self._form())
-                return
-            if path == "/api/auth/guest":
-                self._guest()
                 return
             if path in {"/api/auth/register", "/api/auth/login"}:
                 self._email_auth("register" if path.endswith("register") else "login")
@@ -3284,9 +3288,6 @@ class Handler(BaseHTTPRequestHandler):
                 user = self._user()
                 if user is None:
                     self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Sign in first."})
-                    return
-                if user.get("provider") == "guest":
-                    self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Create an email account to install the engine. Guests cannot start installs."})
                     return
                 if not self._rate_user(1, 600, "engine-install"):
                     self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "The engine install can run once every 10 minutes."})

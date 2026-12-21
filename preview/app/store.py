@@ -9,7 +9,7 @@ Tables:
 
 * ``visitors``  - one row per browser that opened the site,
 * ``visits``    - one row per page view,
-* ``users``     - one row per account (a guest or a Google/Apple account),
+* ``users``     - one row per account (email, Google or Apple),
 * ``sessions``  - one row per signed-in browser,
 * ``swarm_runs``/``swarm_agents``/``swarm_tasks``/``swarm_findings`` - the
   agent swarm (written by ``swarm_engine.py``).
@@ -104,6 +104,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_seen REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS swarm_runs (
     chat_id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
@@ -579,6 +583,35 @@ def create_session(user_id: str) -> str:
             (token, user_id, now, now),
         )
     return token
+
+
+def oauth_state_save(state: str) -> None:
+    """Remember an OAuth state in SQLite so it works across workers and restarts."""
+    if not state:
+        return
+    init()
+    now = time.time()
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM oauth_states WHERE created_at < ?", (now - 600,))
+        db.execute(
+            "INSERT INTO oauth_states(state, created_at) VALUES(?,?)",
+            (str(state)[:200], now),
+        )
+
+
+def oauth_state_take(state: str) -> bool:
+    """Accept one state value once, inside ten minutes. A replay is refused."""
+    if not state:
+        return False
+    init()
+    now = time.time()
+    key = str(state)[:200]
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT created_at FROM oauth_states WHERE state = ?", (key,)
+        ).fetchone()
+        db.execute("DELETE FROM oauth_states WHERE state = ?", (key,))
+    return bool(row and now - float(row["created_at"] or 0) <= 600)
 
 
 def session_user(token: str | None) -> dict | None:

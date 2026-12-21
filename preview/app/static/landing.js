@@ -2,14 +2,6 @@
 
 const $ = (sel) => document.querySelector(sel);
 
-function esc(text) {
-  return String(text ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function big(n) {
   const value = Number(n) || 0;
   if (value < 1000) return String(value);
@@ -37,66 +29,58 @@ async function loadStats() {
     $("#st-active").textContent = big(data.active_now);
     $("#st-agents").textContent = big(data.agents_live);
     $("#st-findings").textContent = big(data.findings);
-    const avg = Number(data.rating_avg) || 0;
-    const count = Number(data.rating_count) || 0;
-    $("#rate-avg").textContent = count ? avg.toFixed(1) : "–";
-    $("#rate-fill").style.width = `${count ? (avg / 5) * 100 : 0}%`;
-    $("#rate-count").textContent = count
-      ? `from ${count} real ${count === 1 ? "rating" : "ratings"} inside the app`
-      : "no ratings yet. Rate the app inside.";
     $("#counter-note").textContent =
       `${data.visits} page view(s) in total, ${data.accounts} account(s), ` +
       `${data.active_24h} active in 24 h, ${data.patches} patch(es) written, ` +
-      `${data.tasks_done} agent task(s) done. ` +
-      (count ? `${count} people rated Smartoai.code ${avg.toFixed(1)} out of 5. ` : "No one rated Smartoai.code yet. ") +
-      "Read from the app database just now.";
+      `${data.tasks_done} agent task(s) done. Read from the app database just now.`;
   } catch (error) {
     $("#counter-note").textContent = "The counters did not load. Reload the page.";
   }
 }
 
 /* A vendor button works only when its key is set on the server. */
+const authReady = { google: false, apple: false };
+
+function showNote(text, isError = false) {
+  const note = $("#signin-note");
+  note.textContent = text;
+  note.classList.toggle("err", isError);
+}
+
 async function loadAuth() {
   try {
     const ready = await json("/api/auth/providers");
-    const google = $("#si-google");
-    const apple = $("#si-apple");
-    google.disabled = !ready.google;
-    apple.disabled = !ready.apple;
-    google.title = ready.google ? "Sign in with Google" : "Google sign-in is not set up yet.";
-    apple.title = ready.apple ? "Sign in with Apple" : "Apple sign-in is not set up yet.";
-    if (!ready.google && !ready.apple) {
-      $("#signin-note").textContent =
-        "Sign-in is not set up on this server yet. Open the app as a guest, or add the keys. " +
-        "Keys and scans stay on this machine.";
+    authReady.google = Boolean(ready.google);
+    authReady.apple = Boolean(ready.apple);
+    $("#si-google").title = authReady.google ? "Sign in with Google" : "Google sign-in needs server keys.";
+    $("#si-apple").title = authReady.apple ? "Sign in with Apple" : "Apple sign-in needs server keys.";
+    if (!authReady.google && !authReady.apple) {
+      const note = $("#signin-note");
+      if (!note.dataset.reason) {
+        showNote("Google and Apple sign-in are not set up on this server yet. Use email below, or add the sign-in keys in the server settings.");
+      }
+    } else {
+      const note = $("#signin-note");
+      if (!note.dataset.reason) showNote("Pick a sign-in method. Keys and scans stay on this machine.");
     }
   } catch (error) {
-    /* the guest button still works */
+    showNote("The sign-in check did not load. Try email below, or reload the page.", true);
   }
 }
 
 function wire() {
-  $("#si-google").addEventListener("click", () => {
-    window.location.href = "/api/auth/google/start";
-  });
-  $("#si-apple").addEventListener("click", () => {
-    window.location.href = "/api/auth/apple/start";
-  });
-  $("#si-guest").addEventListener("click", async () => {
-    const button = $("#si-guest");
-    button.disabled = true;
-    button.textContent = "Opening…";
-    try {
-      await json("/api/auth/guest", { method: "POST" });
-      window.location.href = "/app?signin=1";
-    } catch (error) {
-      button.disabled = false;
-      button.textContent = "Open the app";
-      $("#signin-note").textContent = `The app did not open: ${error.message}`;
+  const openVendor = (vendor) => {
+    if (!authReady[vendor]) {
+      const name = vendor === "google" ? "Google" : "Apple";
+      showNote(`${name} sign-in is not set up on this server yet. Add the ${name} keys in the server settings, or use email below.`, true);
+      return;
     }
-  });
+    window.location.href = `/api/auth/${vendor}/start`;
+  };
+  $("#si-google").addEventListener("click", () => openVendor("google"));
+  $("#si-apple").addEventListener("click", () => openVendor("apple"));
 
-  /* Email account form: name, email and password are all required. */
+  /* Email account form: name, email, age and password are all required. */
   let emailMode = "register";
   const setMode = (mode) => {
     emailMode = mode;
@@ -109,10 +93,12 @@ function wire() {
     $("#email-age-wrap").hidden = !reg;
     $("#email-2fa-wrap").hidden = reg;
     $("#email-password").autocomplete = reg ? "new-password" : "current-password";
-    $("#email-password").placeholder = reg ? "At least 8 characters, letters and numbers" : "Your password";
+    $("#email-password").placeholder = reg ? "8+ characters, a letter and a number" : "Your password";
     $("#email-submit").textContent = reg ? "Create account" : "Sign in";
-    $("#email-note").textContent = reg
-      ? "Name, email, age and password are required. No field may be left empty."
+    const note = $("#email-note");
+    note.className = "email-note";
+    note.textContent = reg
+      ? "Name, email, age and password are required."
       : "Email and password are required. Add a 2FA code if 2FA is on for your account.";
   };
   $("#etab-register").addEventListener("click", () => setMode("register"));
@@ -171,13 +157,38 @@ function wire() {
       denied: "You closed the sign-in window, so nothing changed.",
       expired: "That sign-in link expired. Try again.",
       nocode: "The vendor sent no code. Try again.",
-      failed: "The sign-in did not finish. Try again.",
+      failed: "The sign-in did not finish. Check the server keys and callback URL, then try again.",
     }[reason];
-    if (text) $("#signin-note").textContent = text;
+    if (text) {
+      const note = $("#signin-note");
+      note.dataset.reason = "1";
+      showNote(text, true);
+    }
   }
 }
 
+/* Tilt the 3D hero scene toward the pointer, a little. */
+function wireScene() {
+  const stage = $("#hero-stage");
+  const scene = $("#stage-3d");
+  if (!stage || !scene) return;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  stage.addEventListener("pointermove", (event) => {
+    if (calm.matches) return;
+    const box = stage.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width - 0.5;
+    const y = (event.clientY - box.top) / box.height - 0.5;
+    scene.style.setProperty("--rx", (x * 14).toFixed(2));
+    scene.style.setProperty("--ry", (-y * 10).toFixed(2));
+  });
+  stage.addEventListener("pointerleave", () => {
+    scene.style.setProperty("--rx", "0");
+    scene.style.setProperty("--ry", "0");
+  });
+}
+
 wire();
+wireScene();
 loadAuth();
 loadStats();
 setInterval(loadStats, 15000);
