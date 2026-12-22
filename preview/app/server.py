@@ -3855,6 +3855,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def _prepare_runtime() -> None:
     """Create the data folders and database before the first request."""
+    # Restore the seeded starter workspace (loaded file, chat, findings) when
+    # the store starts empty, so the app is never bare.
+    store.ensure_seed()
     for folder in (CHATS_DIR, SOURCES_DIR, SWARM_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     store.init()
