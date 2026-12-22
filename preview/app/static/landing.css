@@ -468,3 +468,71 @@ code {
   .stat-strip { grid-template-columns: 1fr 1fr; }
   .hero-actions .btn { width: 100%; }
 }
+
+/* ------------------------------------------------- legal pages (privacy, terms) */
+
+.brand b { font-size: 18px; letter-spacing: -0.2px; text-decoration: none; }
+.brand { text-decoration: none; }
+
+main {
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 4px 24px 84px;
+}
+main .hero { padding: 52px 0 8px; }
+main .hero h1 { max-width: 20ch; }
+main .hero h1 em { font-style: italic; }
+.hero .sub {
+  margin: 20px 0 0;
+  font-size: 17.5px;
+  line-height: 1.65;
+  max-width: 62ch;
+  color: var(--muted);
+}
+
+main .how { padding: 0; margin: 8px 0 0; }
+main .how h2 {
+  font-size: clamp(21px, 3vw, 27px);
+  letter-spacing: -0.02em;
+  margin: 42px 0 16px;
+}
+main .steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 16px;
+  border: 0;
+  margin: 18px 0 0;
+}
+main .steps article {
+  padding: 22px 22px 18px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 5px 5px 0 var(--line-soft);
+}
+main .steps article b {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+main .steps article p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+main h2 { font-size: clamp(21px, 3vw, 27px); letter-spacing: -0.02em; margin: 42px 0 14px; }
+main h3 { font-size: 18px; margin: 28px 0 8px; }
+main p, main li { max-width: 72ch; }
+
+.footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
+.footer-links a { text-decoration: none; border-bottom: 1.5px solid var(--ink); padding-bottom: 1px; }
+.footer-links a:hover { background: var(--ink); color: var(--paper); }
+
+@media (max-width: 760px) {
+  main { padding: 4px 18px 64px; }
+  main .hero { padding: 34px 0 8px; }
+}
