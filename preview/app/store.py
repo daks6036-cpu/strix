@@ -1067,7 +1067,9 @@ def autopilot_set(chat_id: str, *, enabled: bool, interval_min: int, size: int,
     init()
     now = time.time()
     interval = max(1, min(1440, int(interval_min or 60)))
-    agents = max(1, min(128, int(size or 4)))
+    # 0 means Auto: the swarm sizes itself from the source tree. Only an
+    # explicit request pins a number of agents.
+    agents = max(0, min(128, int(size or 0)))
     next_run = now if enabled else None
     with _LOCK, conn() as db:
         db.execute(
@@ -1147,6 +1149,10 @@ def autopilot_pause(chat_id: str, status: str = "paused") -> None:
 def autopilot_resume() -> None:
     """On server start, every enabled schedule runs its next pass soon."""
     with _LOCK, conn() as db:
+        # Older builds stored the "size or 4" default even when the caller
+        # asked for Auto. Nothing in the app lets a person pin 4 agents here,
+        # so those rows go back to Auto (0).
+        db.execute("UPDATE autopilot SET size = 0 WHERE size = 4")
         db.execute("UPDATE autopilot SET next_run_at = ?, updated_at = ? WHERE enabled = 1",
                    (time.time(), time.time()))
 

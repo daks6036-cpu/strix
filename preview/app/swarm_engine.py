@@ -46,6 +46,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import connectors  # noqa: E402
 import envcompat  # noqa: E402
 import store  # noqa: E402
+try:
+    import vuln_lenses  # noqa: E402
+except Exception:  # noqa: BLE001  (the lens engine must never take the swarm down)
+    vuln_lenses = None  # type: ignore[assignment]
 
 try:  # litellm is the full router. The plain HTTP call below is the fallback.
     import litellm  # noqa: F401
@@ -1085,6 +1089,29 @@ for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS):
     ]
     AGENT_ROSTER.append(_item)
 
+# Some subagents were added as plain focus strings rather than {name, focus}
+# objects. Normalise every entry so names, prompts and the roster views all
+# work for all 487 subagents.
+def _subagent_name(text: str, n: int) -> str:
+    words = re.findall(r"[a-zA-Z]+", text or "")
+    if len(words) >= 2:
+        return words[0].capitalize() + words[1].capitalize()
+    if words:
+        return words[0].capitalize() + str(n)
+    return f"Sub{n}"
+
+
+SUBAGENTS = [
+    ({"name": _subagent_name(s, i + 1), "focus": s} if isinstance(s, str) else s)
+    for i, s in enumerate(SUBAGENTS)
+]
+for _who in AGENT_ROSTER:
+    _subs = _who.get("subagents") or []
+    _who["subagents"] = [
+        ({"name": _subagent_name(s, i + 1), "focus": s} if isinstance(s, str) else s)
+        for i, s in enumerate(_subs)
+    ]
+
 AGENT_ROLE_BY_ID: dict[int, dict] = {}
 
 
@@ -1110,6 +1137,61 @@ def role_lens(agent: int | None) -> str:
     for sub in role.get("subagents") or []:
         parts.append(f"Subagent {sub['name']}: {sub['focus']}.")
     return " ".join(p for p in parts if p)
+
+
+# ----------------------------------------------------- agents do real work
+#
+# Every roster agent's lens is mapped to the security categories it covers.
+# Tasks are created per file part AND per category, and each task is worked by
+# a different agent whose lens matches that category — so over a pass the
+# whole roster, not just the first few names, does real vulnerability work.
+
+_CAT_AGENT_IDS: dict[str, list[int]] = {}
+_ALL_AGENT_IDS: list[int] = []
+_AGENT_CYCLE: dict[tuple[str, str], int] = {}
+_AGENT_LOCK = threading.Lock()
+LENS_TASKS_PER_CHUNK = max(1, int(env_value("LENS_TASKS") or 12))
+
+
+def build_category_agents(id_by_index: dict[int, int]) -> None:
+    """Map category keys to the agent ids whose lens covers them.
+
+    ``id_by_index`` maps the 1-based roster position to the swarm_agents row
+    id. Each agent's lens text is classified into categories; every category
+    ends up with a list of agents, and every agent ends up in at least one
+    list, so rotation spreads work across the whole roster.
+    """
+    global _CAT_AGENT_IDS, _ALL_AGENT_IDS
+    _CAT_AGENT_IDS = {}
+    _ALL_AGENT_IDS = [id_by_index[i] for i in sorted(id_by_index)]
+    if vuln_lenses is None:
+        return
+    for index, who in enumerate(AGENT_ROSTER, start=1):
+        row_id = id_by_index.get(index)
+        if not row_id:
+            continue
+        cats = vuln_lenses.classify_lens(who.get("lens") or "")
+        for cat in cats:
+            _CAT_AGENT_IDS.setdefault(cat, []).append(row_id)
+    # Categories with no specialist fall back to the whole roster.
+    for key in vuln_lenses.category_keys():
+        if not _CAT_AGENT_IDS.get(key):
+            _CAT_AGENT_IDS[key] = list(_ALL_AGENT_IDS)
+
+
+def next_agent_for(chat: str, category: str) -> tuple[int, dict]:
+    """Pick the next agent whose lens covers this category, round-robin."""
+    with _AGENT_LOCK:
+        pool = _CAT_AGENT_IDS.get(category) or _ALL_AGENT_IDS or [1]
+        key = (chat, category)
+        n = _AGENT_CYCLE.get(key, 0)
+        _AGENT_CYCLE[key] = n + 1
+        agent_id = pool[n % len(pool)]
+    return agent_id, role_for(agent_id)
+
+
+def acting_role_of(agent_id: int) -> dict:
+    return role_for(agent_id)
 
 CHUNK = int(env_value("CHUNK") or 12_000)
 OVERLAP = int(env_value("CHUNK_OVERLAP") or 800)
@@ -1191,7 +1273,9 @@ def text_files(root: Path) -> list[Path]:
         name = path.name.lower()
         if name in GENERATED_FILES or name.endswith(GENERATED_SUFFIX):
             continue
-        if path.suffix.lower() not in TEXT_EXT:
+        named = (name.startswith("dockerfile") or name.startswith("docker-compose")
+                 or name in {"makefile", "procfile", "vagrantfile", "jenkinsfile", "gemfile", "rakefile"})
+        if path.suffix.lower() not in TEXT_EXT and not named:
             continue
         try:
             if path.stat().st_size > MAX_FILE:
@@ -1239,18 +1323,24 @@ def chunks(text: str) -> list[tuple[int, str]]:
 # ---------------------------------------------------------------------- plan
 
 
-def plan(chat: str, source: Path) -> int:
-    """Add one task for each file part that has no task yet."""
+def plan(chat: str, source: Path, keyless: bool = True) -> int:
+    """Add one task for each file part that has no task yet.
+
+    With an AI model, one full-review task is queued per file part (the model
+    gets the whole lens in its prompt). Keyless, every file part is queued
+    once for the deep analysis and once per security category that applies to
+    the file, so many different specialist agents each do their own real work.
+    """
     made = 0
     now = time.time()
     with store._LOCK, store.conn() as db:  # noqa: SLF001
         known = {
-            (row["path"], row["chunk"])
+            (row["path"], row["chunk"], row["kind"])
             for row in db.execute(
-                "SELECT path, chunk FROM swarm_tasks WHERE chat_id = ?", (chat,)
+                "SELECT path, chunk, kind FROM swarm_tasks WHERE chat_id = ?", (chat,)
             )
         }
-    known_paths = {path for path, _chunk in known}
+    known_paths = {path for path, _chunk, _kind in known}
     rows: list[tuple] = []
     for path in text_files(source):
         try:
@@ -1263,12 +1353,19 @@ def plan(chat: str, source: Path) -> int:
         if not text.strip():
             continue
         parts = chunks(text)
+        if keyless and vuln_lenses is not None:
+            cats = vuln_lenses.categories_for_file(rel, text)[:LENS_TASKS_PER_CHUNK]
+        else:
+            cats = []
         for index, (_first_line, _body) in enumerate(parts):
-            if (rel, index) in known:
-                continue
-            if len(known) + len(rows) >= MAX_TASKS:
-                break
-            rows.append((chat, rel, index, len(parts), "review", "new", now))
+            kinds = ["review"] if not keyless else ["review:deep-analysis"]
+            kinds += [f"review:{cat}" for cat in cats]
+            for kind in kinds:
+                if (rel, index, kind) in known:
+                    continue
+                if len(known) + len(rows) >= MAX_TASKS:
+                    break
+                rows.append((chat, rel, index, len(parts), kind, "new", now))
     if rows:
         with store._LOCK, store.conn() as db:  # noqa: SLF001
             db.executemany(
@@ -1725,25 +1822,39 @@ def save_finding(chat: str, agent: int, item: dict, text: str = "") -> int:
             # One finding for each code line keeps the list clean and stops two
             # workers from patching the same line twice. If the old row came
             # from a rule with no fix, and the new row has a real fix, the new
-            # row wins. A fix the user already approved stays approved.
+            # row wins. A fix the user already approved stays approved. A row
+            # with no real agent yet (the rule pre-pass writes agent 0) takes
+            # the agent and subagent that actually found it.
             existing_fix = str(row["fix"] or "").strip()
             new_fix = str(item.get("fix") or "").strip()
             status = row["status"] if row["status"] in {"patched", "verified"} else item["status"]
+            agent_value = agent if (agent and agent > 0) else None
             if new_fix and not existing_fix:
                 db.execute(
                     "UPDATE swarm_findings SET title = ?, why = ?, fix = ?, severity = ?, status = ?,"
-                    " source = COALESCE(?, source), old_text = COALESCE(?, old_text) WHERE id = ?",
+                    " source = COALESCE(?, source), old_text = COALESCE(?, old_text),"
+                    " agent = CASE WHEN agent IS NULL OR agent = 0 THEN COALESCE(?, agent) ELSE agent END"
+                    " WHERE id = ?",
                     (item["title"], item["why"], item["fix"], item["severity"], status,
-                     item.get("source"), item.get("old_text") or None, row["id"]),
+                     item.get("source"), item.get("old_text") or None, agent_value, row["id"]),
                 )
             elif existing_fix and item.get("old_text") and not item.get("status") == "verified":
                 # Refresh the suggested line from a later pass, but never undo
                 # a patch that is already in place.
                 db.execute(
                     "UPDATE swarm_findings SET why = ?, fix = ?, severity = ?, old_text = ?,"
-                    " source = COALESCE(?, source) WHERE id = ?",
+                    " source = COALESCE(?, source),"
+                    " agent = CASE WHEN agent IS NULL OR agent = 0 THEN COALESCE(?, agent) ELSE agent END"
+                    " WHERE id = ?",
                     (item["why"], item["fix"], item["severity"], item.get("old_text"),
-                     item.get("source"), row["id"]),
+                     item.get("source"), agent_value, row["id"]),
+                )
+            elif agent_value:
+                db.execute(
+                    "UPDATE swarm_findings SET"
+                    " agent = CASE WHEN agent IS NULL OR agent = 0 THEN ? ELSE agent END,"
+                    " source = COALESCE(?, source) WHERE id = ?",
+                    (agent_value, item.get("source"), row["id"]),
                 )
             return row["id"]
         cur = db.execute(
@@ -1924,6 +2035,8 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
     path = str(task["path"])
     index = int(task["chunk"])
     total = int(task["total"])
+    kind = str(task["kind"] or "review")
+    category = kind.split(":", 1)[1] if ":" in kind else "deep-analysis"
     try:
         text = (source / path).read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -1934,14 +2047,39 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
         finish_task(chat, task["id"], "done", "the file is shorter now")
         return
     first_line, body = parts[index]
-    note("reading", f"{path} part {index + 1}/{total}")
-    lens = role_lens(agent)
+    # The task's category decides which agent works it: the next roster agent
+    # whose lens covers that category, so the whole roster does real work.
+    acting, acting_role = next_agent_for(chat, category)
+    AGENT_IDS.id = acting
+    cat_title = vuln_lenses.category_title(category) if vuln_lenses else category
+    note("working", f"{path} part {index + 1}/{total} — {cat_title}")
+    lens = role_lens(acting)
     if not model:
-        # Keyless mode: the built-in deep analysis reviews this part. No API
+        # Keyless mode: the acting agent runs its own lens checks on this
+        # part, then one of its subagents adds its own focus checks. No API
         # key, no provider, no network call — the swarm always works.
-        items = local_review(path, body, first_line, lens)
+        if category == "deep-analysis" or vuln_lenses is None:
+            items = local_review(path, body, first_line, lens)
+        else:
+            items = vuln_lenses.review(path, body, first_line, category)
+        subagent_note = ""
+        subagent_items: list[dict] = []
+        if vuln_lenses is not None:
+            for sub in (acting_role.get("subagents") or [])[:2]:
+                sub_cats = [c for c in vuln_lenses.classify_lens(sub.get("focus") or "")
+                            if c != category and c != "deep-analysis"][:1]
+                if not sub_cats:
+                    continue
+                subagent_note = str(sub.get("name") or "")
+                for raw in vuln_lenses.review(path, body, first_line, sub_cats[0]):
+                    raw["why"] = f"Subagent {subagent_note} ({sub.get('focus')}) found: {raw.get('why')}"
+                    raw["source"] = f"subagent:{subagent_note}"
+                    subagent_items.append(raw)
+                if subagent_items:
+                    break
         made = 0
-        for raw in items[: int(POWER.get("max_findings") or 12)]:
+        cap = int(POWER.get("max_findings") or 12)
+        for raw in (items + subagent_items)[:cap]:
             line = int(raw.get("line") or 0)
             if line < 1:
                 continue
@@ -1951,6 +2089,7 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
                 line = resolve_line(full_lines, line, old_text)
             if line < 1 or line > len(full_lines):
                 continue
+            source_tag = str(raw.get("source") or "keyless")
             item = {
                 "path": path,
                 "line": line,
@@ -1959,23 +2098,27 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
                 "why": why_text(raw),
                 "fix": str(raw.get("fix") or "").strip()[:800],
                 "status": "found",
-                "source": "keyless",
+                "source": source_tag,
                 "old_text": old_text,
             }
             if item["severity"] not in SEVERITIES:
                 item["severity"] = "medium"
-            save_finding(chat, agent, item)
+            save_finding(chat, acting, item)
             made += 1
+        if subagent_note:
+            note("working", f"{path} part {index + 1}/{total} — {cat_title} + subagent {subagent_note}")
         if made:
-            say(f"agent {agent}: {path} part {index + 1} -> {made} finding(s) (keyless), waiting for fix approval")
+            say(f"{acting_role['name']} (agent {acting}, {cat_title}): {path} part {index + 1} -> {made} finding(s)"
+                + (f" with subagent {subagent_note}" if subagent_note else ""))
         finish_task(chat, task["id"], "done", f"{made} finding(s)")
-        bump(agent, files=1, findings=made, patches=0)
+        bump(acting, files=1, findings=made, patches=0)
+        note("done", f"{cat_title}: {made} finding(s)")
         return
     try:
         reply = ask_model(model, key, base, prompt_for(path, index, total, body, extra, first_line, lens))
     except Exception as exc:  # noqa: BLE001
         finish_task(chat, task["id"], "error", str(exc)[:300])
-        say(f"agent {agent}: {path} failed: {exc}")
+        say(f"agent {acting}: {path} failed: {exc}")
         time.sleep(3)
         return
     data = read_json(reply)
@@ -2019,7 +2162,8 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
     if made:
         say(f"agent {agent}: {path} part {index + 1} -> {made} finding(s), waiting for fix approval")
     finish_task(chat, task["id"], "done", f"{made} finding(s)")
-    bump(agent, files=1, findings=made, patches=0)
+    bump(acting, files=1, findings=made, patches=0)
+    note("done", f"{cat_title}: {made} finding(s)")
 
 
 def connector_prompt_for(name: str, path: str, index: int, total: int, body: str, extra: str,
@@ -2731,7 +2875,7 @@ def worker(index: int, agent: int, args, source: Path) -> None:
             note("idle", "looking for new files")
             noted = True
         time.sleep(IDLE_SLEEP)
-        made = plan(args.chat, source)
+        made = plan(args.chat, source, keyless=not args.model and not args.connector)
         if made:
             noted = False
     note("stopped", "")
@@ -2816,16 +2960,24 @@ def main() -> int:
 
     role = args.instruction.strip()[:2000]
     AGENT_ROLE_BY_ID.clear()
+    id_by_index: dict[int, int] = {}
+    now = time.time()
     with store._LOCK, store.conn() as db:  # noqa: SLF001
         db.execute("DELETE FROM swarm_agents WHERE chat_id = ?", (args.chat,))
-        for n in range(1, size + 1):
-            who = AGENT_ROSTER[(n - 1) % len(AGENT_ROSTER)]
+        # The whole roster is registered: every one of the specialists (and
+        # through them every subagent) gets its own real row in the database.
+        for n, who in enumerate(AGENT_ROSTER, start=1):
+            status = "starting" if n <= size else "ready"
             cur = db.execute(
                 "INSERT INTO swarm_agents(chat_id, n, status, started_at, heartbeat, role)"
                 " VALUES(?,?,?,?,?,?)",
-                (args.chat, n, "starting", time.time(), time.time(), who["name"]),
+                (args.chat, n, status, now, now if n <= size else 0.0, who["name"]),
             )
-            AGENT_ROLE_BY_ID[int(cur.lastrowid)] = who
+            row_id = int(cur.lastrowid)
+            id_by_index[n] = row_id
+            AGENT_ROLE_BY_ID[row_id] = who
+    build_category_agents(id_by_index)
+    with store._LOCK, store.conn() as db:  # noqa: SLF001
         db.execute(
             "INSERT INTO swarm_runs(chat_id, status, size, threads, pid, started_at, note)"
             " VALUES(?,?,?,?,?,?,?)"
@@ -2851,16 +3003,15 @@ def main() -> int:
     rule_count = 0
     if not args.no_rules:
         rule_count = rules_prepass(args.chat, source)
-    total = plan(args.chat, source)
+    keyless = not args.model and not args.connector
+    total = plan(args.chat, source, keyless=keyless)
     say(f"started {size} agent(s) for chat {args.chat}, {total} task(s) queued, {rule_count} rule finding(s)")
 
-    # One real thread per agent row, so each agent has its own id and its own
-    # heartbeat in the database.
-    with store.conn() as db:
-        rows = [row["id"] for row in db.execute(
-            "SELECT id FROM swarm_agents WHERE chat_id = ? ORDER BY n", (args.chat,))]
+    # Worker threads: one per slot. Each task is still worked by whichever
+    # roster agent's lens matches its category, so the whole roster takes part.
+    worker_rows = [id_by_index[n] for n in range(1, size + 1)]
     args.worker_size = size
-    for n, agent_row in enumerate(rows, start=1):
+    for n, agent_row in enumerate(worker_rows, start=1):
         threading.Thread(
             target=worker, args=(n, agent_row, args, source), daemon=True, name=f"agent-{n}"
         ).start()
@@ -2899,7 +3050,13 @@ def mark(chat: str, status: str, text: str) -> None:
             "UPDATE swarm_runs SET status = ?, stopped_at = ?, note = ? WHERE chat_id = ?",
             (status, time.time(), text, chat),
         )
-        if status != "running":
+        if status == "done":
+            db.execute(
+                "UPDATE swarm_agents SET status = CASE WHEN files > 0 OR findings > 0"
+                " THEN 'done' ELSE 'ready' END, heartbeat = 0 WHERE chat_id = ?",
+                (chat,),
+            )
+        elif status != "running":
             db.execute(
                 "UPDATE swarm_agents SET status = 'stopped', heartbeat = 0 WHERE chat_id = ?",
                 (chat,),

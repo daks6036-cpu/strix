@@ -1,0 +1,1133 @@
+"""Lens-driven vulnerability detection for the Smartoai.code swarm.
+
+Every agent in the roster has a lens (its speciality) and every subagent has
+a focus. This module turns those words into real work:
+
+- ``classify_lens(text)`` maps a lens or focus sentence to the security
+  categories it covers, so every one of the 478 agents and 487 subagents gets
+  real checks to run instead of the same generic pass.
+- ``categories_for_file(path, text)`` picks the categories that apply to a
+  file from its language and content.
+- ``review(path, body, first_line, category)`` runs that category's checks over
+  a chunk and returns findings: title, severity, CWE, why it is exploitable
+  and the exact fix.
+
+The checks target vulnerabilities that actually get applications hacked:
+hardcoded credentials, injection of every kind, XSS, broken access control,
+unsafe deserialisation, traversal, SSRF, crypto misuse, JWT attacks, debug
+mode, CORS mistakes, cloud and container misconfiguration, supply chain and
+more. Everything runs locally with regular expressions — no API key needed.
+"""
+
+from __future__ import annotations
+
+import re
+
+# --------------------------------------------------------------------- checks
+
+
+def _c(pattern: str, title: str, severity: str, cwe: str, why: str, fix: str,
+       flags: int = 0) -> dict:
+    return {
+        "rx": re.compile(pattern, flags),
+        "title": title,
+        "severity": severity,
+        "cwe": cwe,
+        "why": why,
+        "fix": fix,
+    }
+
+
+I = re.IGNORECASE  # noqa: E741  (readability inside check tables)
+
+# --------------------------------------------------------------- categories
+#
+# Each category: title, the file extensions it applies to ("*" = every text
+# file) and its line checks. File-level checks live in FILE_CHECKS below.
+
+PY_WEB = {"py", "rb", "php", "java", "go", "js", "ts", "jsx", "tsx", "cs"}
+JS_WEB = {"js", "ts", "jsx", "tsx", "vue", "svelte", "mjs", "cjs"}
+WEB_ALL = PY_WEB | JS_WEB | {"html", "htm", "ejs", "hbs", "erb", "jinja", "twig"}
+CODE_ALL = WEB_ALL | {"c", "cc", "cpp", "h", "hpp", "rs", "swift", "kt", "scala", "sh", "bash", "ps1"}
+
+CATEGORIES: dict[str, dict] = {
+    "secrets": {
+        "title": "Hardcoded secrets and keys",
+        "exts": {"*"},
+        "checks": [
+            _c(r"AKIA[0-9A-Z]{16}", "AWS access key hardcoded in source", "critical", "CWE-798",
+               "A long-lived AWS access key sits in the code. Anyone with the repository can use "
+               "it to reach your cloud account and everything inside it.",
+               "Delete the key, rotate it in AWS IAM now, and load it from an environment "
+               "variable or a secret manager instead."),
+            _c(r"(?i)aws.{0,24}(secret|private).{0,12}['\"][A-Za-z0-9/+=]{40}['\"]",
+               "AWS secret access key hardcoded", "critical", "CWE-798",
+               "The AWS secret key next to this line gives full API access to the account.",
+               "Rotate the key immediately and load it from the environment at runtime."),
+            _c(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----",
+               "Private key committed to the source", "critical", "CWE-798",
+               "A private key is part of the repository. Anyone who clones it can impersonate "
+               "your servers, sign tokens or decrypt traffic.",
+               "Remove it from the repository and from git history, generate a new key pair and "
+               "keep the private key outside the repository."),
+            _c(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}",
+               "GitHub token hardcoded in source", "critical", "CWE-798",
+               "This GitHub token can read private repositories and push code as you.",
+               "Revoke the token in GitHub settings and load a new one from the environment."),
+            _c(r"xox[baprs]-[A-Za-z0-9-]{10,}", "Slack token hardcoded", "high", "CWE-798",
+               "This Slack token gives access to workspace messages and files.",
+               "Revoke the token in Slack and load the replacement from the environment."),
+            _c(r"sk_live_[0-9a-zA-Z]{20,}", "Stripe live secret key hardcoded", "critical", "CWE-798",
+               "A live Stripe secret key lets anyone charge cards, issue refunds and read customer "
+               "payment data from your account.",
+               "Roll the key in the Stripe dashboard and load it from the environment only."),
+            _c(r"AIza[0-9A-Za-z_-]{35}", "Google API key hardcoded", "high", "CWE-798",
+               "This Google API key can be abused for billing fraud and data access if it is "
+               "not restricted.",
+               "Restrict the key by API and referrer in the Google console, rotate it and keep "
+               "it in the environment."),
+            _c(r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}", "SendGrid API key hardcoded", "high", "CWE-798",
+               "This key allows sending mail as your domain, which enables phishing from your "
+               "own address.",
+               "Revoke the key in SendGrid and load it from the environment."),
+            _c(r"SK[0-9a-fA-F]{32}\b", "Twilio API key hardcoded", "high", "CWE-798",
+               "This Twilio key can send messages and calls billed to your account.",
+               "Rotate the key in the Twilio console and load it from the environment."),
+            _c(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}",
+               "JSON Web Token hardcoded in source", "high", "CWE-798",
+               "A real token sits in the code. If it is a session or service token, anyone with "
+               "the repository can replay it and act as that user.",
+               "Remove the token, invalidate it and fetch tokens at runtime."),
+            _c(r"(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^/\s:@]+:[^/\s:@]+@",
+               "Database connection string with password in code", "high", "CWE-798",
+               "The database password is part of the source, so anyone with repository access can "
+               "connect directly to your database.",
+               "Move the connection string to an environment variable and rotate the password."),
+            _c(r"(?i)(?:api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|passwd|password)\s*[:=]\s*['\"][A-Za-z0-9_\-./+=!@#$%]{12,}['\"]",
+               "Secret value hardcoded in source", "high", "CWE-798",
+               "A credential is written directly in the code and leaks with every copy of the "
+               "repository.",
+               "Move the value to an environment variable or secret store and rotate it."),
+        ],
+    },
+    "injection-sql": {
+        "title": "SQL injection",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(execute|executemany|query|raw|exec)\s*\(\s*f['\"][^'\"]*\{",
+               "SQL built from an f-string", "critical", "CWE-89",
+               "The query string is built with a Python f-string, so any variable inside it can "
+               "carry SQL. An attacker can read, change or delete the whole database.",
+               "Use a parameterised query: cursor.execute(\"SELECT ... WHERE id = %s\", (value,))."),
+            _c(r"(?i)(execute|executemany|query|raw)\s*\(\s*['\"][^'\"]*['\"]\s*(%|\+|\.format)",
+               "SQL built by string concatenation or formatting", "critical", "CWE-89",
+               "The query is glued together with + or % formatting. User input inside it becomes "
+               "part of the SQL command.",
+               "Use bound parameters passed separately from the SQL text."),
+            _c(r"(?i)(SELECT\s+\S+\s+FROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)[^;\n]{0,140}(\+\s*\w|\.format\(|%\s*\()",
+               "SQL statement built dynamically in code", "high", "CWE-89",
+               "This SQL statement is assembled at runtime from pieces, which is how injection "
+               "gets in.",
+               "Keep the SQL text constant and pass every value as a bound parameter."),
+            _c(r"(?i)(SELECT\s+.+WHERE|WHERE\s+\w+\s*=\s*['\"]?\s*\+)",
+               "WHERE clause concatenated from input", "high", "CWE-89",
+               "A WHERE clause built by concatenation lets an attacker change the condition and "
+               "log in without a password or dump every row.",
+               "Replace the concatenation with a bound parameter placeholder."),
+            _c(r"(?i)=\s*['\"][^'\"]*['\"]\s*\+\s*\w+",
+               "Query value concatenated into a string", "high", "CWE-89",
+               "A string value is glued together with + here. Inside SQL this is direct "
+               "injection: the input becomes part of the query logic.",
+               "Pass values as bound parameters, never concatenated into the SQL text."),
+            _c(r"(?i)(knex\.raw|sequelize\.literal|Sequelize\.literal)\s*\(\s*`[^`]*\$\{",
+               "Raw SQL with template interpolation", "critical", "CWE-89",
+               "A template literal with ${} inside raw() puts untrusted input straight into the "
+               "SQL text.",
+               "Use query bindings: knex.raw('SELECT * FROM t WHERE id = ?', [id])."),
+            _c(r"(?i)(ORDER BY|GROUP BY)\s*(\+|\$\{|['\"]\s*\+)",
+               "ORDER BY or GROUP BY built from input", "high", "CWE-89",
+               "Sort columns cannot be bound as parameters, so building them from input is a "
+               "direct injection point.",
+               "Map the input against a fixed allow-list of column names."),
+        ],
+    },
+    "injection-command": {
+        "title": "Command injection",
+        "exts": PY_WEB | {"sh", "bash"},
+        "checks": [
+            _c(r"(?i)\bos\.system\s*\(\s*(f['\"]|['\"][^'\"]*['\"]\s*(%|\+|\.format)|\w+\s*\+)",
+               "os.system runs a shell command built from variables", "critical", "CWE-78",
+               "The command line is built dynamically. If any part comes from a request, an "
+               "attacker can append their own commands and take over the server.",
+               "Use subprocess.run with a list of arguments and shell=False; validate every "
+               "value against an allow-list."),
+            _c(r"(?i)\bos\.popen\s*\(\s*(f['\"]|['\"][^'\"]*['\"]\s*(%|\+|\.format)|\w+)",
+               "os.popen runs a shell command built from variables", "critical", "CWE-78",
+               "The string passed to os.popen goes through a shell, so metacharacters in user "
+               "input run arbitrary commands.",
+               "Use subprocess.run([program, arg, ...], shell=False) and check the arguments."),
+            _c(r"(?i)subprocess\.\w+\([^)]*shell\s*=\s*True",
+               "subprocess runs through a shell", "high", "CWE-78",
+               "shell=True hands the command to /bin/sh. Any variable in it that carries user "
+               "input becomes command injection.",
+               "Drop shell=True and pass the program and its arguments as a list."),
+            _c(r"(?i)(child_process\.)?exec(Sync)?\s*\(\s*(`[^`]*\$\{|['\"][^'\"]*['\"]\s*\+|\w+\s*\+)",
+               "Node child_process runs a command built from input", "critical", "CWE-78",
+               "exec() runs a real shell. A user-controlled piece of this command lets an "
+               "attacker run anything on the server.",
+               "Use execFile or spawn with an argument array and never build a shell string."),
+            _c(r"(?i)\b(shell_exec|popen|passthru|proc_open)\s*\(\s*(\$|['\"][^'\"]*['\"]\s*\.)",
+               "PHP shell function runs a command with a variable", "critical", "CWE-78",
+               "The command string contains a variable. With user input in it, an attacker runs "
+               "arbitrary shell commands on the host.",
+               "Avoid the shell entirely; if unavoidable, escape with escapeshellarg() and "
+               "validate against an allow-list."),
+            _c(r"(?i)Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"')]*\+",
+               "Java exec called with a concatenated string", "critical", "CWE-78",
+               "The command line is built by concatenation, so request data can add extra "
+               "commands.",
+               "Use ProcessBuilder with a fixed command list and validated arguments."),
+            _c(r"(?i)exec\s*\(\s*['\"][^'\"]*['\"]\s*\+\s*\w+",
+               "Command built by string concatenation", "critical", "CWE-78",
+               "Concatenating input into an executed string is a direct command injection.",
+               "Pass arguments as a fixed list and validate every dynamic value."),
+        ],
+    },
+    "injection-code": {
+        "title": "Code injection (eval and friends)",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)\beval\s*\(\s*(?!['\"][^'\"]*['\"]\s*\))", "eval() called on dynamic input",
+               "critical", "CWE-95",
+               "eval executes arbitrary code. With request data reaching it, an attacker runs "
+               "code of their choice inside your application.",
+               "Remove eval. Parse the data with json.loads or ast.literal_eval instead."),
+            _c(r"(?i)(?<![\w.])exec\s*\(\s*(?!['\"][^'\"]*['\"]\s*\))", "exec() runs dynamic code",
+               "critical", "CWE-95",
+               "exec() executes whatever string it receives. User input reaching it is full "
+               "server compromise.",
+               "Remove exec and replace it with explicit, allow-listed behaviour."),
+            _c(r"(?i)new\s+Function\s*\(", "new Function() compiles a string into code",
+               "critical", "CWE-95",
+               "Building functions from strings is eval in disguise and gives the same access to "
+               "an attacker.",
+               "Replace with a normal function or a lookup table of allowed operations."),
+            _c(r"(?i)(setTimeout|setInterval)\s*\(\s*['\"]",
+               "Timer scheduled from a string", "high", "CWE-95",
+               "A string passed to setTimeout is evaluated as code, which is a code injection "
+               "point when the string contains input.",
+               "Pass a function reference instead of a string."),
+            _c(r"(?i)\bassert\s*\(\s*\$_(GET|POST|REQUEST|COOKIE)",
+               "PHP assert() runs a request value as code", "critical", "CWE-95",
+               "Old PHP versions evaluate strings passed to assert, so this executes attacker "
+               "code.",
+               "Remove assert and use explicit validation with filter_input."),
+        ],
+    },
+    "xss": {
+        "title": "Cross-site scripting",
+        "exts": WEB_ALL,
+        "checks": [
+            _c(r"(?i)\.(innerHTML|outerHTML)\s*=\s*(?!['\"]\s*['\"])[^=;]*(\$\{|\+|\w+\.|\w+\[|req|params|query|search|hash|input)",
+               "HTML injected through innerHTML from a variable", "high", "CWE-79",
+               "This sink writes a variable into the page as HTML. If the variable carries user "
+               "input, an attacker runs JavaScript in your users' sessions and steals them.",
+               "Use textContent for text, or sanitize with DOMPurify before setting innerHTML."),
+            _c(r"(?i)insertAdjacentHTML\s*\(\s*[^,]+,\s*(?!['\"])[^)]*(\+|`|\w+\.|\w+\[)",
+               "insertAdjacentHTML called with dynamic content", "high", "CWE-79",
+               "The HTML string here is built at runtime; user input inside it executes as "
+               "script in every visitor's browser.",
+               "Build nodes with createElement and textContent instead of raw HTML strings."),
+            _c(r"dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*(?!['\"])[^}]+",
+               "dangerouslySetInnerHTML fed with a variable", "high", "CWE-79",
+               "React skips its XSS protection for this value. User input reaching it is stored "
+               "or reflected XSS.",
+               "Sanitize with DOMPurify and never pass raw user data to __html."),
+            _c(r"(?i)document\.write\s*\(\s*(?!['\"])[^)]*(\+|`|\w+\.)",
+               "document.write with dynamic content", "medium", "CWE-79",
+               "document.write injects raw HTML into the document and is a classic DOM XSS sink.",
+               "Build the DOM with createElement/textContent instead."),
+            _c(r"(?i)v-html\s*=\s*['\"]", "Vue v-html renders raw HTML", "high", "CWE-79",
+               "v-html bypasses Vue's escaping. If the value comes from a user, this is stored "
+               "XSS in your app.",
+               "Use {{ }} interpolation for text, or sanitize the HTML with DOMPurify."),
+            _c(r"(?i)\|\s*safe\b", "Jinja |safe disables escaping", "medium", "CWE-79",
+               "The safe filter turns off auto-escaping. If this value contains user input, it "
+               "renders as live HTML and script.",
+               "Remove |safe; if HTML is required, sanitize it with bleach first."),
+            _c(r"(?i)mark_safe\s*\(\s*(?!['\"])[^)]*(\+|f['\"]|\w+\.)",
+               "mark_safe called on a dynamic string", "high", "CWE-79",
+               "mark_safe tells Django the string is trusted HTML. User input inside it becomes "
+               "XSS.",
+               "Never mark_safe user data; build the output with format_html so values are "
+               "escaped."),
+            _c(r"(?i)echo\s+\$_(GET|POST|REQUEST|COOKIE)",
+               "PHP echoes request data without escaping", "critical", "CWE-79",
+               "The request value is printed straight into the page, which is textbook reflected "
+               "XSS.",
+               "Escape with htmlspecialchars($value, ENT_QUOTES, 'UTF-8') on output."),
+            _c(r"(?i)\$\([^)]*\)\.html\s*\(\s*(?!['\"])[^)]*(\+|`|\w+\.)",
+               "jQuery .html() fed with dynamic content", "medium", "CWE-79",
+               ".html() writes raw markup into the page; input in it becomes DOM XSS.",
+               "Use .text() for text or escape the HTML first."),
+            _c(r"(?i)onmessage\s*[:=]\s*function[^}]{0,200}innerHTML",
+               "WebSocket message written to innerHTML", "high", "CWE-79",
+               "Data arriving over the socket is trusted here. If the server ever reflects other "
+               "users' data, it becomes stored XSS.",
+               "Set textContent or sanitize the message with DOMPurify."),
+        ],
+    },
+    "template-injection": {
+        "title": "Server-side template injection",
+        "exts": PY_WEB | {"html", "htm", "erb", "jinja", "twig"},
+        "checks": [
+            _c(r"(?i)render_template_string\s*\(\s*(f['\"]|['\"][^'\"]*['\"]\s*(%|\+)|\w+\s*\+)",
+               "render_template_string built from dynamic input", "critical", "CWE-1336",
+               "The template itself is built at runtime. User input inside a Jinja template can "
+               "call arbitrary Python — remote code execution.",
+               "Keep templates in files and pass values as template variables, never in the "
+               "template text."),
+            _c(r"(?i)(jinja2\.)?Template\s*\(\s*(f['\"]|['\"][^'\"]*['\"]\s*(%|\+)|\w+\s*\+)",
+               "Template compiled from a dynamic string", "critical", "CWE-1336",
+               "Compiling a template from concatenated input gives server-side template "
+               "injection and remote code execution.",
+               "Load templates from files and pass data as context variables."),
+            _c(r"(?i)(ejs|pug|handlebars|nunjucks)\.render\s*\(\s*(?!['\"])[^)]*(\+|`|\w+\.)",
+               "Template engine renders a dynamic string", "critical", "CWE-1336",
+               "The template text is built from variables, so request data can inject template "
+               "code that executes on the server.",
+               "Render template files and pass user values only as data."),
+        ],
+    },
+    "path-traversal": {
+        "title": "Path traversal and unsafe file access",
+        "exts": PY_WEB | {"html", "htm"},
+        "checks": [
+            _c(r"(?i)(send_file|send_from_directory)\s*\([^)]*(request|req\.|params|args|query|filename|path\b)",
+               "File served from a request-controlled path", "high", "CWE-22",
+               "The file path comes from the request. An attacker can use ../ to read any file "
+               "the process can open, including keys and /etc/passwd.",
+               "Resolve the path and verify it stays inside the allowed directory before "
+               "serving."),
+            _c(r"(?i)(?<![\w.])open\s*\(\s*(f['\"][^'\"]*\{|[^,)]*(\+|%|\.format)[^,)]*)",
+               "File opened with a path built from variables", "high", "CWE-22",
+               "If any part of this path comes from user input, ../ sequences escape the "
+               "intended folder and read or overwrite arbitrary files.",
+               "Validate the final path with os.path.realpath against an allowed root."),
+            _c(r"(?i)(readFile|readFileSync|createReadStream|sendFile)\s*\([^)]*(req\.|params|query|\+\s*\w|\$\{)",
+               "Node file read built from request data", "high", "CWE-22",
+               "The path is assembled from request values, so ../ escapes the folder and reads "
+               "arbitrary files.",
+               "Use path.basename() on the input and join it to a fixed root, then verify the "
+               "resulting path."),
+            _c(r"(?i)(include|require)(_once)?\s*\(\s*\$_(GET|POST|REQUEST|COOKIE)",
+               "PHP include from request data", "critical", "CWE-98",
+               "Including a request-controlled path lets an attacker run any PHP file on the "
+               "system or a remote one — full takeover.",
+               "Never include user input. Map the input to a fixed list of allowed files."),
+            _c(r"(?i)file_get_contents\s*\(\s*\$_(GET|POST|REQUEST)",
+               "PHP reads a file named by the request", "high", "CWE-22",
+               "The request chooses the file, so an attacker reads /etc/passwd or your "
+               "configuration and keys.",
+               "Use a fixed allow-list of readable files."),
+            _c(r"(?i)extractall\s*\(", "Archive extracted without path checks (zip slip)", "high", "CWE-22",
+               "extractall trusts the paths inside the archive. A crafted archive writes files "
+               "anywhere on disk, including over your code.",
+               "Check every member name for .. and absolute paths, or extract into a clean "
+               "empty directory and verify each target path."),
+            _c(r"(?i)path\.(join|resolve)\s*\([^)]*(req\.|request\.|params|query)",
+               "Path joined from request data", "medium", "CWE-22",
+               "Joining request data into a path without normalising lets ../ escape the "
+               "directory.",
+               "Normalise with path.resolve and verify the prefix against the allowed root."),
+            _c(r"(?i)filepath\.Join\s*\([^)]*(req|r\.URL|query|param)",
+               "Go file path joined from request data", "high", "CWE-22",
+               "The request controls part of the file path, enabling traversal outside the "
+               "served directory.",
+               "Clean the path and confirm it is still inside the allowed base directory."),
+        ],
+    },
+    "ssrf": {
+        "title": "Server-side request forgery",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)requests\.(get|post|put|delete|head|request)\s*\(\s*(?!['\"]https?://[^'\"]*['\"])[^)]*(\w+\s*[,)]|f['\"]|\+|%)",
+               "HTTP request to a variable URL", "high", "CWE-918",
+               "The destination URL comes from a variable. If a user controls it, the server "
+               "fetches internal services, cloud metadata and admin panels on their behalf.",
+               "Validate the URL against an allow-list of hosts and block private IP ranges and "
+               "link-local addresses like 169.254.169.254."),
+            _c(r"(?i)(urlopen|urlretrieve)\s*\(\s*(?!['\"])[^)]*(\w+|\+|f['\"])",
+               "urllib fetch to a variable URL", "high", "CWE-918",
+               "urlopen with a dynamic URL lets an attacker point the server at internal "
+               "systems and steal cloud credentials from the metadata endpoint.",
+               "Parse the URL and allow only expected schemes and hosts."),
+            _c(r"(?i)(axios\.(get|post|put|delete)|fetch)\s*\(\s*(?!['\"])[^,)]*(\w+|\+|`|\$\{)",
+               "fetch/axios called with a dynamic URL", "high", "CWE-918",
+               "The URL is built at runtime. With user input in it, the server becomes an open "
+               "proxy into your internal network.",
+               "Allow-list the destination hosts and reject private and metadata addresses."),
+            _c(r"(?i)http\.(Get|Post)\s*\(\s*(?![\"])[^)]*(\w+|\+)",
+               "Go http call to a variable URL", "high", "CWE-918",
+               "The target URL is dynamic, enabling server-side request forgery against internal "
+               "services.",
+               "Validate the host against an allow-list and resolve and block private IPs."),
+            _c(r"(?i)curl_setopt\s*\([^,]+,\s*CURLOPT_URL\s*,\s*\$",
+               "PHP curl to a variable URL", "high", "CWE-918",
+               "The request URL comes from a variable, so user input can aim the server at "
+               "internal endpoints.",
+               "Validate the URL against an allow-list of schemes and hosts."),
+        ],
+    },
+    "open-redirect": {
+        "title": "Open redirect",
+        "exts": WEB_ALL,
+        "checks": [
+            _c(r"(?i)(redirect|RedirectResponse|redirect_to)\s*\(\s*[^)]*(request|req\.|args|params|query|next|url\b)",
+               "Redirect target taken from the request", "medium", "CWE-601",
+               "The redirect destination comes from user input. Attackers send links on your "
+               "domain that land on their phishing page, which defeats user trust.",
+               "Only redirect to relative paths or an allow-list of known hosts."),
+            _c(r"(?i)res\.redirect\s*\(\s*[^)]*(req\.|query|params|body)",
+               "Express redirect from request data", "medium", "CWE-601",
+               "The next URL is user-controlled, so your login flow becomes a phishing launch "
+               "pad.",
+               "Validate that the target is a local path (starts with / and not //)."),
+            _c(r"(?i)window\.location\s*=\s*[^;]*(searchParams|location\.search|location\.hash|URLSearchParams)",
+               "Client-side redirect built from the URL", "medium", "CWE-601",
+               "The page redirects to a value taken from the query string — an open redirect "
+               "used for phishing.",
+               "Validate the target against an allow-list before assigning it."),
+        ],
+    },
+    "deserialization": {
+        "title": "Unsafe deserialisation",
+        "exts": PY_WEB | {"rb"},
+        "checks": [
+            _c(r"(?i)(c?[Pp]ickle)\.(loads?|Unpickler)\s*\(", "pickle.load on untrusted data",
+               "critical", "CWE-502",
+               "Pickle can execute arbitrary code while loading. Any request data reaching this "
+               "call is remote code execution.",
+               "Use JSON or another data-only format; never unpickle untrusted bytes."),
+            _c(r"(?i)yaml\.(load|unsafe_load|load_all)\s*\((?![^)]*SafeLoader)",
+               "yaml.load without SafeLoader", "critical", "CWE-502",
+               "The default YAML loader can construct arbitrary Python objects and execute code "
+               "from crafted input.",
+               "Use yaml.safe_load, or pass Loader=yaml.SafeLoader explicitly."),
+            _c(r"(?i)\b(marshal\.loads?|shelve\.open|jsonpickle\.decode|torch\.load|joblib\.load)\s*\(",
+               "Unsafe deserialisation of data", "high", "CWE-502",
+               "These loaders can execute code contained in the data they read.",
+               "Use a data-only format and verify the source of the bytes before loading."),
+            _c(r"(?i)unserialize\s*\(\s*\$_(GET|POST|REQUEST|COOKIE)",
+               "PHP unserialize on request data", "critical", "CWE-502",
+               "Unserializing attacker data lets them instantiate classes and trigger magic "
+               "methods — a known path to remote code execution in PHP apps.",
+               "Use json_decode on request data instead of unserialize."),
+            _c(r"(?i)ObjectInputStream|XMLDecoder\.readObject",
+               "Java deserialisation of untrusted data", "high", "CWE-502",
+               "Java deserialisation of attacker bytes is the source of countless remote code "
+               "execution exploits.",
+               "Use a data-only format such as JSON and add look-ahead object filters."),
+            _c(r"(?i)(node-serialize|serialize-to-js).{0,40}unserialize\s*\(|\bvm\.runInNewContext\s*\(",
+               "Node unserialize or vm runs attacker data", "critical", "CWE-502",
+               "These evaluate the payload as code, so crafted input executes on the server.",
+               "Use JSON.parse for data and never evaluate input in a vm."),
+        ],
+    },
+    "crypto": {
+        "title": "Weak cryptography and transport security",
+        "exts": {"*"},
+        "checks": [
+            _c(r"(?i)hashlib\.(md5|sha1)\(|hash\(['\"](md5|sha1)['\"]|createHash\(['\"](md5|sha1)['\"]|MessageDigest\.getInstance\(['\"](MD5|SHA-1)['\"]",
+               "Weak hash algorithm (MD5/SHA-1)", "medium", "CWE-328",
+               "MD5 and SHA-1 are broken. Used for passwords they fall to cracking rigs; used "
+               "for signatures they can be forged.",
+               "Use SHA-256 for integrity and a password hash like scrypt, bcrypt or Argon2 "
+               "for passwords."),
+            _c(r"(?i)(password|passwd|pwd).{0,40}(md5|sha1)\(|((md5|sha1)\().{0,40}(password|passwd|pwd)",
+               "Password hashed with MD5 or SHA-1", "critical", "CWE-916",
+               "Passwords hashed with fast broken algorithms are recovered in minutes with "
+               "commodity hardware after a database leak.",
+               "Hash passwords with Argon2, bcrypt or scrypt and a per-user salt."),
+            _c(r"(?i)(MODE_ECB|AES/ECB|aes-\d+-ecb|ECB\s+mode)",
+               "ECB mode encryption", "high", "CWE-327",
+               "ECB encrypts identical blocks to identical output, leaking the structure of the "
+               "plaintext — famous for the ECB penguin.",
+               "Use an authenticated mode such as AES-GCM with a random nonce."),
+            _c(r"(?i)verify\s*=\s*False\b|verify_ssl\s*=\s*False",
+               "TLS certificate verification turned off", "high", "CWE-295",
+               "With verification off, anyone on the network path can silently intercept and "
+               "alter the traffic.",
+               "Remove verify=False and fix the certificate chain instead."),
+            _c(r"(?i)rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0",
+               "Node TLS verification disabled", "critical", "CWE-295",
+               "Every TLS connection from this process now accepts forged certificates, which "
+               "opens all traffic to interception.",
+               "Remove this setting; use a proper CA bundle if a private CA is involved."),
+            _c(r"(?i)InsecureSkipVerify\s*:\s*true",
+               "Go TLS InsecureSkipVerify enabled", "high", "CWE-295",
+               "Certificate checks are off, so man-in-the-middle attacks go unnoticed.",
+               "Verify the certificate and pin the CA for internal services."),
+            _c(r"(?i)ssl\._create_unverified_context|CERT_NONE|check_hostname\s*=\s*False",
+               "Unverified TLS context", "high", "CWE-295",
+               "The TLS context accepts any certificate, defeating the purpose of TLS.",
+               "Use ssl.create_default_context() with certificate verification on."),
+            _c(r"(?i)(token|secret|session|api[_-]?key).{0,40}random\.(random|randint|randrange|choice)\(|Math\.random\(\).{0,40}(token|secret|session|key)|(?:token|secret|session|key).{0,40}Math\.random\(\)",
+               "Security token generated with a predictable random source", "critical", "CWE-338",
+               "random.random and Math.random are predictable. Tokens built from them can be "
+               "predicted and used to hijack sessions or reset passwords.",
+               "Use secrets.token_urlsafe / crypto.randomBytes / crypto/rand for every token."),
+            _c(r"(?i)\b(iv|salt)\s*=\s*b?['\"][^'\"]{4,}['\"]",
+               "Hardcoded IV or salt", "medium", "CWE-329",
+               "A fixed IV or salt breaks the security of the cipher or the password hash.",
+               "Generate a fresh random IV per encryption and a unique salt per password."),
+            _c(r"(?i)\b(DES|ARC4|RC4|Blowfish)\b.{0,30}(new|create|encrypt|cipher|Crypto)",
+               "Obsolete cipher in use", "medium", "CWE-327",
+               "DES, RC4 and Blowfish are broken or too weak for modern use.",
+               "Use AES-GCM or ChaCha20-Poly1305."),
+        ],
+    },
+    "jwt": {
+        "title": "JWT attacks",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)jwt\.decode\s*\([^)]*verify\s*=\s*False",
+               "JWT decoded without signature verification", "critical", "CWE-347",
+               "The token is accepted without checking its signature, so anyone can forge a "
+               "token for any user, including admin.",
+               "Verify with the correct key and pin the allowed algorithms: "
+               "jwt.decode(token, key, algorithms=[\"HS256\"])."),
+            _c(r"(?i)algorithms?\s*[=:]\s*\[?\s*['\"]none['\"]",
+               "JWT 'none' algorithm allowed", "critical", "CWE-347",
+               "Allowing alg none means unsigned tokens are accepted, so anyone can mint valid "
+               "admin tokens.",
+               "Allow only the exact algorithm you sign with, never none."),
+            _c(r"(?i)jwt\.decode\s*\((?![^)]*algorithms)[^)]*\)",
+               "jwt.decode without pinned algorithms", "medium", "CWE-347",
+               "Without an explicit algorithms list, some libraries accept attacker-chosen "
+               "algorithms and tokens signed with the wrong key type.",
+               "Pass algorithms=[\"HS256\"] (or your exact algorithm) to jwt.decode."),
+            _c(r"(?i)(jwt\.sign|jwt\.encode|JWT\.encode)\s*\([^)]*['\"][A-Za-z0-9_\-]{8,}['\"]\s*[,)]",
+               "JWT signed with a hardcoded secret", "high", "CWE-798",
+               "The signing key is in the source, so anyone with the repository can mint valid "
+               "tokens for any account.",
+               "Load the signing key from the environment and rotate it."),
+            _c(r"(?i)(jwt\.sign|jwt\.encode)\s*\((?![^)]*expiresIn)(?![^)]*exp)[^)]*\)",
+               "JWT issued with no expiry", "low", "CWE-613",
+               "Tokens that never expire stay valid forever if they leak.",
+               "Set a short expiry (expiresIn) and use refresh tokens for long sessions."),
+        ],
+    },
+    "auth-session": {
+        "title": "Authentication and session flaws",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(SECRET_KEY|JWT_SECRET|APP_SECRET|SIGNING_KEY)\s*[:=]\s*['\"][^'\"]{8,}['\"]",
+               "Application secret key hardcoded", "high", "CWE-798",
+               "This secret signs sessions and cookies. Anyone with the repository can forge "
+               "login sessions for any user, including admins.",
+               "Load it from the environment and rotate it; rotation logs everyone out, which "
+               "is the correct response to a leak."),
+            _c(r"(?i)(SESSION_COOKIE_SECURE\s*[:=]\s*False|SESSION_COOKIE_HTTPONLY\s*[:=]\s*False)",
+               "Session cookie flags turned off", "high", "CWE-614",
+               "Without Secure the cookie travels over plain HTTP; without HttpOnly JavaScript "
+               "can read it, so one XSS steals every session.",
+               "Set SESSION_COOKIE_SECURE=True and SESSION_COOKIE_HTTPONLY=True."),
+            _c(r"(?i)SameSite\s*=\s*['\"]?None|SESSION_COOKIE_SAMESITE\s*=\s*['\"]None",
+               "Cookie SameSite set to None", "medium", "CWE-1275",
+               "SameSite=None sends the cookie on cross-site requests, which reopens the door "
+               "to CSRF.",
+               "Use SameSite=Lax (or Strict) unless a cross-site flow truly requires None."),
+            _c(r"(?i)@app\.route\([^)]*(admin|internal|manage)[^)]*\)",
+               "Admin route defined in this file", "info", "CWE-862",
+               "This file defines an admin route. If no authentication decorator protects it, "
+               "anyone can reach admin functions.",
+               "Protect every admin route with an authentication and role check."),
+            _c(r"(?i)Authorization.*Basic\s+[A-Za-z0-9+/=]{12,}",
+               "Basic auth credentials hardcoded", "high", "CWE-798",
+               "A Basic authorization header with baked-in credentials is readable by anyone "
+               "with the code.",
+               "Load credentials from the environment or replace with a proper auth flow."),
+            _c(r"(?i)[?&](password|passwd|pwd|token|api_key)=[^&\s'\"]{4,}",
+               "Credential carried in a URL query string", "medium", "CWE-598",
+               "URLs are logged in proxies, browser history and analytics, so this credential "
+               "leaks in many places.",
+               "Send credentials in headers or the request body instead."),
+        ],
+    },
+    "headers-cors": {
+        "title": "CORS and security header mistakes",
+        "exts": WEB_ALL,
+        "checks": [
+            _c(r"(?i)Access-Control-Allow-Origin['\"]?\s*[,:=]\s*['\"]\*['\"]",
+               "CORS allows every origin", "high", "CWE-942",
+               "Any website can read responses from this API in a logged-in user's browser if "
+               "credentials are allowed, and any site can call it otherwise.",
+               "Echo back only an allow-list of trusted origins."),
+            _c(r"(?i)(CORS\s*\(\s*app\s*\)|origins?\s*[=:]\s*\[?\s*['\"]\*['\"]|origin\s*:\s*true\s*,\s*credentials\s*:\s*true)",
+               "CORS opened to all origins (or credentials with any origin)", "critical", "CWE-942",
+               "This configuration lets any website make authenticated requests to your API and "
+               "read the answers — full cross-site data theft.",
+               "List the exact origins you trust and never combine wildcard origin with "
+               "credentials."),
+            _c(r"(?i)['\"]?unsafe-eval['\"]?", "CSP allows unsafe-eval", "low", "CWE-79",
+               "unsafe-eval lets injected script call eval, which weakens the content security "
+               "policy against XSS.",
+               "Remove unsafe-eval from the policy and refactor code that needs it."),
+        ],
+    },
+    "csrf": {
+        "title": "Cross-site request forgery",
+        "exts": PY_WEB | {"html", "htm", "erb", "jinja", "twig"},
+        "checks": [
+            _c(r"(?i)@csrf_exempt|csrf_exempt\s*\(", "CSRF protection disabled on a route", "high", "CWE-352",
+               "This endpoint accepts state-changing requests with no CSRF token, so any website "
+               "can trigger actions as the logged-in user.",
+               "Remove csrf_exempt and send the CSRF token with the request."),
+            _c(r"(?i)WTF_CSRF_(CHECK_DEFAULT|ENABLED)\s*[:=]\s*False|csrfProtection\s*\(\s*\{\s*csrf\s*:\s*false",
+               "CSRF protection disabled application-wide", "high", "CWE-352",
+               "Every form in the application can now be submitted from any other website on "
+               "behalf of your users.",
+               "Re-enable CSRF protection and include tokens in all forms and AJAX calls."),
+            _c(r"(?i)<form[^>]*method\s*=\s*['\"]?post",
+               "HTML form posts state to the server", "info", "CWE-352",
+               "If this form has no CSRF token, another site can submit it on behalf of your "
+               "logged-in users.",
+               "Include the framework's CSRF token in the form as a hidden field."),
+        ],
+    },
+    "file-upload": {
+        "title": "File upload flaws",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(file|upload|f)\.filename\s*[\)\]]|save\s*\(\s*(os\.path\.join|path\.join|filepath\.join)\s*\([^)]*filename",
+               "Upload saved under the client's filename", "high", "CWE-434",
+               "The uploaded file keeps the name the client sent, so ../ in the name escapes the "
+               "upload folder and overwrites code or configuration — often remote code execution.",
+               "Generate your own filename (uuid) and store the original name as metadata only."),
+            _c(r"(?i)(secure_filename|sanitize_filename|allowed_extensions|ALLOWED_EXTENSIONS|ALLOWED_TYPES)\s*(=|\()",
+               "Upload validation present", "info", "CWE-434",
+               "This file handles uploads. Keep the extension allow-list strict and verify "
+               "content, not just the name.",
+               "Allow only the exact extensions you need and verify the file content type."),
+        ],
+    },
+    "mass-assignment": {
+        "title": "Mass assignment / over-posting",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(\*\*request\.(json|form|args|data|GET|POST)|\.create\s*\(\s*\*\*|Object\.assign\s*\(\s*\w+\s*,\s*req\.body|_\.merge\s*\(\s*\w+\s*,\s*req\.body|\.create\s*\(\s*req\.body\)|\.update\s*\(\s*req\.body\))",
+               "Request body bound directly to a model", "high", "CWE-915",
+               "Every field in the request is written to the object, so an attacker adds "
+               "\"role\": \"admin\" or \"verified\": true and gives themselves privileges.",
+               "Copy only the fields you expect explicitly, or use a schema that allow-lists "
+               "writable fields."),
+        ],
+    },
+    "xxe": {
+        "title": "XML external entities",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)resolve_entities\s*=\s*True|resolveEntities\s*\(\s*true|XMLParser\s*\(\s*(?!.*resolve_entities\s*=\s*False)",
+               "XML parser with entity resolution on", "high", "CWE-611",
+               "The parser resolves external entities, so crafted XML reads local files and can "
+               "reach internal services from the server.",
+               "Use defusedxml or explicitly set resolve_entities=False and disallow DTDs."),
+            _c(r"(?i)\b(etree\.parse|minidom\.parse|xml\.sax\.parse|DocumentBuilderFactory|SAXParserFactory)\s*\(",
+               "XML parsed from input", "medium", "CWE-611",
+               "This parser is vulnerable to XXE unless hardened; crafted documents can read "
+               "server files.",
+               "Use defusedxml in Python or disable DTDs and external entities in the factory."),
+        ],
+    },
+    "graphql": {
+        "title": "GraphQL exposure",
+        "exts": PY_WEB | {"graphql", "gql"},
+        "checks": [
+            _c(r"(?i)introspection\s*:\s*true|graphiql\s*:\s*true",
+               "GraphQL introspection or playground enabled", "medium", "CWE-200",
+               "Introspection hands attackers your whole schema, including hidden admin "
+               "operations, which makes every other attack easier.",
+               "Disable introspection and GraphiQL in production."),
+            _c(r"(?i)depthLimit\s*:\s*null|queryDepthLimit\s*:\s*0|disableDepthLimit",
+               "GraphQL query depth limit disabled", "medium", "CWE-400",
+               "Without a depth limit, one deeply nested query can exhaust the server CPU and "
+               "take the API down.",
+               "Set a query depth and complexity limit."),
+        ],
+    },
+    "rate-limit": {
+        "title": "Missing rate limits on auth endpoints",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(@app\.route\([^)]*(login|signin|sign-in|register|signup|reset|forgot|otp|verify)[^)]*\)|router\.(post|put)\s*\(\s*['\"][^'\"]*(login|signin|register|reset|otp|verify)[^'\"]*['\"])",
+               "Authentication endpoint defined here", "info", "CWE-307",
+               "Login, register and reset endpoints without a rate limit can be brute-forced "
+               "until an account falls over.",
+               "Add rate limiting and lockout/backoff on every authentication endpoint."),
+        ],
+    },
+    "cloud-config": {
+        "title": "Cloud, container and IaC misconfiguration",
+        "exts": {"yaml", "yml", "json", "tf", "tfvars", "dockerfile", "sh", "bash", "ps1", "env", "ini", "toml"},
+        "checks": [
+            _c(r"(?i)public-read-write|['\"]?public['\"]?\s*[:,]\s*['\"]?(read|public)",
+               "Storage made public", "critical", "CWE-732",
+               "This bucket or storage resource is public. Everyone on the internet can read — "
+               "and with read-write, overwrite — the data inside it.",
+               "Block public access and grant each identity only the objects it needs."),
+            _c(r"0\.0\.0\.0/0", "Network open to the whole internet (0.0.0.0/0)", "critical", "CWE-284",
+               "This rule exposes a port to every address on the internet, so scanners will "
+               "find and attack the service within minutes.",
+               "Restrict the CIDR to your own networks or put the service behind a VPN or "
+               "load balancer with authentication."),
+            _c(r"(?i)privileged\s*:\s*true|--privileged\b",
+               "Container runs privileged", "critical", "CWE-250",
+               "A privileged container can access host devices and kernel features; escaping it "
+               "is trivial and gives root on the host.",
+               "Remove privileged: true and grant only the specific capabilities required."),
+            _c(r"(?i)allowPrivilegeEscalation\s*:\s*true|hostNetwork\s*:\s*true|hostPID\s*:\s*true|hostIPC\s*:\s*true",
+               "Container shares host namespaces or keeps privilege escalation", "high", "CWE-250",
+               "Sharing the host network or process namespace, or allowing privilege escalation, "
+               "makes container escape much easier.",
+               "Set allowPrivilegeEscalation: false and never share hostNetwork/hostPID unless "
+               "unavoidable."),
+            _c(r"(?i)runAsUser\s*:\s*0\b|runAsNonRoot\s*:\s*false|USER\s+root\b",
+               "Container runs as root", "high", "CWE-250",
+               "Root inside the container is one kernel bug away from root on the host.",
+               "Create a non-root user in the image and set runAsNonRoot: true."),
+            _c(r"(?i)curl\s+[^\n|]*\|\s*(sudo\s+)?(ba)?sh\b|wget\s+[^\n|]*\|\s*(sudo\s+)?(ba)?sh\b",
+               "Remote script piped into a shell", "critical", "CWE-829",
+               "Downloading a script and piping it straight into a shell runs whatever the "
+               "remote server sends — a supply-chain takeover point.",
+               "Download, verify a checksum or signature, then run the file."),
+            _c(r"(?i)FROM\s+\S+:latest\b", "Docker image pinned to :latest", "low", "CWE-829",
+               ":latest changes without warning, so builds are not reproducible and can pull "
+               "a compromised or broken image.",
+               "Pin the image to a specific version or digest."),
+            _c(r"(?i)block_public_acls\s*[:=]\s*false|ignore_public_acls\s*[:=]\s*false|BlockPublicPolicy\s*[:=]\s*false",
+               "Public-access block disabled", "high", "CWE-732",
+               "The guard that keeps storage private is switched off, so one wrong policy makes "
+               "the bucket world-readable.",
+               "Enable all four public-access block settings."),
+        ],
+    },
+    "supply-chain": {
+        "title": "Supply chain and CI risks",
+        "exts": {"yaml", "yml", "json", "sh", "bash", "ps1", "toml", "js", "ts", "dockerfile"},
+        "checks": [
+            _c(r"(?i)['\"](preinstall|postinstall|install)['\"]\s*:\s*['\"][^'\"]*(curl|wget|http://|Invoke-WebRequest)",
+               "Install hook downloads and runs code", "critical", "CWE-829",
+               "A package install hook fetches code from the network and runs it — a classic "
+               "supply-chain backdoor position.",
+               "Remove network calls from install hooks; vendor what you need instead."),
+            _c(r"(?i)(npm\s+install|pip\s+install|gem\s+install)\s+https?://",
+               "Dependency installed over plain HTTP", "high", "CWE-829",
+               "The dependency is fetched over plain HTTP, so anyone on the network path can "
+               "swap it for a malicious package.",
+               "Install from the official registry over HTTPS and pin exact versions."),
+            _c(r"(?i)uses\s*:\s*[\w.-]+/[\w.-]+@(main|master|latest)\b",
+               "CI action pinned to a moving branch", "medium", "CWE-829",
+               "Pinning an action to main or master means a compromise of that repository runs "
+               "in your pipeline with your secrets.",
+               "Pin actions to a full commit SHA."),
+            _c(r"(?i)(NPM_TOKEN|PYPI_TOKEN|AWS_SECRET_ACCESS_KEY|DOCKER_PASSWORD)\s*[:=]\s*['\"][^'\"]{8,}['\"]",
+               "Registry or CI secret written into a workflow file", "critical", "CWE-798",
+               "A pipeline secret is stored in the file itself instead of the secret store, so "
+               "everyone with repository access has it.",
+               "Move it to the repository's encrypted secrets and reference it from there."),
+        ],
+    },
+    "client-exposure": {
+        "title": "Secrets exposed in client code",
+        "exts": JS_WEB | {"html", "htm"},
+        "checks": [
+            _c(r"(?i)(NEXT_PUBLIC_|REACT_APP_|VITE_|EXPO_PUBLIC_)\w*(SECRET|TOKEN|PRIVATE|PASSWORD|API_KEY)",
+               "Secret exposed through a public frontend env variable", "critical", "CWE-200",
+               "Variables with these prefixes are baked into the JavaScript bundle and served "
+               "to every visitor — the secret is public.",
+               "Move the value to server-side code and call your own API from the frontend."),
+            _c(r"(?i)(apiKey|api_key|secret|token)\s*[:=]\s*['\"][A-Za-z0-9_\-]{16,}['\"]",
+               "Credential hardcoded in client-side code", "high", "CWE-798",
+               "Anything in frontend code ships to the browser, so this credential is public.",
+               "Keep credentials on the server and expose only the calls the frontend needs."),
+        ],
+    },
+    "logging": {
+        "title": "Sensitive data in logs",
+        "exts": CODE_ALL,
+        "checks": [
+            _c(r"(?i)(console\.(log|info|debug)|print|logger\.(info|debug|warn)|log\.(info|debug))\s*\([^)]{0,80}(password|passwd|secret|token|api[_-]?key|authorization|credit)",
+               "Secret written to logs", "medium", "CWE-532",
+               "Passwords and tokens in logs end up in log files, monitoring tools and backups, "
+               "where far more people can read them.",
+               "Log a redacted value or an identifier, never the secret itself."),
+        ],
+    },
+    "errors-debug": {
+        "title": "Debug output and error leaks",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)app\.run\s*\([^)]*debug\s*=\s*True|DEBUG\s*=\s*True|app\.debug\s*=\s*True|FLASK_DEBUG\s*=\s*1",
+               "Debug mode enabled", "critical", "CWE-489",
+               "Debug mode exposes an interactive debugger in the browser — with Werkzeug's "
+               "debugger this is direct remote code execution by design.",
+               "Turn debug off in production; drive it from an environment variable that is "
+               "off by default."),
+            _c(r"(?i)(return|res\.send|jsonify)\s*\(?\s*(str|repr)\s*\(\s*e(rr)?\s*\)|traceback\.(format_exc|print_exc)\s*\(\s*\)",
+               "Internal error details returned to the client", "medium", "CWE-209",
+               "Stack traces and exception text reveal file paths, versions and query structure "
+               "that attackers use to plan the next step.",
+               "Log the details server-side and return a generic error message to the client."),
+        ],
+    },
+    "websocket": {
+        "title": "WebSocket security",
+        "exts": JS_WEB | {"py", "go"},
+        "checks": [
+            _c(r"ws://[^'\"\s]+", "WebSocket over plain ws://", "medium", "CWE-319",
+               "An unencrypted WebSocket can be read and altered by anyone on the network, "
+               "including session tokens in its messages.",
+               "Use wss:// for every WebSocket connection."),
+        ],
+    },
+    "business-logic": {
+        "title": "Business logic abuse",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)\b(amount|price|total|discount|quantity|credit)\s*[:=]\s*(request|req\.|params|args|query|body\.|form\[)",
+               "Price or amount taken from the request", "high", "CWE-840",
+               "The client controls what it is charged. Changing this number in the request "
+               "buys anything for any price.",
+               "Compute every price, discount and total on the server from your own catalogue."),
+            _c(r"(?i)\b(coupon|promo|discount|voucher)\w*\s*[:=]\s*(request|req\.|params|args|body\.)",
+               "Coupon or discount code accepted from the client", "medium", "CWE-840",
+               "Discounts applied from client input can be replayed or invented, giving away "
+               "product for free.",
+               "Validate every code server-side against the account, expiry and usage rules."),
+        ],
+    },
+    "privilege": {
+        "title": "Privilege escalation",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(is_admin|isAdmin|is_superuser|is_staff|role|permission)\s*[:=]\s*(request|req\.|params|args|query|body\.|form\[|json\.get)",
+               "Role or admin flag set from request data", "critical", "CWE-269",
+               "The user tells the server what role it should have. One modified request makes "
+               "anyone an admin.",
+               "Set roles only on the server from your own user records, never from request "
+               "data."),
+            _c(r"(?i)if\s+(request|req\.|params|args)\.\w*admin",
+               "Admin decision driven by request data", "critical", "CWE-285",
+               "Access is granted based on a value the client sends, so adding admin=true "
+               "opens every admin function.",
+               "Check the authenticated session's role from the server-side user record."),
+        ],
+    },
+    "email-injection": {
+        "title": "Email and header injection",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(subject|from|to|reply-to)\s*[:=]\s*(request|req\.|\$_(GET|POST|REQUEST))",
+               "Email header built from request data", "high", "CWE-93",
+               "Request data in a mail header lets an attacker add extra headers (Bcc:, more "
+               "recipients) and send mail as your domain.",
+               "Validate and strip CR/LF from every header value and use the mail library's "
+               "structured API."),
+            _c(r"(?i)header\s*\([^)]*(Location|Set-Cookie)[^)]*(\\r|\\n|\$_(GET|POST|REQUEST))",
+               "HTTP header built from request data", "high", "CWE-113",
+               "CR/LF characters in header values let an attacker split the response and inject "
+               "their own headers and body.",
+               "Reject CR/LF in header values and encode user data properly."),
+        ],
+    },
+    "nosql": {
+        "title": "NoSQL injection",
+        "exts": JS_WEB | {"py", "java"},
+        "checks": [
+            _c(r"(?i)\$where\s*['\"]?\s*[:=]\s*(?!['\"])[^,)]*(\w+|\+|`|\$\{)",
+               "$where clause built from a variable", "critical", "CWE-943",
+               "$where runs JavaScript inside the database. User input here lets an attacker "
+               "run code in MongoDB and dump every collection.",
+               "Use query operators with typed values, never $where."),
+            _c(r"(?i)\.find(One)?\(\s*\{\s*\w+\s*:\s*(req\.(body|query|params)|request\.(json|args|form))",
+               "MongoDB query fed with a request object", "high", "CWE-943",
+               "Passing the request object into a query lets an attacker send {\"$ne\": null} "
+               "or {\"$gt\": \"\"} and bypass the check entirely.",
+               "Extract the expected field and cast it to a string before querying."),
+        ],
+    },
+}
+
+# ------------------------------------------------------------- file-level
+#
+# Checks that look at the whole file: (match filename regex OR predicate,
+# title, severity, cwe, why, fix, line_hint). line_hint is a regex used to
+# locate the reported line; when it is None the finding lands on line 1.
+
+FILE_CHECKS: list[dict] = [
+    {
+        "name": "env-file",
+        "filename": r"(^|/)\.env(\.[\w-]+)?$",
+        "skip_name": r"\.(example|sample|template|dist)$",
+        "title": ".env file committed to the repository",
+        "severity": "critical",
+        "cwe": "CWE-798",
+        "why": "Environment files hold live credentials — database passwords, API keys, token "
+               "secrets. Committed to the repository they leak to everyone with access.",
+        "fix": "Remove it from the repository and git history, rotate every secret it held, and "
+               "commit only an .env.example with empty values.",
+        "line_hint": None,
+    },
+    {
+        "name": "private-key-file",
+        "filename": r"(^|/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)$|\.(pem|key|p12|pfx)$",
+        "skip_name": r"\.(example|pub)$",
+        "title": "Private key file in the repository",
+        "severity": "critical",
+        "cwe": "CWE-798",
+        "why": "A private key file ships with the code. Anyone with a copy can authenticate as "
+               "your servers and decrypt your traffic.",
+        "fix": "Delete the key from the repository and history, generate a new one and keep "
+               "private keys outside version control.",
+        "line_hint": None,
+    },
+    {
+        "name": "dockerfile-root",
+        "filename": r"(^|/)Dockerfile(\.[\w-]+)?$",
+        "skip_name": r"$^",
+        "predicate": lambda text: "FROM" in text.upper() and not re.search(r"(?im)^\s*USER\s+\S+", text),
+        "title": "Docker image never leaves root",
+        "severity": "medium",
+        "cwe": "CWE-250",
+        "why": "No USER instruction means the container runs everything as root, so any code "
+               "execution bug starts with maximum power inside the container.",
+        "fix": "Add a non-root user (useradd) and a USER instruction before the entrypoint.",
+        "line_hint": r"(?im)^\s*FROM\b",
+    },
+    {
+        "name": "k8s-secret-literal",
+        "filename": r"\.(yaml|yml)$",
+        "skip_name": r"$^",
+        "predicate": lambda text: bool(re.search(r"(?i)kind:\s*Secret", text))
+        and bool(re.search(r"(?i)stringData:\s*\n\s*\w+:\s*\S+", text)),
+        "title": "Kubernetes Secret with literal values in the repository",
+        "severity": "high",
+        "cwe": "CWE-798",
+        "why": "The Secret manifest contains the actual secret values in plain text, so every "
+               "reader of the repository has them.",
+        "fix": "Use a sealed secret, external secret store or a secrets operator, and rotate "
+               "the exposed values.",
+        "line_hint": r"(?i)stringData:",
+    },
+    {
+        "name": "docker-compose-privileged",
+        "filename": r"(^|/)docker-compose[\w.-]*\.(yaml|yml)$",
+        "skip_name": r"$^",
+        "predicate": lambda text: bool(re.search(r"(?i)privileged\s*:\s*true", text)),
+        "title": "docker-compose runs a privileged container",
+        "severity": "critical",
+        "cwe": "CWE-250",
+        "why": "Privileged containers share nearly all host capabilities. Any breakout gives "
+               "full control of the machine.",
+        "fix": "Remove privileged: true and add only the specific capabilities the service "
+               "needs.",
+        "line_hint": r"(?i)privileged\s*:\s*true",
+    },
+    {
+        "name": "login-no-ratelimit",
+        "filename": r"\.(py|js|ts|jsx|tsx|php|rb|go|java)$",
+        "skip_name": r"$^",
+        "predicate": lambda text: bool(re.search(r"(?i)(login|signin|sign-in)", text))
+        and bool(re.search(r"(?i)(@app\.route|@router|router\.(post|get)|@PostMapping|@GetMapping)", text))
+        and not re.search(r"(?i)(ratelimit|rate_limit|limiter|throttle|slowdown|express-rate-limit|flask-limiter)", text),
+        "title": "Authentication endpoints with no rate limiting in this file",
+        "severity": "medium",
+        "cwe": "CWE-307",
+        "why": "This file defines authentication routes and no rate limiter appears anywhere in "
+               "it, so passwords can be brute-forced at full speed.",
+        "fix": "Add per-IP and per-account rate limiting with increasing delays to every login "
+               "and reset endpoint.",
+        "line_hint": r"(?i)(login|signin|sign-in)",
+    },
+]
+
+# ------------------------------------------------------------- classification
+#
+# The words in each agent's lens and each subagent's focus are mapped to the
+# categories they cover. Keyword rules run in order; every agent ends up with
+# at least one real category, so the whole roster does real work.
+
+_LENS_KEYWORDS: list[tuple[str, str]] = [
+    # (regex over the lens/focus text, category key)
+    (r"(?i)sql|nosql|query|database|orm", "injection-sql"),
+    (r"(?i)nosql|mongo|\$where", "nosql"),
+    (r"(?i)command|shell|exec|eval|template engine|os command", "injection-command"),
+    (r"(?i)code injection|expression language|server-side include", "injection-code"),
+    (r"(?i)template injection|template engine|ssti|jinja|freemarker", "template-injection"),
+    (r"(?i)xss|script|html rendering|innerhtml|v-html|dangerouslyset|dom sink|frontend framework", "xss"),
+    (r"(?i)access control|idor|bola|ownership|authorization|function-level", "privilege"),
+    (r"(?i)privilege|role|admin|impersonat|permission", "privilege"),
+    (r"(?i)auth|session|login|token|password|mfa|brute|recovery|account", "auth-session"),
+    (r"(?i)jwt|json web token", "jwt"),
+    (r"(?i)secret|credential|api key|private key|default credential", "secrets"),
+    (r"(?i)crypto|hash|ecb|tls|certificate|random|key use|cipher|key length", "crypto"),
+    (r"(?i)deserial|pickle|yaml|unserialize|java object|json type", "deserialization"),
+    (r"(?i)traversal|zip slip|symlink|file read|file write|outside the (intended )?folder", "path-traversal"),
+    (r"(?i)ssrf|request forgery|metadata|dns rebinding|user-supplied url|open proxy", "ssrf"),
+    (r"(?i)redirect|header injection|host header|cache poisoning", "open-redirect"),
+    (r"(?i)upload|extension check|content type", "file-upload"),
+    (r"(?i)csrf|samesite|state change|get side effect", "csrf"),
+    (r"(?i)xxe|xml|billion laughs|svg", "xxe"),
+    (r"(?i)mass assignment|over-posting|hidden form|field injection|schema", "mass-assignment"),
+    (r"(?i)cloud|iac|bucket|iam|security group|terraform|kubernetes|docker|container", "cloud-config"),
+    (r"(?i)supply chain|dependency|install hook|package source|ci script", "supply-chain"),
+    (r"(?i)client bundle|source map|comment|public repository|frontend", "client-exposure"),
+    (r"(?i)log|privacy|sensitive data|error page|analytics", "logging"),
+    (r"(?i)error handling|stack trace|debug|verbose|information leak", "errors-debug"),
+    (r"(?i)rate limit|abuse|captcha|exhaustion|resource", "rate-limit"),
+    (r"(?i)business logic|price|amount|coupon|workflow|currency|rounding|payment|financial|refund|webhook|signature|replay|nonce|idempoten", "business-logic"),
+    (r"(?i)email|notification|mail template|reset link", "email-injection"),
+    (r"(?i)graphql|query depth|batching|introspection|api security", "graphql"),
+    (r"(?i)websocket|real-time|message trust", "websocket"),
+    (r"(?i)memory|native|buffer|integer|format string|ffi", "injection-code"),
+    (r"(?i)tenant|multi-tenant|cross-account|shared cache", "privilege"),
+    (r"(?i)cache|cdn|http|cors|cookie|vary", "headers-cors"),
+    (r"(?i)admin-only|hidden route|flag", "privilege"),
+    (r"(?i)unsafe default|demo code|production", "errors-debug"),
+    (r"(?i)file permission|temp file", "path-traversal"),
+    (r"(?i)deserial|unsafe parser", "deserialization"),
+    (r"(?i)input trace|entry point|dangerous sink|trust boundar|encoding|bypass", "injection-sql"),
+    (r"(?i)ownership|every id|sibling route", "privilege"),
+    (r"(?i)resource exhaustion|missing limit|limit", "rate-limit"),
+    (r"(?i)revocation|lifetime|replay", "auth-session"),
+    (r"(?i)logging|error message|leaked data", "logging"),
+    (r"(?i)webhook|callback|signature", "business-logic"),
+    (r"(?i)step|workflow|skipped", "business-logic"),
+    (r"(?i)cleanup|open fallback|error path", "errors-debug"),
+    (r"(?i)cloud config|internal metadata", "cloud-config"),
+    (r"(?i)mass assignment|schema", "mass-assignment"),
+    (r"(?i)parser|xml", "xxe"),
+]
+
+_ALL_KEYS = list(CATEGORIES.keys())
+
+
+def classify_lens(text: str) -> list[str]:
+    """Map a lens or focus sentence to the categories it covers."""
+    found: list[str] = []
+    for pattern, key in _LENS_KEYWORDS:
+        if key not in found and re.search(pattern, text or ""):
+            found.append(key)
+    return found or ["injection-sql", "xss", "auth-session"]
+
+
+def categories_for_file(rel_path: str, text: str) -> list[str]:
+    """The categories that apply to one file, most valuable first."""
+    suffix = rel_path.rsplit(".", 1)[-1].lower() if "." in rel_path else ""
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    out: list[str] = []
+
+    def wanted(key: str) -> None:
+        if key not in out:
+            out.append(key)
+
+    # Secrets and crypto matter in every file worth reading.
+    wanted("secrets")
+    if suffix in CODE_ALL:
+        wanted("crypto")
+    for key in CATEGORIES:
+        if key in {"secrets", "crypto"}:
+            continue
+        exts = CATEGORIES[key]["exts"]
+        if "*" in exts or suffix in exts:
+            wanted(key)
+    # Config-looking files get the cloud pass even without a known extension.
+    if re.search(r"(?i)docker|compose|k8s|kube|terraform|\.tf$|helm|chart", name) and "cloud-config" not in out:
+        out.append("cloud-config")
+    return out
+
+
+def file_level_findings(rel_path: str, text: str, first_line: int = 1) -> list[dict]:
+    """Checks that look at the whole file rather than one line."""
+    items: list[dict] = []
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    for check in FILE_CHECKS:
+        if not re.search(check["filename"], name if check["filename"].startswith("(^|/)") else rel_path, re.I):
+            continue
+        skip = check.get("skip_name")
+        if skip and re.search(skip, name, re.I):
+            continue
+        predicate = check.get("predicate")
+        if predicate is not None and not predicate(text):
+            continue
+        line = first_line
+        hint = check.get("line_hint")
+        if hint:
+            match = re.search(hint, text)
+            if match:
+                line = first_line + text[: match.start()].count("\n")
+        items.append({
+            "line": line,
+            "title": check["title"],
+            "severity": check["severity"],
+            "why": check["why"],
+            "fix": check["fix"],
+            "cwe": check["cwe"],
+            "old": "",
+        })
+    return items
+
+
+def review(path: str, body: str, first_line: int, category: str) -> list[dict]:
+    """Run one category's checks over one chunk. Returns finding dicts."""
+    items: list[dict] = []
+    spec = CATEGORIES.get(category)
+    lines = body.splitlines()
+    if spec is not None:
+        for offset, line in enumerate(lines):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", "//", "*", "/*", "--", "rem ")):
+                continue
+            for check in spec["checks"]:
+                if check["rx"].search(line):
+                    items.append({
+                        "line": first_line + offset,
+                        "title": check["title"],
+                        "severity": check["severity"],
+                        "why": check["why"],
+                        "fix": check["fix"],
+                        "cwe": check["cwe"],
+                        "old": stripped[:500],
+                    })
+                    break  # one finding per line per category keeps reports clean
+    return items
+
+
+def review_file(rel_path: str, text: str, first_line: int, categories: list[str]) -> list[dict]:
+    """Run several categories plus file-level checks over a whole file."""
+    items: list[dict] = []
+    seen: set[tuple[int, str]] = set()
+    for category in categories:
+        for item in review(rel_path, text, first_line, category):
+            key = (item["line"], item["title"])
+            if key not in seen:
+                seen.add(key)
+                item["category"] = category
+                items.append(item)
+    for item in file_level_findings(rel_path, text, first_line):
+        key = (item["line"], item["title"])
+        if key not in seen:
+            seen.add(key)
+            item["category"] = "file-level"
+            items.append(item)
+    return items
+
+
+def category_title(key: str) -> str:
+    spec = CATEGORIES.get(key)
+    return spec["title"] if spec else "Deep analysis"
+
+
+def category_keys() -> list[str]:
+    return list(_ALL_KEYS)

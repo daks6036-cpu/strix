@@ -649,6 +649,53 @@ def finding(title, severity, *, description, remediation, cwe=None, file=None,
 # ------------------------------------------------------------------ rule scan
 
 
+def lens_scan(files: list[Path], root: Path) -> list[dict]:
+    """Run the specialist lens checks (injection, XSS, secrets, cloud, ...) on
+    every file. This is the same engine the swarm agents use, so a plain scan
+    finds what actually gets applications hacked, not only the simple rules."""
+    try:
+        import vuln_lenses
+    except Exception as exc:  # noqa: BLE001
+        log(f"  lens engine unavailable: {exc}")
+        return []
+    found: list[dict] = []
+    for path in files:
+        if len(found) >= MAX_FINDINGS:
+            log("  the finding limit is reached, so the lens scan stops here")
+            break
+        text = read_text(path)
+        if not text:
+            continue
+        rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
+        try:
+            cats = vuln_lenses.categories_for_file(rel, text)
+            items = vuln_lenses.review_file(rel, text, 1, cats)
+        except Exception as exc:  # noqa: BLE001
+            log(f"  lens scan failed on {rel}: {exc}")
+            continue
+        lines = text.splitlines()
+        for item in items:
+            line_no = int(item.get("line") or 1)
+            snippet = lines[line_no - 1].strip()[:220] if 1 <= line_no <= len(lines) else ""
+            found.append(
+                finding(
+                    item["title"],
+                    item["severity"],
+                    description=item["why"],
+                    remediation=item["fix"],
+                    cwe=item.get("cwe") or None,
+                    file=rel,
+                    line=line_no,
+                    snippet=snippet,
+                    analysis=f"Lens `{item.get('category', 'lens')}` matched this line in `{rel}`.",
+                    evidence=f"`{snippet}`",
+                    source="lens",
+                    cvss={"critical": 9.1, "high": 7.5, "medium": 5.3, "low": 3.1}.get(item["severity"]),
+                )
+            )
+    return found
+
+
 def rule_scan(files: list[Path], root: Path) -> list[dict]:
     found: list[dict] = []
     for path in files:
@@ -1277,6 +1324,21 @@ def main() -> int:
             log("nothing to scan: the folder holds no readable source files")
         reports.extend(rule_scan(files, root))
         log(f"rule scan finished with {len(reports)} finding(s)")
+        seen_keys = {
+            (loc.get("file"), loc.get("start_line"), report.get("cwe"))
+            for report in reports
+            for loc in (report.get("code_locations") or [{}])
+        }
+        lens_found = 0
+        for item in lens_scan(files, root):
+            loc = (item.get("code_locations") or [{}])[0]
+            key = (loc.get("file"), loc.get("start_line"), item.get("cwe"))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            reports.append(item)
+            lens_found += 1
+        log(f"lens scan added {lens_found} finding(s)")
         publish(run_dir, reports)
         rule_reports = list(reports)
 

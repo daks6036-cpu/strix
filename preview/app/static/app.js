@@ -982,15 +982,15 @@ function renderCombo() {
     }
   }
   const sub = $("#comb-swarm-sub");
-  if (sub) sub.textContent = S.plan ? `${S.plan.auto_size} workers auto` : "auto-sized workers";
+  if (sub) sub.textContent = S.plan ? `${S.plan.auto_size} agents dispatched` : "whole roster, lens by lens";
   const roster = (S.swarm && S.swarm.roster) || S.roster || [];
   const count = (S.swarm && S.swarm.roster_count) || roster.length;
   const line = $("#roster-line");
   if (line && count) {
-    const hasCode = S.plan && S.plan.files;
-    const subs = S.subagents || 0;
-    line.textContent = `${count} named specialist agents${subs ? ` and ${subs} named subagents` : ""} are in the roster. ` +
-      (hasCode ? `Auto picks ${S.plan.auto_size} real worker threads for this code.` : "Worker threads are sized from your code.");
+    const subs = (S.swarm && S.swarm.subagent_count) || S.subagents || 0;
+    line.textContent = `${count} named specialist agents and ${subs} named subagents are in the roster. ` +
+      "Every file part is reviewed lens by lens: each task goes to a specialist whose lens matches it, " +
+      "and that agent's subagents add their own focus checks. No API key is needed.";
   }
 }
 
@@ -1024,15 +1024,24 @@ function renderSwarm() {
   const tasks = data.tasks || {};
   const state = run.status || "idle";
   const live = data.agents_live || 0;
+  const floor = data.floor || {};
+  const counts = floor.counts || {};
+  const progress = floor.progress || { done: tasks.done || 0, total: 0, percent: 0 };
+  const rosterCount = data.roster_count || 0;
+  const subCount = data.subagent_count || 0;
   stats.innerHTML = `
-    <div class="stat"><b>${live}</b><small>agents live</small></div>
-    <div class="stat"><b>${tasks.done || 0}</b><small>tasks done</small></div>
-    <div class="stat"><b>${(tasks.new || 0) + (tasks.running || 0)}</b><small>in queue</small></div>
+    <div class="stat"><b>${counts.working || live}</b><small>agents working</small></div>
+    <div class="stat"><b>${counts.done || 0}</b><small>agents done</small></div>
+    <div class="stat"><b>${rosterCount}</b><small>specialists in roster</small></div>
+    <div class="stat"><b>${subCount}</b><small>subagents</small></div>
     <div class="stat"><b>${(data.findings || []).length}</b><small>findings</small></div>
     <div class="stat"><b>${data.patched || 0}</b><small>fixes applied</small></div>
-    <div class="stat"><b>${data.verified || 0}</b><small>verified</small></div>
+    <div class="progress-line">
+      <div class="progress-track"><i style="width:${progress.percent}%"></i></div>
+      <span>${progress.done} / ${progress.total} review tasks · ${progress.percent}%</span>
+    </div>
     <p class="swarm-state ${esc(state)}">${
-      state === "running" ? "The combined swarm is running."
+      state === "running" ? "The combined swarm is running — every task is worked by a specialist whose lens matches it."
         : state === "starting" ? "The combined swarm is starting."
         : state === "error" ? "The swarm stopped with an error."
         : state === "stopped" ? "The swarm is stopped."
@@ -1040,17 +1049,23 @@ function renderSwarm() {
     }${live ? ` ${live} agent(s) live.` : ""}${run.mcp_name ? ` MCP: ${esc(run.mcp_name)}.` : ""}${run.model ? ` Model: ${esc(run.model)}.` : ""}</p>
     ${run.note && state !== "running" ? `<p class="swarm-note-line">${esc(run.note)}</p>` : ""}`;
 
-  agents.innerHTML = (data.agents || []).length
-    ? data.agents.map((agent) => {
-        const on = Date.now() / 1000 - (agent.heartbeat || 0) < 60 && agent.status !== "stopped";
-        return `<div class="agent-row">
-          <span class="agent-dot ${on ? "live" : "off"}"></span>
-          <b>Agent ${agent.n}${agent.role ? ` · ${esc(agent.role)}` : ""}</b>
-          <span class="agent-task">${esc(agent.task || agent.status)}</span>
-          <span class="agent-count">${agent.files} files · ${agent.findings} found · ${agent.patches} fixed</span>
-        </div>`;
-      }).join("")
-    : '<p class="empty">Start a combined pass. Auto picks how many agents your code needs.</p>';
+  const floorAgents = floor.agents || [];
+  const worked = floorAgents.filter((a) => a.status === "working" || a.status === "done");
+  const rest = floorAgents.filter((a) => a.status !== "working" && a.status !== "done");
+  const chip = (a) => `
+    <div class="floor-agent ${esc(a.status)}">
+      <span class="agent-dot ${a.status === "working" ? "live" : a.status === "done" ? "done" : "off"}"></span>
+      <div class="floor-txt">
+        <b>${esc(a.name || "Agent " + a.n)}</b>
+        <small>${a.status === "working" ? esc(a.task || "working…") : a.status === "done" ? `${a.findings || 0} finding(s)` : "waiting"}</small>
+      </div>
+      ${a.findings ? `<span class="floor-count">${a.findings}</span>` : ""}
+    </div>`;
+  agents.innerHTML = floorAgents.length
+    ? `<div class="floor-note">${counts.working || 0} working · ${counts.done || 0} done · ${counts.ready || 0} of ${counts.total || rosterCount} waiting — each specialist runs its own lens checks, and its subagents add their own focus.</div>
+       <div class="floor-grid">${worked.slice(0, 60).map(chip).join("")}</div>
+       ${rest.length ? `<details class="floor-rest"><summary>${rest.length} more agent(s) ready</summary><div class="floor-grid">${rest.slice(0, 120).map(chip).join("")}</div></details>` : ""}`
+    : '<p class="empty">Start a combined pass. The whole roster — every specialist and subagent — works your code.</p>';
 
   const statusLabel = (s, hasFix) => ({
     found: hasFix ? "waiting for your yes" : "needs a person",
@@ -1061,12 +1076,17 @@ function renderSwarm() {
   findings.innerHTML = list.length ? list.slice(0, 120).map((item) => {
     const sev = String(item.severity || "info").toLowerCase();
     const fixable = findingFixable(item);
-    const src = item.source && item.source !== "agent" ? item.source : "AI agent";
+    let src = item.source && item.source !== "agent" ? item.source : "AI agent";
+    if (src === "keyless") src = "keyless agent";
+    else if (src === "lens") src = "lens engine";
+    else if (src.startsWith("subagent:")) src = src.slice(9) + " (subagent)";
+    const who = item.agent_name ? `${item.agent_name} found this` : "";
     return `<div class="swarm-finding sev-${esc(sev)} ${esc(item.status || "")}">
       <div class="finding-top">
         <span class="sev ${esc(sev)}">${esc(sev)}</span>
         <b>${esc(item.title || "Finding")}</b>
         <span class="src-badge">${esc(src)}</span>
+        ${who ? `<span class="src-badge agent-badge">${esc(who)}</span>` : ""}
       </div>
       <small>${esc(item.path)}:${esc(item.line || "?")} · ${esc(statusLabel(item.status, !!(item.fix && String(item.fix).trim())))}</small>
       ${item.why ? `<p>${esc(item.why)}</p>` : ""}

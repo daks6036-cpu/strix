@@ -1414,6 +1414,60 @@ def _subagent_count() -> int:
         return 0
 
 
+def _agent_floor(state: dict) -> dict:
+    """The live agent floor: who is working, who finished, and the progress.
+
+    The swarm registers every roster agent with its own row, so this returns
+    the real state of the whole 478-agent roster for the UI, plus each
+    finding's agent name so every result is attributed.
+    """
+    agents = list(state.get("agents") or [])
+    now = time.time()
+    order = {"working": 0, "reading": 0, "starting": 1, "done": 2, "ready": 3, "idle": 4, "stopped": 5}
+    counts = {"total": len(agents), "working": 0, "done": 0, "ready": 0, "stopped": 0}
+    for agent in agents:
+        status = str(agent.get("status") or "ready")
+        beat = float(agent.get("heartbeat") or 0)
+        live = beat and now - beat < 90 and status not in {"stopped"}
+        if live and status in {"working", "reading", "starting", "idle"}:
+            counts["working"] += 1
+            agent["status"] = "working"
+        elif status == "done" or int(agent.get("findings") or 0) > 0:
+            counts["done"] += 1
+        elif status == "stopped":
+            counts["stopped"] += 1
+        else:
+            counts["ready"] += 1
+    agents.sort(key=lambda a: (
+        order.get(str(a.get("status") or "ready"), 3),
+        -int(a.get("findings") or 0),
+        int(a.get("n") or 0),
+    ))
+    names = {a.get("id"): a.get("role") for a in agents}
+    for finding in state.get("findings") or []:
+        finding["agent_name"] = names.get(finding.get("agent")) or ""
+    tasks = state.get("tasks") or {}
+    total_tasks = sum(int(tasks.get(k) or 0) for k in ("new", "running", "done", "error"))
+    done_tasks = int(tasks.get("done") or 0)
+    return {
+        "counts": counts,
+        "agents": [
+            {
+                "id": a.get("id"), "n": a.get("n"), "name": a.get("role"),
+                "status": a.get("status"), "task": a.get("task"),
+                "files": a.get("files"), "findings": a.get("findings"),
+                "patches": a.get("patches"),
+            }
+            for a in agents[:180]
+        ],
+        "progress": {
+            "done": done_tasks,
+            "total": total_tasks,
+            "percent": round(100 * done_tasks / total_tasks) if total_tasks else 0,
+        },
+    }
+
+
 def max_swarms_per_owner() -> int:
     try:
         return max(1, min(50, int(env_value("MAX_SWARMS") or 3)))
@@ -1471,7 +1525,9 @@ def _project_shape(chat_id: str) -> dict:
             lname = path.name.lower()
             if lname in GENERATED_FILES or lname.endswith(GENERATED_SUFFIX):
                 continue
-            if path.suffix.lower() not in TEXT_EXT:
+            named = (lname.startswith("dockerfile") or lname.startswith("docker-compose")
+                     or lname in {"makefile", "procfile", "vagrantfile", "jenkinsfile", "gemfile", "rakefile"})
+            if path.suffix.lower() not in TEXT_EXT and not named:
                 continue
             try:
                 size = path.stat().st_size
@@ -1481,24 +1537,27 @@ def _project_shape(chat_id: str) -> dict:
             total += size
             chunks += max(1, (size + 11_999) // 12_000)
     cap = swarm_cap()
+    # Keyless lens work is cheap per agent, so the roster is dispatched wide:
+    # every file part gets deep analysis plus one task per security category,
+    # and each task is worked by a different specialist agent.
     if chunks <= 2:
-        size_pick = 2
+        size_pick = 12
     elif chunks <= 8:
-        size_pick = 4
-    elif chunks <= 24:
-        size_pick = 6
-    elif chunks <= 60:
-        size_pick = 10
-    elif chunks <= 120:
         size_pick = 16
-    elif chunks <= 300:
+    elif chunks <= 24:
         size_pick = 24
-    elif chunks <= 600:
+    elif chunks <= 60:
         size_pick = 32
+    elif chunks <= 120:
+        size_pick = 48
+    elif chunks <= 300:
+        size_pick = 64
+    elif chunks <= 600:
+        size_pick = 80
     elif chunks <= 1200:
-        size_pick = 40
+        size_pick = 96
     elif chunks <= 2500:
-        size_pick = 56
+        size_pick = 112
     else:
         size_pick = cap
     size_pick = max(1, min(cap, size_pick))
@@ -1506,8 +1565,11 @@ def _project_shape(chat_id: str) -> dict:
         "files": files, "bytes": total, "chunks": chunks,
         "auto_size": size_pick, "cap": cap,
         "explain": (
-            f"Auto picked {size_pick} agent(s): the code has {files} text file(s), "
-            f"{total // 1024} KB, about {chunks} review part(s). This machine runs up to {cap} at once."
+            f"Auto dispatched {size_pick} agent(s) of the {_roster_count()}-strong roster "
+            f"(+ {_subagent_count()} subagents): the code has {files} text file(s), "
+            f"{total // 1024} KB, about {chunks} review part(s). Each part gets deep analysis "
+            f"and one task per security lens, every task worked by a specialist whose lens "
+            f"matches it. This machine runs up to {cap} at once."
         ),
     }
 
@@ -2016,8 +2078,18 @@ def autopilot_loop() -> None:
                         )
                         print(f"[autopilot] {chat_id}: {result.get('error')}", flush=True)
                 elif row["last_status"] in {"started", "running"} and not alive:
-                    # The worker died between passes. Start the next pass now.
-                    store.autopilot_reschedule(chat_id, now)
+                    # The worker exited between checks. A finished pass is
+                    # normal — wait the full interval before the next one. Only
+                    # a worker that actually died gets restarted straight away.
+                    run_status = str((store.swarm_state(chat_id).get("run") or {}).get("status") or "")
+                    if run_status == "done":
+                        store.autopilot_mark(
+                            chat_id, "waiting for the next pass", now + interval * 60,
+                        )
+                        print(f"[autopilot] {chat_id}: pass done, next in {interval} min", flush=True)
+                    else:
+                        store.autopilot_reschedule(chat_id, now)
+                        print(f"[autopilot] {chat_id}: worker died, restarting", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[autopilot] loop error: {exc}", flush=True)
         AUTOPILOT_WAKE.wait(10.0)
@@ -3166,8 +3238,10 @@ class Handler(BaseHTTPRequestHandler):
                 state["combined"] = bool((state.get("run") or {}).get("combined"))
                 state["roster"] = _roster()
                 state["roster_count"] = _roster_count()
+                state["subagent_count"] = _subagent_count()
                 state["skills"] = SKILLS
                 state["solvers"] = _solvers(self._uid())
+                state["floor"] = _agent_floor(state)
                 self._json(HTTPStatus.OK, state)
                 return
             if path == "/api/preflight":
