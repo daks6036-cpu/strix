@@ -1,0 +1,128 @@
+/* Smartoai.code — colour themes.
+   The whole interface is drawn from a handful of base tokens (paper, ink,
+   card, rail, rgb, on-ink, the severity ramp and the invert-band set).
+   Each block below re-tunes those tokens, so the same editorial layout can
+   move from the black-and-white Ink theme to any of the themes here.
+   Lines, washes and shadows derive from --rgb and --on-ink-rgb wherever
+   they can, which keeps every theme coherent by construction.
+
+   Themes: Ink (the default, defined in each page's own stylesheet),
+   Carbon, Paper, Grove, Ember, Midnight. */
+
+/* ----------------------------------------------------------------- Carbon */
+/* Dark monochrome — the editorial system inverted. */
+
+html[data-theme="carbon"] {
+  color-scheme: dark;
+  --paper: #111110; --card: #191917; --card-2: #21211e;
+  --paper-2: #191917;
+  --rail: #151513; --rail-2: #24241f;
+  --ink: #f1f1ec; --ink-2: #d3d3cc; --muted: #9b9b93; --dim: #80807a;
+  --rgb: 241, 241, 236;
+  --on-ink: #111110; --on-ink-rgb: 17, 17, 16;
+  --hover-wash: rgba(255, 255, 255, 0.07);
+  --wash-soft: rgba(255, 255, 255, 0.05);
+  --bar-wash: rgba(17, 17, 16, 0.84);
+  --veil: rgba(17, 17, 16, 0.85);
+  --sev-1-bg: #f1f1ec; --sev-1-fg: #111110;
+  --sev-2-bg: #b9b9b2; --sev-2-fg: #111110;
+  --sev-3-bg: #6f6f69; --sev-3-fg: #f1f1ec;
+  --bar-1: #f1f1ec; --bar-2: #b9b9b2; --bar-3: #6f6f69; --bar-4: #43433e; --bar-5: #2b2b27;
+  --shadow-1: 3px 3px 0 rgba(241, 241, 236, 0.18);
+  --shadow-2: 6px 6px 0 rgba(241, 241, 236, 0.18);
+  --shadow-3: 10px 10px 0 rgba(241, 241, 236, 0.18);
+  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --inv-dim: #6f6f69; --inv-lede: #43433e; --inv-code-bg: #e2e2db; --inv-code-line: #b9b9b2;
+}
+
+/* ------------------------------------------------------------------ Paper */
+/* Warm cream stock with sepia ink — the field manual. */
+
+html[data-theme="paper"] {
+  color-scheme: light;
+  --paper: #f2ecdf; --card: #faf6ec; --card-2: #eae2d1;
+  --paper-2: #eae2d1;
+  --rail: #ece5d5; --rail-2: #e2d9c5;
+  --ink: #2b2118; --ink-2: #4a3c2e; --muted: #6f6151; --dim: #94856f;
+  --rgb: 43, 33, 24;
+  --on-ink: #f7f2e7; --on-ink-rgb: 247, 242, 231;
+  --hover-wash: rgba(255, 252, 244, 0.75);
+  --wash-soft: rgba(255, 252, 244, 0.55);
+  --bar-wash: rgba(250, 246, 236, 0.84);
+  --veil: rgba(242, 236, 223, 0.85);
+  --sev-1-bg: #2b2118; --sev-1-fg: #f7f2e7;
+  --sev-2-bg: #5c4c3d; --sev-2-fg: #f7f2e7;
+  --sev-3-bg: #b3a48c; --sev-3-fg: #2b2118;
+  --bar-1: #2b2118; --bar-2: #5c4c3d; --bar-3: #b3a48c; --bar-4: #d8ccb4; --bar-5: #e9e0cd;
+  --inv-dim: #a3907e; --inv-lede: #d6c9b8; --inv-code-bg: #4a3c2e; --inv-code-line: #6f6151;
+}
+
+/* ------------------------------------------------------------------ Grove */
+/* Deep green ink on pale green paper — the surveyor's notebook. */
+
+html[data-theme="grove"] {
+  color-scheme: light;
+  --paper: #edf1e8; --card: #f8faf5; --card-2: #e3eadb;
+  --paper-2: #e3eadb;
+  --rail: #e6ecdf; --rail-2: #dbe4d1;
+  --ink: #1e3d2a; --ink-2: #35543f; --muted: #5d7263; --dim: #86987f;
+  --rgb: 30, 61, 42;
+  --on-ink: #f2f7ee; --on-ink-rgb: 242, 247, 238;
+  --hover-wash: rgba(255, 255, 255, 0.7);
+  --wash-soft: rgba(255, 255, 255, 0.55);
+  --bar-wash: rgba(248, 250, 245, 0.84);
+  --veil: rgba(237, 241, 232, 0.85);
+  --sev-1-bg: #1e3d2a; --sev-1-fg: #f2f7ee;
+  --sev-2-bg: #47684f; --sev-2-fg: #f2f7ee;
+  --sev-3-bg: #9fb099; --sev-3-fg: #1e3d2a;
+  --bar-1: #1e3d2a; --bar-2: #47684f; --bar-3: #9fb099; --bar-4: #c8d4c0; --bar-5: #dde6d6;
+  --inv-dim: #9fb099; --inv-lede: #c8d4c0; --inv-code-bg: #35543f; --inv-code-line: #5d7263;
+}
+
+/* ------------------------------------------------------------------ Ember */
+/* Rust-red letterpress ink on warm paper. */
+
+html[data-theme="ember"] {
+  color-scheme: light;
+  --paper: #f6efe6; --card: #fdf8f1; --card-2: #efe5d8;
+  --paper-2: #efe5d8;
+  --rail: #f0e8dc; --rail-2: #e7dbcb;
+  --ink: #7c2d12; --ink-2: #5f2410; --muted: #8a5f4c; --dim: #ab8570;
+  --rgb: 124, 45, 18;
+  --on-ink: #fbf3ea; --on-ink-rgb: 251, 243, 234;
+  --hover-wash: rgba(255, 253, 249, 0.75);
+  --wash-soft: rgba(255, 253, 249, 0.55);
+  --bar-wash: rgba(253, 248, 241, 0.84);
+  --veil: rgba(246, 239, 230, 0.85);
+  --sev-1-bg: #7c2d12; --sev-1-fg: #fbf3ea;
+  --sev-2-bg: #a44f2a; --sev-2-fg: #fbf3ea;
+  --sev-3-bg: #cfa88e; --sev-3-fg: #3a1505;
+  --bar-1: #7c2d12; --bar-2: #a44f2a; --bar-3: #cfa88e; --bar-4: #e6cdb9; --bar-5: #f0e2d3;
+  --inv-dim: #cfa88e; --inv-lede: #e6cdb9; --inv-code-bg: #5f2410; --inv-code-line: #8a5f4c;
+}
+
+/* --------------------------------------------------------------- Midnight */
+/* Dark navy — the night shift, drawn in blue ink. */
+
+html[data-theme="midnight"] {
+  color-scheme: dark;
+  --paper: #0e141d; --card: #16202c; --card-2: #1d2836;
+  --paper-2: #16202c;
+  --rail: #121a25; --rail-2: #1f2b3a;
+  --ink: #e8edf5; --ink-2: #c2cddc; --muted: #8b99ad; --dim: #6e7d92;
+  --rgb: 232, 237, 245;
+  --on-ink: #0e141d; --on-ink-rgb: 14, 20, 29;
+  --hover-wash: rgba(255, 255, 255, 0.07);
+  --wash-soft: rgba(255, 255, 255, 0.05);
+  --bar-wash: rgba(14, 20, 29, 0.84);
+  --veil: rgba(14, 20, 29, 0.85);
+  --sev-1-bg: #e8edf5; --sev-1-fg: #0e141d;
+  --sev-2-bg: #aab6c8; --sev-2-fg: #0e141d;
+  --sev-3-bg: #5d6c80; --sev-3-fg: #e8edf5;
+  --bar-1: #e8edf5; --bar-2: #aab6c8; --bar-3: #5d6c80; --bar-4: #3a4657; --bar-5: #28323f;
+  --shadow-1: 3px 3px 0 rgba(232, 237, 245, 0.16);
+  --shadow-2: 6px 6px 0 rgba(232, 237, 245, 0.16);
+  --shadow-3: 10px 10px 0 rgba(232, 237, 245, 0.16);
+  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --inv-dim: #5d6c80; --inv-lede: #3a4657; --inv-code-bg: #dde4ee; --inv-code-line: #aab6c8;
+}

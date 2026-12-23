@@ -35,6 +35,76 @@ const S = {
 };
 
 const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
+
+/* ------------------------------------------------------------------ theme */
+/* One design, several inks. The palette lives in themes.css; this only
+   swaps html[data-theme] and remembers the choice. */
+
+const THEMES = [
+  { id: "ink",      name: "Ink",      paper: "#f6f6f3", ink: "#161616" },
+  { id: "carbon",   name: "Carbon",   paper: "#111110", ink: "#f1f1ec" },
+  { id: "paper",    name: "Paper",    paper: "#f2ecdf", ink: "#2b2118" },
+  { id: "grove",    name: "Grove",    paper: "#edf1e8", ink: "#1e3d2a" },
+  { id: "ember",    name: "Ember",    paper: "#f6efe6", ink: "#7c2d12" },
+  { id: "midnight", name: "Midnight", paper: "#0e141d", ink: "#e8edf5" },
+];
+const THEME_KEY = "smartoai.theme";
+
+function themeCurrent() {
+  let id = "ink";
+  try { id = localStorage.getItem(THEME_KEY) || "ink"; } catch (error) { id = "ink"; }
+  return THEMES.some((t) => t.id === id) ? id : "ink";
+}
+
+function themeApply(id) {
+  const theme = THEMES.find((t) => t.id === id) || THEMES[0];
+  document.documentElement.dataset.theme = theme.id;
+  try { localStorage.setItem(THEME_KEY, theme.id); } catch (error) { /* private mode */ }
+  const meta = $("#meta-theme-color");
+  if (meta) meta.setAttribute("content", theme.paper);
+  const name = $("#theme-name");
+  if (name) name.textContent = theme.name;
+  const swatch = $("#theme-swatch");
+  if (swatch) {
+    swatch.style.setProperty("--dot-paper", theme.paper);
+    swatch.style.setProperty("--dot-ink", theme.ink);
+  }
+  renderThemeDots();
+  renderThemeMenu();
+}
+
+function themeDotStyle(theme) {
+  return `--dot-paper:${theme.paper};--dot-ink:${theme.ink}`;
+}
+
+function renderThemeDots() {
+  const box = $("#theme-dots");
+  if (!box) return;
+  const current = themeCurrent();
+  box.innerHTML = THEMES.map((t) =>
+    `<button type="button" class="theme-dot" role="radio" data-theme="${t.id}"`
+    + ` aria-checked="${t.id === current}" title="${t.name}" aria-label="Theme: ${t.name}"`
+    + ` style="${themeDotStyle(t)}"></button>`).join("");
+}
+
+function renderThemeMenu() {
+  const menu = $("#theme-menu");
+  if (!menu) return;
+  const current = themeCurrent();
+  menu.innerHTML = `<span class="side-label">Colour theme</span>` + THEMES.map((t) =>
+    `<button type="button" class="theme-opt" role="menuitemradio" data-theme="${t.id}"`
+    + ` aria-checked="${t.id === current}">`
+    + `<span class="t-swatch" style="${themeDotStyle(t)}"></span>${t.name}`
+    + `<span class="t-check">${t.id === current ? "current" : ""}</span></button>`).join("");
+}
+
+function setThemeMenu(open) {
+  const menu = $("#theme-menu");
+  const btn = $("#btn-theme");
+  if (!menu || !btn) return;
+  menu.hidden = !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+}
 const API_ORIGIN = window.location.origin;
 
 /* ------------------------------------------------------------------- utils */
@@ -2053,6 +2123,27 @@ function wire() {
   $("#btn-settings").addEventListener("click", openDrawer);
   $("#provider-pill").addEventListener("click", openDrawer);
 
+  // Theme: dots in the sidebar, menu in the top bar
+  themeApply(themeCurrent());
+  $("#btn-theme").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const menu = $("#theme-menu");
+    setThemeMenu(menu ? menu.hidden : false);
+  });
+  $("#theme-dots").addEventListener("click", (event) => {
+    const dot = event.target.closest(".theme-dot");
+    if (dot) themeApply(dot.dataset.theme);
+  });
+  $("#theme-menu").addEventListener("click", (event) => {
+    const opt = event.target.closest(".theme-opt");
+    if (!opt) return;
+    themeApply(opt.dataset.theme);
+    setThemeMenu(false);
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#theme-wrap")) setThemeMenu(false);
+  });
+
   // Security
   $("#security-close").addEventListener("click", closeSecurity);
   $("#twofa-setup-btn").addEventListener("click", startTwofa);
@@ -2229,6 +2320,7 @@ function wire() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       setAddMenu(false);
+      setThemeMenu(false);
       closeDrawer(); closeSwarm(); closeMcp(); closeTokens(); closeSecurity(); closeMobileSidebar();
       const ob = $("#onboard");
       if (ob && !ob.hidden) closeOnboard();

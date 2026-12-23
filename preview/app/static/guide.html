@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code guide — add any agent, wrapper URL or MCP plugin</title>
 <meta name="description" content="How to add Claude Code, Codex, any command line agent, a URL wrapper or a custom MCP plugin to Smartoai.code." />
-<meta name="color-scheme" content="light" />
+<meta name="color-scheme" content="light dark" />
+<script src="/theme-boot.js"></script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23f6f6f3'/><rect x='0.75' y='0.75' width='30.5' height='30.5' rx='6.5' fill='none' stroke='%23161616' stroke-width='1.5'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%23161616' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%23161616' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
 <style>
   :root {
+    color-scheme: light;
     --paper: #f6f6f3; --card: #ffffff; --card-2: #efefea;
-    --ink: #161616; --muted: #65655f; --dim: #8d8d86;
-    --line: rgba(22, 22, 22, 0.13); --line-2: rgba(22, 22, 22, 0.34);
+    --ink: #161616; --ink-2: #3c3c3c; --muted: #65655f; --dim: #8d8d86;
+    --rgb: 22, 22, 22; --on-ink: #ffffff;
+    --line: rgba(var(--rgb), 0.13); --line-2: rgba(var(--rgb), 0.34);
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -79,8 +82,23 @@
     color: var(--dim); font-size: 13px; border-top: 1px solid var(--line);
   }
   footer a { margin-right: 12px; }
-  ::selection { background: var(--ink); color: #fff; }
+  ::selection { background: var(--ink); color: var(--on-ink); }
+  .theme-dots { display: inline-flex; gap: 7px; vertical-align: middle; margin-left: 8px; }
+  .theme-dot {
+    width: 15px; height: 15px; border-radius: 50%; padding: 0; flex: none;
+    background: var(--dot-paper, #f6f6f3);
+    border: 2px solid var(--dot-ink, #161616);
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+  .theme-dot:hover { transform: scale(1.18); }
+  .theme-dot[aria-checked="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+  .foot-theme-label {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--muted);
+  }
 </style>
+<link rel="stylesheet" href="/themes.css" />
 </head>
 <body>
 <header class="nav">
@@ -281,6 +299,8 @@ python3 agent_wrapper.py \
 <footer>
   <p>Open source under the Apache-2.0 license, built on an open-source foundation. Test only systems you are allowed to test.</p>
   <p><a href="/">Home</a><a href="/app">Open the app</a><a href="/guide">Guide</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></p>
+  <p><span class="foot-theme-label">Theme</span> <span class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></span></p>
 </footer>
+<script src="/landing.js"></script>
 </body>
 </html>

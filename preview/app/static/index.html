@@ -4,8 +4,11 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — AI white hat</title>
-<meta name="color-scheme" content="light" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#f6f6f3" id="meta-theme-color" />
+<script src="/theme-boot.js"></script>
 <link rel="stylesheet" href="/styles.css" />
+<link rel="stylesheet" href="/themes.css" />
 <link rel="preload" as="script" href="/app.js" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23f6f6f3'/><rect x='0.75' y='0.75' width='30.5' height='30.5' rx='6.5' fill='none' stroke='%23161616' stroke-width='1.5'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%23161616' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%23161616' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
 </head>
@@ -87,6 +90,11 @@
         </div>
       </div>
 
+      <div class="theme-row">
+        <span class="side-label">Theme</span>
+        <div class="theme-dots" id="theme-dots" role="radiogroup" aria-label="Colour theme"></div>
+      </div>
+
       <div class="acct-card">
         <span class="acct-av" id="acct-av" aria-hidden="true">◎</span>
         <div class="acct-txt">
@@ -114,6 +122,12 @@
         <button type="button" class="vtab" data-view="preview" id="tab-preview" role="tab">Preview</button>
       </div>
       <div class="top-actions">
+        <div class="theme-wrap" id="theme-wrap">
+          <button type="button" class="ghost theme-btn" id="btn-theme" title="Colour theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu">
+            <span class="t-swatch" id="theme-swatch" aria-hidden="true"></span><span id="theme-name">Ink</span>
+          </button>
+          <div class="theme-menu" id="theme-menu" role="menu" aria-label="Colour theme" hidden></div>
+        </div>
         <button type="button" class="ghost" id="btn-mcp" title="MCP servers and agent wrappers">MCP</button>
         <button type="button" class="swarm-btn" id="btn-swarm" title="Run the combined agent swarm">Swarm</button>
         <button type="button" class="ghost" id="btn-settings">AI key</button>
@@ -389,9 +403,9 @@
     <p class="form-note" id="swarm-note"></p>
 
     <div class="auto-box" id="auto-box">
-      <label class="auto-toggle">
-        <input type="checkbox" id="auto-on" />
-        <span><b>Autopilot — keep scanning 24/7</b>
+      <label class="auto-head" for="auto-on">
+        <span class="auto-switch"><input type="checkbox" id="auto-on" /><i aria-hidden="true"></i></span>
+        <span class="auto-txt"><b>Autopilot — keep scanning 24/7</b>
           <small>The server starts a fresh combined pass on a timer. It keeps going when you close the page or sign out. The app server must stay running. Stop swarm pauses autopilot.</small></span>
       </label>
       <div class="form-row auto-row">

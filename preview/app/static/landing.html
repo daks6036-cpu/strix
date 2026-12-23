@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="color-scheme" content="light" />
+<meta name="color-scheme" content="light dark" />
+<script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — autonomous security agents that find every hole and hand you the fix</title>
 <meta name="description" content="Hundreds of autonomous cybersecurity agents scan your code around the clock. No API key. Upload a zip, get every vulnerability and a master prompt that fixes them all." />
 <link rel="stylesheet" href="/landing.css" />
+<link rel="stylesheet" href="/themes.css" />
 <link rel="icon" href="/mascot-owlgard.svg" type="image/svg+xml" />
 </head>
 <body>
@@ -22,6 +24,7 @@
       <a href="#foundation">Foundation</a>
     </nav>
     <div class="nav-cta">
+      <div class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></div>
       <a class="btn btn-solid" href="/app">Get Started</a>
     </div>
   </div>
@@ -61,7 +64,7 @@
 <span class="t-warn">!</span> HIGH      command injection
              <span class="t-dim">jobs/runner.py:12</span>
 <span class="t-dim">→</span> master fix prompt written
-<span class="t-ok">✓</span> 37 findings · 37 fixes queued</pre>
+<span class="t-ok">✓</span> 37 findings · 37 fixes queued<span class="t-cursor"></span></pre>
         </div>
       </figure>
     </div>
@@ -229,6 +232,10 @@
       <a href="/license">License</a>
       <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
     </nav>
+    <div class="foot-theme">
+      <span>Theme</span>
+      <div class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></div>
+    </div>
     <p class="foot-fine">
       Built on the foundation of Strix (Apache-2.0). Test only systems you are
       allowed to test. <span id="foot-year"></span>
