@@ -68,41 +68,10 @@ _READY = False
 
 
 def ensure_seed() -> None:
-    """Keep the starter workspace loaded on a fresh store.
+    """Retired. The seeded starter workspace was removed by request; a fresh
+    store now starts empty and only real, account-owned work appears."""
+    return None
 
-    The app ships seeded: a chat with an uploaded file, its scan findings and
-    its swarm state (see ``seed/``). When the data directory starts empty the
-    seed is copied back in, so the workspace is never bare. A ``.seeded``
-    marker records that this store has already been seeded (or already held
-    work), so deletions made inside the app are never undone later.
-    """
-    data = runtime_data_dir(APP_DIR)
-    marker = data / ".seeded"
-    if marker.exists():
-        return
-    chats = data / "chats"
-    has_work = chats.is_dir() and any(chats.glob("*.json"))
-    try:
-        data.mkdir(parents=True, exist_ok=True)
-        if has_work:
-            # The store already holds a loaded file and chat. Never touch it.
-            marker.write_text("existing\n")
-            return
-        seed_chats = SEED_DIR / "chats"
-        if not seed_chats.is_dir():
-            return
-        for name in ("chats", "sources", "swarm"):
-            src = SEED_DIR / name
-            if src.is_dir():
-                shutil.copytree(src, data / name, dirs_exist_ok=True)
-        snapshot = SEED_DIR / "smartoai.db.snapshot"
-        if snapshot.is_file():
-            for suffix in ("", "-wal", "-shm"):
-                Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
-            shutil.copy2(snapshot, DB_PATH)
-        marker.write_text("seeded\n")
-    except OSError:
-        pass
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS visitors (

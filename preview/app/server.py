@@ -56,6 +56,7 @@ import report as report_engine  # noqa: E402
 import cloud  # noqa: E402
 import connectors  # noqa: E402
 import leakguard  # noqa: E402
+import supabase_backend  # noqa: E402
 import store  # noqa: E402
 import twofa  # noqa: E402
 ROOT = APP_DIR.parent.parent
@@ -325,6 +326,11 @@ def save_chat(chat: dict) -> None:
     chat["updated_at"] = time.time()
     _write_json(chat_path(chat["id"]), chat)
     _CHAT_SUMMARY_CACHE["at"] = 0.0
+    # When this account turned Supabase auto-sync on, push the change in the
+    # background. The hook itself is cheap and silent when not configured.
+    owner = chat.get("user_id") or chat.get("owner_id")
+    if isinstance(owner, str) and owner:
+        supabase_backend.maybe_autosync(owner, str(chat.get("id") or ""))
 
 
 def chat_summaries(owner_id: str | None = None) -> list[dict]:
@@ -2628,7 +2634,7 @@ class Handler(BaseHTTPRequestHandler):
     def _user(self) -> dict | None:
         """Who is asking. A signed-in session always wins. Without one, each
         browser gets its own isolated identity: the owner's own browsers
-        keep the operator account that holds the seeded workspace, and every
+        keep the operator account of this installation, and every
         other browser gets a private guest account. Two visitors never share
         chats, uploads, settings or API keys."""
         user = store.session_user(self._cookie(SESSION_COOKIE))
@@ -3587,6 +3593,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/connectors":
                 self._json(HTTPStatus.OK, self._connectors_payload())
                 return
+            if path == "/api/backend/supabase":
+                uid = self._uid()
+                if not uid:
+                    self._json(HTTPStatus.OK, {"configured": False, "has_key": False,
+                                               "detail": "Open the app first."})
+                    return
+                self._json(HTTPStatus.OK, supabase_backend.public_status(uid))
+                return
             if path == "/api/auth/me":
                 self._json(HTTPStatus.OK, me_payload(self._user()))
                 return
@@ -3889,6 +3903,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/connectors":
                 self._connector_add()
                 return
+            if path == "/api/backend/supabase":
+                self._supabase_save()
+                return
+            if path == "/api/backend/supabase/test":
+                self._supabase_test()
+                return
+            if path == "/api/backend/supabase/sync":
+                self._supabase_sync()
+                return
             if path == "/api/connectors/test":
                 self._connector_test()
                 return
@@ -4003,6 +4026,50 @@ class Handler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, {"ok": True, "chats": chat_summaries(uid)})
 
     # -- handlers
+    def _supabase_save(self) -> None:
+        """Save or clear this account's own Supabase backend configuration."""
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(20, 60, "supabase-save"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many changes. Wait a minute."})
+            return
+        if not self._step_up():
+            return
+        ok, why = supabase_backend.save_config(uid, self._body())
+        store.activity_add(uid, "", "backend",
+                           "Supabase backend updated." if ok else "Supabase backend change refused.")
+        self._json(HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST,
+                   {"ok": ok, "detail": why, "status": supabase_backend.public_status(uid)})
+
+    def _supabase_test(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "detail": "Open the app first."})
+            return
+        if not self._rate_user(10, 60, "supabase-test"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "detail": "Too many tests. Wait a minute."})
+            return
+        if not self._step_up():
+            return
+        self._json(HTTPStatus.OK, supabase_backend.test_connection(uid))
+
+    def _supabase_sync(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(6, 300, "supabase-sync"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many syncs. Wait a few minutes."})
+            return
+        if not self._step_up():
+            return
+        result = supabase_backend.sync_account(uid)
+        store.activity_add(uid, "", "backend",
+                           "Supabase sync finished." if result.get("ok") else "Supabase sync failed.")
+        self._json(HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST, result)
+
     def _save_settings(self) -> None:
         """Save the AI key and model for the signed-in account only."""
         uid = self._uid()
@@ -4418,10 +4485,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _prepare_runtime() -> None:
-    """Create the data folders and database before the first request."""
-    # Restore the seeded starter workspace (loaded file, chat, findings) when
-    # the store starts empty, so the app is never bare.
-    store.ensure_seed()
+    """Create the data folders and database before the first request.
+
+    The seeded starter workspace was removed by request: a fresh install
+    starts empty and every assessment in the app is one its owner created.
+    """
     for folder in (CHATS_DIR, SOURCES_DIR, SWARM_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     store.init()

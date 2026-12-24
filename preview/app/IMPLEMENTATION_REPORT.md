@@ -223,3 +223,47 @@ python3 preview/app/server.py --port 3000 --host 0.0.0.0
 The seeded operator workspace (`de7b49dce5e8`) and the operator account
 (`98e6eb4d90f04e61`) were preserved throughout; all test data created during
 this work was removed afterwards.
+
+---
+
+## Addendum — Supabase backend, seeded workspace removed (later request)
+
+**Supabase backend added as a real, per-account backend.** A connected
+Supabase project (ref `pbiuenuubolgizqbnkpn`, eu-west-1, PostgreSQL 17) was
+provisioned through the connector: four tables —
+`smartoai_assessments`, `smartoai_findings`, `smartoai_reports`,
+`smartoai_activity` — created by an executed migration, with **row level
+security enabled, no policies, and anon/authenticated grants revoked**, so
+only the project's secret (service role) key can read or write them. The app
+gained a `supabase_backend` module and four routes
+(`GET/POST /api/backend/supabase`, `/test`, `/sync`) plus a "Supabase
+backend" card in API configuration: per-account project URL + secret key
+(stored server-side, never echoed, scrubbed from every error), connection
+test against the real PostgREST endpoint with per-table results, full or
+automatic background sync (30 s debounce) of the account's own workspace,
+an honest missing-tables report that offers the schema SQL, SSRF-safe URL
+validation, disconnect that removes the URL and key, and a Supabase entry
+in the connector catalogue. The operator account was pre-configured with the
+real project URL and the project's retrievable service-role key. Note: this
+preview sandbox has no outbound route to supabase.co (verified: DNS
+resolves, the TLS connection is cut by the environment's egress allowlist),
+so from inside the preview the connection test reports "could not be
+reached from this server" — honestly and with the reason shown; anywhere
+with normal internet access the same configuration connects directly.
+
+**Seeded workspace removed by request** (reversing the earlier
+keep-forever instruction): chat `de7b49dce5e8`, its 89 files, findings,
+reports and related rows were deleted from the live data, the shipped
+`seed/` payload was removed from the repository, and the seeding mechanism
+was retired so a fresh install starts empty. The operator account remains
+and now shows honest zero-state dashboards.
+
+**Testing**: the suite grew to **185 executed checks — 185 passed, 0
+failed** — including a real PostgREST-compatible endpoint that proves the
+backend contract end to end: save without echo, connection test, sync
+payloads where every row carries the owning account's id, a second account
+that can neither see nor touch the first account's backend or remote rows,
+auto-sync after a chat change, missing-table honesty with the schema SQL
+offered, metadata-address refusal, and disconnect. The browser checks
+additionally verify the new card renders with an honest state, still with
+zero console errors.

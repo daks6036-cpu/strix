@@ -354,6 +354,25 @@
               <p class="form-note" id="form-note"></p>
             </form>
           </div>
+          <div class="card" id="sb-card">
+            <div class="card-head"><h3>Supabase backend</h3><span class="conn-status unknown" id="sb-status-pill"><span class="cdot"></span>not configured</span></div>
+            <p class="card-sub" style="margin-bottom:var(--sp-3)">Sync this account's assessments, findings, reports and activity into your own Supabase project. The key is stored server-side for your account only, travels only to your project, and is never sent back to the browser or into a report. Your project's tables are protected by row level security with no public policies.</p>
+            <form id="sb-form" style="display:flex; flex-direction:column; gap:var(--sp-3)">
+              <div class="form-row">
+                <label class="field"><span>Project URL</span><input id="sb-url" autocomplete="off" spellcheck="false" placeholder="https://your-ref.supabase.co" /></label>
+                <label class="field"><span>Secret (service role) API key</span><input id="sb-key" type="password" autocomplete="off" placeholder="Paste the key" /><small id="sb-key-hint">Leave empty to keep the saved key.</small></label>
+              </div>
+              <label class="check-line"><input type="checkbox" id="sb-auto" /><span>Sync automatically after scans and report changes</span></label>
+              <div class="form-actions">
+                <button class="btn btn-primary" type="submit" id="sb-save">Save backend</button>
+                <button class="btn" type="button" id="sb-test">Test connection</button>
+                <button class="btn" type="button" id="sb-sync">Sync now</button>
+                <button class="btn btn-danger" type="button" id="sb-disconnect" hidden>Disconnect</button>
+              </div>
+              <p class="form-note" id="sb-note"></p>
+            </form>
+            <div id="sb-detail" style="margin-top:var(--sp-3)"></div>
+          </div>
           <div class="grid grid-2">
             <div class="card">
               <div class="card-head"><h3>API tokens</h3><span class="side-note">CI &amp; automation</span></div>

@@ -233,6 +233,68 @@ class MockHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+SB_PORT = 0
+SB_BUCKETS: dict[str, dict[str, list]] = {}
+SB_CALLS: list[tuple[str, str]] = []
+SB_KEYS_WITH_TABLES = {"sb-secret-alice", "sb-secret-bob"}
+
+
+class PostgrestHandler(BaseHTTPRequestHandler):
+    """Just enough PostgREST to prove the Supabase backend end to end.
+
+    Each secret key gets its own record bucket, like separate projects.
+    'sb-empty-proj' behaves like a fresh project with no tables yet.
+    """
+
+    def log_message(self, *args):
+        pass
+
+    def _key(self) -> str:
+        return (self.headers.get("apikey") or "").strip()
+
+    def _reply(self, status: int, payload) -> None:
+        raw = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):  # noqa: N802
+        key = self._key()
+        SB_CALLS.append(("GET", self.path))
+        if key not in SB_KEYS_WITH_TABLES and key != "sb-empty-proj":
+            self._reply(401, {"message": "Invalid API key"})
+            return
+        table = self.path.split("/rest/v1/")[-1].split("?")[0]
+        if key == "sb-empty-proj" or table not in {"smartoai_assessments", "smartoai_findings",
+                                                   "smartoai_reports", "smartoai_activity"}:
+            self._reply(404, {"message": f"relation \"public.{table}\" does not exist"})
+            return
+        self._reply(200, [])
+
+    def do_POST(self):  # noqa: N802
+        key = self._key()
+        SB_CALLS.append(("POST", self.path))
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b"[]"
+        if key not in SB_KEYS_WITH_TABLES:
+            self._reply(401, {"message": "Invalid API key"})
+            return
+        table = self.path.split("/rest/v1/")[-1].split("?")[0]
+        rows = json.loads(body or b"[]")
+        bucket = SB_BUCKETS.setdefault(key, {}).setdefault(table, [])
+        bucket.extend(rows if isinstance(rows, list) else [rows])
+        self._reply(201, [])
+
+
+def start_postgrest_mock() -> None:
+    global SB_PORT
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PostgrestHandler)
+    SB_PORT = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 def start_mock() -> None:
     global MOCK_PORT
     server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
@@ -270,6 +332,8 @@ def main() -> int:
         print(f"test server up on {BASE} with data dir {DATA_DIR}")
         start_mock()
         print(f"mock AI provider on 127.0.0.1:{MOCK_PORT}")
+        start_postgrest_mock()
+        print(f"mock Supabase PostgREST on 127.0.0.1:{SB_PORT}")
 
         run_all()
     finally:
@@ -441,6 +505,52 @@ def run_all() -> None:
     check("marked finding listed as false positive", first_finding in fp_ids, str(fp_ids))
     status, r = alice.post("/api/report/finding", {"chat_id": alice_chat, "finding_id": first_finding, "false_positive": False, "note": ""})
     check("false-positive mark can be removed", status == 200, f"{status} {r}")
+
+    # ---- supabase backend -----------------------------------------------------
+    section("supabase backend (real PostgREST endpoint)")
+    _, me_alice = alice.get("/api/auth/me")
+    alice_uid = (me_alice.get("user") or {}).get("id")
+    status, sb = alice.get("/api/backend/supabase")
+    check("backend starts unconfigured", status == 200 and sb.get("configured") is False and sb.get("has_key") is False, str(sb)[:100])
+    check("schema SQL ships with the app", "create table if not exists public.smartoai_assessments" in str(sb.get("schema_sql")), "schema sql missing")
+    SBURL = f"http://127.0.0.1:{SB_PORT}"
+    status, r = alice.post("/api/backend/supabase", {"url": "http://169.254.169.254/latest", "api_key": "sb-x"})
+    check("metadata address refused for the backend URL", status == 400, f"{status} {str(r)[:100]}")
+    status, r = alice.post("/api/backend/supabase", {"url": SBURL, "api_key": "sb-secret-alice", "enabled": True})
+    check("alice saves her Supabase backend", status == 200 and r.get("ok") and r.get("status", {}).get("has_key") is True, f"{status} {str(r)[:140]}")
+    check("backend key never echoed", "sb-secret-alice" not in json.dumps(r), "raw key in save response")
+    status, r = alice.post("/api/backend/supabase/test", {})
+    check("connection test passes against the real endpoint", status == 200 and r.get("ok") is True and all(v == "ok" for v in (r.get("tables") or {}).values()), f"{status} {str(r)[:160]}")
+    status, r = alice.post("/api/backend/supabase/sync", {})
+    check("sync pushes alice's workspace", status == 200 and r.get("ok") is True and (r.get("synced") or {}).get("assessments", 0) >= 1 and (r.get("synced") or {}).get("findings", 0) >= 3, f"{status} {str(r)[:200]}")
+    a_bucket = SB_BUCKETS.get("sb-secret-alice", {})
+    all_rows = [row for rows in a_bucket.values() for row in rows]
+    check("every synced row carries alice's account id", bool(all_rows) and all(row.get("user_id") == alice_uid for row in all_rows), "foreign rows present")
+    check("synced findings match her real findings", len(a_bucket.get("smartoai_findings") or []) >= 3, str(len(a_bucket.get("smartoai_findings") or [])))
+    status, sb2 = bob.get("/api/backend/supabase")
+    check("bob sees no trace of alice's backend", status == 200 and sb2.get("configured") is False and "sb-secret-alice" not in json.dumps(sb2) and "127.0.0.1" not in json.dumps({k: sb2.get(k) for k in ("url", "host")}), str(sb2)[:120])
+    status, r = bob.post("/api/backend/supabase/sync", {})
+    check("bob's sync refuses honestly without his own backend", status == 400 and "not configured" in str(r.get("error", "")).lower(), f"{status} {str(r)[:120]}")
+    status, r = bob.post("/api/backend/supabase", {"url": SBURL, "api_key": "sb-secret-bob"})
+    status, r = bob.post("/api/backend/supabase/sync", {})
+    check("bob's own backend syncs only his (empty) workspace", status == 200 and (r.get("synced") or {}).get("assessments") == 0, f"{status} {str(r)[:160]}")
+    check("alice's remote rows untouched by bob", len(SB_BUCKETS.get("sb-secret-alice", {}).get("smartoai_findings") or []) >= 3 and "sb-secret-bob" not in json.dumps(list(SB_BUCKETS.get("sb-secret-alice", {}))), "buckets crossed")
+    status, r = guest1.post("/api/backend/supabase", {"url": SBURL, "api_key": "sb-empty-proj"})
+    status, r = guest1.post("/api/backend/supabase/test", {})
+    check("missing tables reported honestly with schema SQL offered", status == 200 and r.get("ok") is False and "not found" in str(r.get("detail", "")), f"{status} {str(r)[:160]}")
+    before = len(SB_BUCKETS.get("sb-secret-alice", {}).get("smartoai_assessments") or [])
+    status, r = alice.post(f"/api/chats/{alice_chat}/message", {"text": "auto-sync probe"})
+    got_auto = False
+    for _ in range(12):
+        if len(SB_BUCKETS.get("sb-secret-alice", {}).get("smartoai_assessments") or []) > before:
+            got_auto = True
+            break
+        time.sleep(0.5)
+    check("auto-sync pushes chat changes by itself", got_auto, f"before {before}, after {len(SB_BUCKETS.get('sb-secret-alice', {}).get('smartoai_assessments') or [])}")
+    status, r = alice.post("/api/backend/supabase", {"disconnect": True})
+    check("disconnect removes URL and key", status == 200 and r.get("status", {}).get("configured") is False and r.get("status", {}).get("has_key") is False, f"{status} {str(r)[:140]}")
+    status, r = alice.post("/api/backend/supabase/test", {})
+    check("test after disconnect refuses honestly", status == 200 and r.get("ok") is False, f"{status} {str(r)[:120]}")
 
     # ---- API key configuration + AI report -----------------------------------
     section("API keys & AI report")

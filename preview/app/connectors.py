@@ -175,6 +175,14 @@ PRESETS: list[dict] = [
         "auth": "Smartoai.code sends your API key as SMARTOAI_API_KEY and VIGIL_API_KEY. Add an environment line for the name Crush wants, for example ANTHROPIC_API_KEY={api_key}.",
         "docs": "https://github.com/charmbracelet/crush",
     },
+    # Database backends and custom HTTP services.
+    {
+        "preset": "supabase", "kind": "http", "name": "Supabase", "maker": "Supabase",
+        "description": "Query your Supabase project database through its PostgREST REST API from agent passes.",
+        "url": "https://YOUR-PROJECT-REF.supabase.co/rest/v1/YOUR_TABLE?select=*&limit=5",
+        "auth": "Smartoai.code sends your key in the apikey and Authorization headers. Use the project's secret (service role) key; it stays server-side and is never shown again.",
+        "docs": "https://supabase.com/docs/guides/api",
+    },
     # Ready-made MCP plugins. They run over stdio and are started with npx, so
     # Node.js must be on the machine. Smartoai.code tests them for real; if npx or the
     # package is missing, the connector says so.

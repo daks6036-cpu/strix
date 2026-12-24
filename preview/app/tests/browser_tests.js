@@ -57,6 +57,14 @@ function check(name, ok, detail = "") {
     check(`nav → ${s}`, active.includes("active"), active);
   }
 
+  await page.locator('.nav-item[data-section="apiconfig"]').click();
+  await page.waitForTimeout(500);
+  check("Supabase backend card renders with honest state",
+    (await page.locator("#sb-card").count()) === 1 &&
+    (await page.locator("#sb-status-pill").textContent()).includes("not configured") &&
+    await page.locator("#sb-save").isVisible(),
+    await page.locator("#sb-status-pill").textContent().catch(() => "missing"));
+
   /* themes: switch through all nine, verify persistence of the three new ones */
   const themeIds = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight"];
   for (const t of themeIds) {

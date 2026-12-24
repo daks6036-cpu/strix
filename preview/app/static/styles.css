@@ -772,6 +772,8 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 .form-note { font-size: var(--fs-xs); color: var(--muted); min-height: 16px; }
 .form-note.ok { color: var(--ok); }
 .form-note.err { color: var(--bad); }
+.check-line { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); color: var(--ink-2); cursor: pointer; }
+.check-line input { width: 16px; height: 16px; accent-color: var(--accent); }
 
 /* --------------------------------------------------------------- providers */
 

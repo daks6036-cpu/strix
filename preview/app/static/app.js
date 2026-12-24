@@ -1108,6 +1108,63 @@ function renderReport(chatId, r) {
 
 /* -------------------------------------------------------------- API config */
 
+/* ---------------------------------------------- Supabase backend card */
+let SB_STATUS = null;
+
+function sbPill(state, text) {
+  const pill = $("#sb-status-pill");
+  if (!pill) return;
+  pill.className = `conn-status ${state}`;
+  pill.innerHTML = `<span class="cdot"></span>${esc(text)}`;
+}
+
+function sbDetailHtml(st) {
+  let html = "";
+  const test = st.last_test;
+  if (test && test.tables && Object.keys(test.tables).length) {
+    html += `<div class="item-list">` + Object.entries(test.tables).map(([t, v]) =>
+      `<div class="list-row"><span class="grow"><b>${esc(t)}</b></span>`
+      + `<span class="verify-tag ${v === "ok" ? "confirmed" : "unverified"}">${v === "ok" ? "reachable" : esc(v)}</span></div>`).join("")
+      + `</div>`;
+    if (!test.ok && Object.values(test.tables).some((v) => v === "missing") && st.schema_sql) {
+      html += `<p class="form-note">Some tables are missing in your project. Run this SQL once in the Supabase SQL editor:</p>`
+        + renderCodeBlock(st.schema_sql, "schema.sql");
+    }
+  }
+  const res = st.last_result;
+  if (res && res.detail) {
+    html += `<p class="form-note ${res.ok ? "ok" : "err"}" style="margin-top:var(--sp-2)">${esc(res.detail)}</p>`;
+  } else if (st.configured) {
+    html += `<p class="form-note" style="margin-top:var(--sp-2)">Configured for ${esc(st.host)} · last sync: never. Run \u201cSync now\u201d to push this account's workspace.</p>`;
+  }
+  return html;
+}
+
+async function renderSupabaseBackend() {
+  const card = $("#sb-card");
+  if (!card) return;
+  try {
+    SB_STATUS = await api("/api/backend/supabase");
+  } catch (err) {
+    sbPill("bad", "unavailable");
+    return;
+  }
+  const st = SB_STATUS;
+  $("#sb-url").value = st.url || "";
+  $("#sb-auto").checked = !!st.enabled;
+  $("#sb-key").value = "";
+  $("#sb-key").placeholder = st.has_key ? "Saved — leave blank to keep it" : "Paste the key";
+  $("#sb-key-hint").textContent = st.has_key
+    ? "A key is saved server-side for this account. It is never shown again."
+    : "Use the project's secret (service role) key. It is stored server-side and never shown again.";
+  $("#sb-disconnect").hidden = !st.configured;
+  if (!st.configured) sbPill("unknown", "not configured");
+  else if (st.last_test && st.last_test.ok) sbPill("ok", `connected · ${st.host}`);
+  else if (st.last_test && st.last_test.ok === false) sbPill("bad", "configured · last test failed");
+  else sbPill("unknown", `configured · ${st.host}`);
+  $("#sb-detail").innerHTML = sbDetailHtml(st);
+}
+
 function renderApiConfig() {
   const grid = $("#provider-grid");
   const settings = S.settings || {};
@@ -1123,6 +1180,7 @@ function renderApiConfig() {
   renderProviderForm();
   renderTokens();
   renderMcpList();
+  renderSupabaseBackend();
 }
 
 function selectProvider(pid) {
@@ -1316,7 +1374,7 @@ function renderSettings() {
   kindTag.className = "tag " + (idn.kind === "account" ? "ok" : (idn.kind === "local" ? "vio" : "acc"));
   $("#set-identity-note").textContent =
     idn.kind === "guest" ? "This browser has its own private guest account. Set a password to secure it — your projects and keys move with the account. Or register an email account on the home page."
-    : idn.kind === "local" ? "This browser is recognised as the operator of this installation. The seeded workspace and all projects on this machine belong to this account."
+    : idn.kind === "local" ? "This browser is recognised as the operator of this installation. All projects on this machine belong to this account."
     : "You are signed in with a real account. Your data is isolated from every other account.";
   $("#set-identity-kv").innerHTML = `
     <div class="kv"><span class="k">Name</span><span class="v">${esc(me.name || "")}</span></div>
@@ -1591,6 +1649,60 @@ function wire() {
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#theme-wrap")) { $("#theme-menu").hidden = true; $("#btn-theme").setAttribute("aria-expanded", "false"); }
   });
+
+  /* Supabase backend */
+  const sbForm = $("#sb-form");
+  if (sbForm) {
+    sbForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const note = $("#sb-note");
+      note.textContent = "Saving…";
+      note.className = "form-note";
+      try {
+        const body = {
+          url: $("#sb-url").value.trim(),
+          enabled: $("#sb-auto").checked,
+        };
+        const key = $("#sb-key").value.trim();
+        if (key) body.api_key = key;
+        const r = await api("/api/backend/supabase", { method: "POST", body });
+        note.textContent = r.detail || "Saved.";
+        note.className = `form-note ${r.ok ? "ok" : "err"}`;
+        await renderSupabaseBackend();
+      } catch (err) { note.textContent = err.message; note.className = "form-note err"; }
+    });
+    $("#sb-test").addEventListener("click", async () => {
+      const note = $("#sb-note");
+      note.textContent = "Testing the real project endpoint…";
+      note.className = "form-note";
+      try {
+        const r = await api("/api/backend/supabase/test", { method: "POST", body: {} });
+        note.textContent = r.detail || (r.ok ? "Connected." : "The test failed.");
+        note.className = `form-note ${r.ok ? "ok" : "err"}`;
+        await renderSupabaseBackend();
+      } catch (err) { note.textContent = err.message; note.className = "form-note err"; }
+    });
+    $("#sb-sync").addEventListener("click", async () => {
+      const note = $("#sb-note");
+      note.textContent = "Syncing this account's workspace…";
+      note.className = "form-note";
+      try {
+        const r = await api("/api/backend/supabase/sync", { method: "POST", body: {} });
+        note.textContent = r.ok ? (r.detail || "Synced.") : (r.error || "The sync failed.");
+        note.className = `form-note ${r.ok ? "ok" : "err"}`;
+        await renderSupabaseBackend();
+      } catch (err) { note.textContent = err.message; note.className = "form-note err"; }
+    });
+    $("#sb-disconnect").addEventListener("click", async () => {
+      const sure = await askConfirm("Disconnect the Supabase backend?", "The URL and saved key are removed from this account. Data already in your project stays there.", "Disconnect");
+      if (!sure) return;
+      try {
+        const r = await api("/api/backend/supabase", { method: "POST", body: { disconnect: true } });
+        toast(r.detail || "Disconnected.", "ok");
+        await renderSupabaseBackend();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
 
   /* new scan */
   const dz = $("#drop-zone");
