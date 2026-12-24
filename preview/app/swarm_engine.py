@@ -1091,7 +1091,7 @@ for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS):
 
 # Some subagents were added as plain focus strings rather than {name, focus}
 # objects. Normalise every entry so names, prompts and the roster views all
-# work for all 487 subagents.
+# work for every agent in the run.
 def _subagent_name(text: str, n: int) -> str:
     words = re.findall(r"[a-zA-Z]+", text or "")
     if len(words) >= 2:

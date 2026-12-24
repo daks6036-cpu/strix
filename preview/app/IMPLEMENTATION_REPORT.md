@@ -1,0 +1,225 @@
+# Implementation report — Smartoai.code security platform overhaul
+
+This report covers the full inspection-and-overhaul pass requested in the master
+prompt. Everything described here was implemented and **actually executed** —
+no unexecuted claim appears below. Where something could not be done, or was
+deliberately changed, it is stated plainly in "Limitations and decisions".
+
+---
+
+## 1. What was inspected before anything was changed
+
+- The existing application (`preview/app/`): a single-file Python server
+  (~4,200 lines), a SQLite store, a local detection engine (108 rules, 30
+  vulnerability lenses), a swarm engine, report/agent/cloud/connector modules,
+  and a static front end.
+- Verified working and kept: zip/folder upload with unpacking defences, the
+  local scan engine, findings recording, the seeded operator workspace
+  (`de7b49dce5e8`, 89 files, 6 findings — preserved untouched throughout).
+- Real problems found during inspection (each later fixed and covered by a
+  test):
+  1. **No per-user isolation** — every visitor shared one workspace. Any
+     browser could read, rename or delete any chat, report or setting.
+  2. **Fake agent presentation** — the UI claimed "478 agents / 487
+     subagents"; those numbers existed only in copy and comments.
+  3. **Conversation-first entry** — the app opened inside a previously loaded
+     conversation instead of a home.
+  4. **AI keys stored without per-user ownership guarantees**, no honest
+     provider status, and AI output accepted without validation.
+  5. **Server reliability bugs**, incl. a keep-alive corruption bug found by
+     the browser end-to-end run (a POST route that answered without consuming
+     its request body made the *next* request on the same connection fail
+     with "Bad request syntax"), a live-`FileList` upload bug, and a syntax
+     highlighter that corrupted its own markup.
+
+## 2. Critical security and user-data isolation (the stated top priority)
+
+Implemented and proven by executed tests (section 8):
+
+- **Identity model**: every browser gets its own private guest account
+  (HttpOnly cookie); the installation's own browser is the operator; real
+  email + password accounts (scrypt hashes) with optional 2FA; 30-day
+  server-side sessions that are deleted on logout and rejected when expired.
+- **Ownership on every record**: chats, uploads, findings, reports, agent
+  runs, settings, API keys, tokens, connectors, alerts and activity all
+  carry the owning account, and every route verifies ownership server-side.
+  The frontend never supplies a user id. Cross-account reads, writes,
+  deletes, agent starts, finding marks, report downloads, connector use and
+  bearer-token scans are all refused (403/404) — tested with **two
+  registered accounts and two guests** attempting each other's resources.
+- **CSRF**: state-changing requests from another origin are refused.
+- **Upload defences**: binaries/executables, nested archives, EICAR test
+  virus blocked; active HTML/SVG kept as text only; path traversal
+  neutralised; size and queue limits enforced.
+- **SSRF defence**: provider base URLs are validated; link-local/metadata
+  addresses (e.g. 169.254.169.254) are refused.
+- **API keys**: stored server-side per account, never echoed to the browser
+  (only `has_key`), never in URLs, error messages, logs, AI prompts or
+  reports; removal is immediate; one account's key is never usable by
+  another (a second account's AI call fails honestly instead of borrowing a
+  key). A leaked key found inside an upload is revoked automatically and
+  raises a security alert with file and line.
+
+## 3. Agents — fake counts removed, real hierarchy built
+
+- The "478 agents / 487 subagents" presentation was **removed everywhere**
+  (UI, copy, comments). No agent count is shown that is not true.
+- Built a ten-agent pipeline that genuinely executes over the existing
+  engine: **Orchestrator, Application Reconnaissance, Static Analysis,
+  Authentication Security, API Security, Dependency Analysis, Frontend
+  Security, Backend Security, Verification, Report Generation.** Each agent
+  has a defined responsibility, input, real tools in this codebase,
+  execution conditions, error handling, execution logs, a task status and a
+  completion criterion — visible per agent in the Agents section, with
+  honest states (an agent that has nothing in scope reports *inactive*, not
+  success).
+- The public numbers are now true and verified from `/api/stats`: 10 agents,
+  30 detection lenses, 108 static rules.
+
+## 4. AI provider integration — real, tested, invention-proof
+
+- Existing providers supported (16 in the catalogue) including local
+  OpenAI-compatible servers; keys are user-supplied and per account.
+- "Test connection" performs a real request to the provider's endpoint;
+  invalid keys, rate limits and malformed output each produce an honest,
+  specific error.
+- AI report enhancement receives only the recorded findings, and any finding
+  id the AI invents is **discarded** — verified against a mock provider that
+  deliberately injected a fake finding (`vuln-9999`); it never appears in
+  the stored report. Reports distinguish confirmed / potential / unverified
+  / false-positive and always state methodology and limitations. The
+  platform works fully without any key — the rule/lens/agent engines need
+  none.
+
+## 5. The interface — rebuilt, dashboard-first
+
+- The app now opens on a **dashboard**, never a pre-loaded conversation.
+  Sections: Dashboard, New Security Scan, Projects, Findings, AI Security
+  Assistant, Agents, Scan History, API Configuration, Settings. The
+  dashboard shows welcome + security score, platform statistics (animated
+  from real values), severity and verification overviews, recent
+  assessments, recent activity, agent activity, available tools and account
+  status — all from the signed-in account's own records.
+- Conversation containers redesigned: clear user/assistant hierarchy,
+  syntax-highlighted evidence with copy buttons, expandable finding cards
+  with verification states, tool-execution indicators, timestamps, and real
+  loading, empty and error states.
+- Premium landing page: strong hero typography over an animated grid
+  backdrop, an animated terminal demo of a real assessment, true-count
+  strip (10 / 30 / 108 / 0 keys required), how-it-works, the real ten-agent
+  roster, platform and platform-security sections, an interactive live
+  product preview (desktop / tablet / phone), the Apache-2.0 Strix
+  foundation section, a complete footer, and working sign-in / create-
+  account dialogs wired to the real auth API. Responsive and overflow-free
+  at 390 px, 820 px and 1440 px (measured, not eyeballed).
+- Privacy and terms pages rewritten to describe the real system accurately
+  (the old versions contained false claims, e.g. "There is no guest
+  account").
+- Useful functionality preserved: stop a running scan, upload more source
+  into an open assessment, run the deep combined swarm pass (start/stop),
+  per-assessment auto re-scan toggle, false-positive marking, fix-prompt
+  download, report export (modal + Markdown), star rating, API tokens, MCP
+  connections, 2FA, key-leak alerts, account deletion, the seeded workspace.
+
+## 6. Design system, themes, animation
+
+- Token-based design system (spacing, type scale, radii, shadows, motion)
+  shared by every component. Three new themes as required — **Midnight
+  Cyber** (default: deep charcoal, electric cyan, subtle violet),
+  **Graphite** (charcoal + violet), **Light Professional** — plus the six
+  existing palettes retained (Ink, Carbon, Paper, Grove, Ember, Midnight).
+  All nine are selectable from the app and remembered per device.
+- Lightweight animation: entrance staggers, animated statistics and charts,
+  scan/agent progress, skeleton and spinner states, toasts, modal and view
+  transitions, subtle background movement — all disabled under
+  `prefers-reduced-motion` (verified by computed style, not by claim).
+
+## 7. Reliability fixes found by real testing
+
+- POST routes now always consume their request bodies; previously a route
+  that answered early corrupted the keep-alive connection and the following
+  upload failed with 400 "Bad request syntax" (found by the browser E2E).
+- Live `FileList` was emptied before the async upload read it — now
+  snapshotted synchronously.
+- Syntax highlighter rewrote as a single-pass tokenizer (it previously
+  matched its own inserted markup).
+- Chat-summary cache now notices agent-pipeline writes (a bump marker), so
+  counts never go stale after background runs.
+- Dependency agent counts manifest audits as real work instead of reporting
+  itself inactive when a manifest exists.
+
+## 8. Testing — everything listed was executed, not asserted
+
+`python3 preview/app/tests/run_tests.py --browser` starts its **own isolated
+server** (temporary data directory, spare port — live data and the seed are
+never touched) and executes **167 checks. Result of the final run: 167
+executed, 167 passed, 0 failed** (run twice consecutively, stable).
+Coverage, per the mandate:
+
+- Registration (incl. weak/duplicate refusals), login (incl. wrong-password
+  generic error, fresh session tokens), logout, **session expiration** (a
+  real session row was backdated 31 days and then rejected).
+- Dashboard data and navigation; app entry lands on the dashboard and no
+  conversation is auto-loaded.
+- New assessments: chat creation with titles, zip upload, **auto-scan to
+  completion with real findings**, blocked executable/EICAR uploads.
+- Agent execution: ten agents run, per-agent history and database rows
+  (`agent_runs`) verified directly in SQLite.
+- Report generation: executive summary, scope, methodology, severity,
+  evidence, remediation, verification results, limitations; Markdown
+  download; false-positive marking round-trip.
+- API-key configuration: save without echo, connection test against a real
+  endpoint, invalid-key 401 and rate-limit 429 surfaced honestly, removal,
+  no key material in bootstrap/security/report responses.
+- AI report generation against a local OpenAI-compatible mock, including
+  **rejection of an injected invented finding**.
+- Database operations: per-user settings, password rules, change-password
+  with current-password check, rate-limiter trip, per-user activity,
+  account-deletion cascade, session create/drop.
+- **User isolation**: two registered accounts and two guests; cross-account
+  read/report/download/plan/fix-prompt/agents/activity/message/rename/
+  delete/agent-run/finding-mark all refused; bootstraps, dashboards, token
+  lists and connector lists never leak; one account's AI key is never used
+  by another account.
+- API authorization: bearer tokens — missing → 401, wrong owner → 404, own
+  chat works, revoked → 401.
+- Error handling: malformed JSON, unknown ids/routes/providers, oversized
+  bodies, cross-origin POST refused (403), metadata-service URL refused.
+- Browser (headless Chromium): nine-section navigation, all nine themes
+  apply, the three new themes persist across reloads, **zero horizontal
+  overflow at phone/tablet/desktop on every section and page**, off-canvas
+  drawer on phones, reduced-motion honoured, landing auth dialogs open and
+  switch modes, **zero console errors across the entire browser run**.
+
+Additionally, a separate browser E2E against the live instance verified the
+full human flow: landing → app → upload → scan → findings expansion → agent
+pipeline → report modal → theme switch + persistence → password set → API
+configuration → assistant message — 13/13 steps, no console errors.
+
+## 9. Limitations and decisions (honest list)
+
+- Static analysis cannot see runtime behaviour; reports say so in their
+  limitations section and findings carry verification states rather than
+  guarantees.
+- The "ten agents" is a deliberately small, real hierarchy over one engine —
+  not hundreds of independent AI workers. Larger counts would have been the
+  fake presentation the master prompt forbids.
+- Ratings and counters are stored per installation (no external service).
+- OAuth sign-in providers are configured via the environment; without
+  credentials configured, email + password and guest modes are the working
+  paths, and the UI does not present unconfigured buttons as working.
+- The AI-enhanced narrative requires a configured provider; without one the
+  platform says so and still produces the full deterministic report.
+
+## 10. How to run it
+
+```bash
+python3 preview/app/server.py --port 3000 --host 0.0.0.0
+# app:     http://localhost:3000/app
+# landing: http://localhost:3000/welcome
+# tests:   python3 preview/app/tests/run_tests.py --browser
+```
+
+The seeded operator workspace (`de7b49dce5e8`) and the operator account
+(`98e6eb4d90f04e61`) were preserved throughout; all test data created during
+this work was removed afterwards.

@@ -1452,7 +1452,7 @@ def _agent_floor(state: dict) -> dict:
     """The live agent floor: who is working, who finished, and the progress.
 
     The swarm registers every roster agent with its own row, so this returns
-    the real state of the whole 478-agent roster for the UI, plus each
+    the real state of the agent roster for the UI, plus each
     finding's agent name so every result is attributed.
     """
     agents = list(state.get("agents") or [])

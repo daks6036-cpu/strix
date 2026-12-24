@@ -18,6 +18,7 @@
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; }
   body {
     margin: 0; background: var(--paper); color: var(--ink);
     font: 15.5px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -63,7 +64,7 @@
     font-size: 12.5px; line-height: 1.6;
   }
   pre code { background: transparent; border: 0; padding: 0; }
-  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  table { display: block; width: 100%; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th {
     font-family: var(--mono); font-size: 10px; letter-spacing: 0.13em;

@@ -92,6 +92,7 @@ input { font: inherit; color: var(--ink); }
 .nav-in {
   max-width: 1180px; margin: 0 auto; padding: 12px 24px;
   display: flex; align-items: center; gap: 24px;
+  min-width: 0; flex-wrap: wrap;
 }
 .wordmark {
   display: inline-flex; align-items: center; gap: 9px;
@@ -108,7 +109,7 @@ input { font: inherit; color: var(--ink); }
 .nav-links { display: flex; gap: 20px; flex: 1; }
 .nav-links a { color: var(--muted); font-size: 13.5px; font-weight: 600; }
 .nav-links a:hover { color: var(--ink); text-decoration: none; }
-.nav-cta { display: flex; align-items: center; gap: 10px; }
+.nav-cta { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 
 .theme-dots { display: flex; gap: 5px; flex-wrap: wrap; }
 .theme-dot {
@@ -141,6 +142,7 @@ input { font: inherit; color: var(--ink); }
 
 .hero { max-width: 1180px; margin: 0 auto; padding: 84px 24px 40px; }
 .hero-in { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 56px; align-items: center; }
+.hero-in > * { min-width: 0; }
 .eyebrow {
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 12px; font-weight: 750; letter-spacing: 0.14em; text-transform: uppercase;
@@ -376,6 +378,12 @@ input { font: inherit; color: var(--ink); }
 
 /* ------------------------------------------------------------- responsive */
 
+@media (max-width: 900px) {
+  .nav-links { display: none; }
+  .hero-in { grid-template-columns: 1fr; gap: 40px; }
+  .hero-art { max-width: 640px; }
+  .platform-in { grid-template-columns: 1fr; gap: 40px; }
+}
 @media (max-width: 1020px) {
   .hero-in { grid-template-columns: 1fr; gap: 40px; }
   .agent-grid { grid-template-columns: repeat(3, 1fr); }
@@ -388,6 +396,8 @@ input { font: inherit; color: var(--ink); }
   .nav-in { padding: 10px 16px; gap: 12px; }
   .theme-dots { display: none; }
   .hero { padding: 52px 18px 28px; }
+  .hero-in { grid-template-columns: 1fr; gap: 36px; }
+  .hero-art { max-width: 560px; }
   .hero h1 { font-size: 40px; }
   .lede { font-size: 15.5px; }
   .stat-strip { grid-template-columns: repeat(2, 1fr); gap: 18px; padding: 18px; margin-top: 44px; }
@@ -406,6 +416,11 @@ input { font: inherit; color: var(--ink); }
 
 @media (max-width: 440px) {
   .hero h1 { font-size: 34px; }
+  .nav-cta { gap: 6px; }
+  .nav-cta .btn { padding: 7px 11px; font-size: 12.5px; }
+  .wordmark { font-size: 15px; gap: 7px; }
+  .wordmark .mark { width: 28px; height: 28px; }
+  .hero-actions .btn { width: 100%; justify-content: center; }
   .hero-actions .btn { width: 100%; }
   .foot-in { grid-template-columns: 1fr; }
 }

@@ -694,7 +694,8 @@ function renderThread() {
   if (run.status === "running") {
     const logLines = (run.log || []).slice(-3);
     html += `<div class="msg agent"><div class="msg-meta"><span class="who">Smartoai</span></div><div class="body">`
-      + `<div class="tool-line"><span class="spin"></span> Scan running — engines are reading your code…</div>`
+      + `<div class="tool-line"><span class="spin"></span> Scan running — engines are reading your code…`
+      + ` <button class="btn btn-ghost btn-sm" data-stop-scan="${chat.id}">Stop scan</button></div>`
       + (logLines.length ? renderCodeBlock(logLines.join("\n"), "live log") : "")
       + `</div></div>`;
   } else if (run.status === "failed") {
@@ -717,13 +718,24 @@ function renderThread() {
   if (findings.length) {
     const counts = {};
     findings.forEach((f) => { counts[f.severity || "info"] = (counts[f.severity || "info"] || 0) + 1; });
+    const swarm = chat.swarm || {};
+    const swarmRun = swarm.run || null;
+    const swarmRunning = !!(swarmRun && swarmRun.status === "running");
+    const autoOn = !!(swarm.autopilot && swarm.autopilot.enabled);
     html += `<div class="msg agent"><div class="msg-meta"><span class="who">Findings</span><span class="when">${findings.length} recorded</span></div><div class="body">`
       + `<p>${SEV_ORDER.filter((s) => counts[s]).map((s) => `<span class="sev-badge ${s}" style="margin-right:6px">${counts[s]} ${s}</span>`).join("")}</p>`
-      + findings.slice(0, 100).map((f, i) => findingCardHtml(f, i)).join("")
-      + `<div class="fc-actions" style="margin-top:var(--sp-3)">`
+      + findings.slice(0, 100).map((f, i) => findingCardHtml(f, i)).join("");
+    if (swarmRunning) {
+      const tasks = swarm.tasks || {};
+      html += `<div class="tool-line" style="margin-top:var(--sp-3)"><span class="spin"></span> Combined swarm pass running — ${swarm.agents_live || 0} agent(s) live · ${(tasks.done || 0)}/${(tasks.new || 0) + (tasks.running || 0) + (tasks.done || 0)} tasks`
+        + ` <button class="btn btn-ghost btn-sm" data-swarm-stop="${chat.id}">Stop pass</button></div>`;
+    }
+    html += `<div class="fc-actions" style="margin-top:var(--sp-3)">`
       + `<button class="btn btn-primary btn-sm" data-open-report="${chat.id}">Open structured report</button>`
       + `<button class="btn btn-sm" data-run-agents="${chat.id}">Run agents again</button>`
+      + (swarmRunning ? "" : `<button class="btn btn-sm" data-swarm-run="${chat.id}" title="Rules + AI combined pass with every available worker">Deep swarm pass</button>`)
       + `<button class="btn btn-ghost btn-sm" data-fix-prompt="${chat.id}">Download fix prompt</button>`
+      + `<button class="btn btn-ghost btn-sm" data-autopilot="${chat.id}" data-auto-on="${autoOn ? "1" : "0"}" title="Re-scan this assessment automatically in the background every hour">Auto re-scan: ${autoOn ? "on" : "off"}</button>`
       + `</div></div></div>`;
   }
   inner.innerHTML = html;
@@ -766,7 +778,8 @@ function startPolling() {
     if (!S.chat) return;
     const running = ((S.chat.run || {}).status === "running");
     const agentRunning = S.agentLive && S.agentLive.status === "running";
-    if (!running && !agentRunning) return;
+    const swarmRunning = !!(S.chat.swarm && S.chat.swarm.run && S.chat.swarm.run.status === "running");
+    if (!running && !agentRunning && !swarmRunning) return;
     await refreshOpenChat();
     renderThread();
     if (!running && ((S.chat.run || {}).status !== "running")) {
@@ -820,6 +833,16 @@ async function createScanChat() {
     try { await api(`/api/chats/${chat.id}/rename`, { method: "POST", body: { target } }); } catch (e) { /* optional */ }
   }
   return chat;
+}
+
+async function uploadFilesIntoChat(files, chatId) {
+  try {
+    await uploadFilesToChat(chatId, files, true);
+    delete S.findingsCache[chatId];
+    await refreshOpenChat();
+    renderThread();
+    toast("Source added — the scan is running.", "ok");
+  } catch (err) { toast(err.message || "Upload failed.", "err"); }
 }
 
 async function startNewScanWithFiles(files) {
@@ -1455,6 +1478,42 @@ function wire() {
       return;
     }
     if (t.dataset.runAgents) { runAgentsOn(t.dataset.runAgents); return; }
+    if (t.dataset.stopScan) {
+      try {
+        const r = await api(`/api/chats/${t.dataset.stopScan}/stop`, { method: "POST", body: {} });
+        S.chat = r.chat || S.chat;
+        renderThread();
+        toast("Scan stopped.", "ok");
+      } catch (err) { toast(err.message, "err"); }
+      return;
+    }
+    if (t.dataset.swarmRun) {
+      try {
+        const r = await api("/api/swarm/start", { method: "POST", body: { chat_id: t.dataset.swarmRun } });
+        if (r.ok === false) { toast(r.error || "Could not start the pass.", "err"); return; }
+        toast(`Combined pass started${r.size ? ` — ${r.size} agent(s)` : ""}.`, "ok");
+        await refreshOpenChat(); renderThread(); startPolling();
+      } catch (err) { toast(err.message, "err"); }
+      return;
+    }
+    if (t.dataset.swarmStop) {
+      try {
+        await api("/api/swarm/stop", { method: "POST", body: { chat_id: t.dataset.swarmStop } });
+        toast("Swarm pass stopped. Auto re-scan paused.", "ok");
+        await refreshOpenChat(); renderThread();
+      } catch (err) { toast(err.message, "err"); }
+      return;
+    }
+    if (t.dataset.autopilot) {
+      const on = t.dataset.autoOn === "1";
+      try {
+        const r = await api("/api/autopilot", { method: "POST", body: { chat_id: t.dataset.autopilot, enabled: !on, interval_min: 60 } });
+        if (r.ok === false) { toast(r.error || "Could not change auto re-scan.", "err"); return; }
+        toast(!on ? "Auto re-scan on — this assessment re-runs every hour in the background." : "Auto re-scan off.", "ok");
+        await refreshOpenChat(); renderThread();
+      } catch (err) { toast(err.message, "err"); }
+      return;
+    }
     if (t.dataset.fixPrompt) {
       window.open(`/api/swarm/fix-prompt?chat=${t.dataset.fixPrompt}`, "_blank");
       return;
@@ -1488,6 +1547,15 @@ function wire() {
       S.sevFilter = t.dataset.sev;
       $$(".filter-btn[data-sev]").forEach((b) => b.classList.toggle("on", b === t));
       renderFindings();
+      return;
+    }
+    if (t.dataset.rate) {
+      try {
+        await api("/api/rating", { method: "POST", body: { stars: Number(t.dataset.rate) } });
+        $("#rating-note").textContent = `You rated ${t.dataset.rate} of 5 — thank you.`;
+        $$("#rating-stars .btn").forEach((b) => { b.classList.toggle("btn-primary", Number(b.dataset.rate) <= Number(t.dataset.rate)); b.classList.toggle("btn-ghost", Number(b.dataset.rate) > Number(t.dataset.rate)); });
+        toast("Rating saved. Thank you!", "ok");
+      } catch (err) { toast(err.message, "err"); }
       return;
     }
     if (t.dataset.revokeToken) {
@@ -1533,7 +1601,18 @@ function wire() {
   ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
   dz.addEventListener("drop", (e) => startNewScanWithFiles(e.dataTransfer.files));
-  $("#file-input").addEventListener("change", (e) => { const picked = Array.from(e.target.files || []); e.target.value = ""; startNewScanWithFiles(picked); });
+  $("#file-input").addEventListener("change", (e) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!picked.length) return;
+    if (S.uploadIntoOpenChat && S.chat && S.chat.id) {
+      S.uploadIntoOpenChat = false;
+      uploadFilesIntoChat(picked, S.chat.id);
+    } else {
+      S.uploadIntoOpenChat = false;
+      startNewScanWithFiles(picked);
+    }
+  });
   $("#folder-input").addEventListener("change", (e) => { const picked = Array.from(e.target.files || []); e.target.value = ""; startNewScanWithFiles(picked); });
 
   /* global drag & drop */
@@ -1564,7 +1643,10 @@ function wire() {
     if (!S.chat) return;
     try { await api(`/api/chats/${S.chat.id}/rename`, { method: "POST", body: { target: e.target.value.trim() } }); } catch (err) { toast(err.message, "err"); }
   });
-  $("#chat-add").addEventListener("click", () => $("#file-input").click());
+  $("#chat-add").addEventListener("click", () => {
+    S.uploadIntoOpenChat = !!(S.chat && S.chat.id);
+    $("#file-input").click();
+  });
   $("#chat-run-agents").addEventListener("click", () => { if (S.chat) runAgentsOn(S.chat.id); });
   $("#chat-report").addEventListener("click", () => { if (S.chat) openReport(S.chat.id); });
   $("#chat-delete").addEventListener("click", async () => {
