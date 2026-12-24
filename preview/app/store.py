@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -300,6 +301,23 @@ CREATE TABLE IF NOT EXISTS security_alerts (
     read_at REAL
 );
 CREATE INDEX IF NOT EXISTS alerts_user ON security_alerts(user_id, id);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'idle',
+    input TEXT,
+    output TEXT,
+    log TEXT NOT NULL DEFAULT '[]',
+    findings INTEGER NOT NULL DEFAULT 0,
+    started_at REAL,
+    finished_at REAL
+);
+CREATE INDEX IF NOT EXISTS agent_runs_chat ON agent_runs(chat_id);
 CREATE TABLE IF NOT EXISTS rate_limits (
     key TEXT PRIMARY KEY,
     started REAL NOT NULL,
@@ -589,6 +607,111 @@ def upsert_user(
             )
         row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     return _user(row) or {}
+
+
+
+# ---------------------------------------------------- per-browser identities
+
+def meta_get(key: str) -> str | None:
+    init()
+    with conn() as db:
+        row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else None
+
+
+def meta_set(key: str, value: str) -> None:
+    init()
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO meta(key, value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+
+
+# The operator account is the owner of the seeded starter workspace. The
+# browsers that existed before per-browser identities shipped keep that
+# account; every new browser gets its own isolated guest account instead of
+# sharing one. This cutoff is fixed at the moment the isolation shipped.
+OPERATOR_VID_CUTOFF = 1798038000.0  # 2026-12-23 15:00 local, before this build
+
+
+def operator_vids() -> set[str]:
+    """Visitor ids that belong to the operator account (the owner's own
+    browsers). Captured once from the visitor table, then held in meta so
+    the answer never changes."""
+    saved = meta_get("operator_vids")
+    if saved is not None:
+        return {v for v in saved.split(",") if v}
+    init()
+    with conn() as db:
+        rows = db.execute(
+            "SELECT vid FROM visitors WHERE first_seen < ?", (OPERATOR_VID_CUTOFF,)
+        ).fetchall()
+    vids = {str(r["vid"]) for r in rows}
+    meta_set("operator_vids", ",".join(sorted(vids)))
+    return vids
+
+
+def guest_user(vid: str) -> dict:
+    """One isolated account per browser. Two visitors never share chats,
+    uploads, settings or keys, even without signing in."""
+    init()
+    now = time.time()
+    subject = str(vid)[:64] or uuid.uuid4().hex
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT * FROM users WHERE provider = 'guest' AND subject = ?", (subject,)
+        ).fetchone()
+        if row is None:
+            uid = uuid.uuid4().hex[:16]
+            db.execute(
+                "INSERT INTO users(id, provider, subject, email, name, avatar, created_at, last_seen)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (uid, "guest", subject, "", "Guest", "", now, now),
+            )
+            row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        elif now - float(row["last_seen"] or 0) > 300:
+            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, row["id"]))
+    return _user(row) or {}
+
+
+def set_password(user_id: str, password: str) -> tuple[bool, str]:
+    """Give an account a password (or replace one). Every other session of
+    the account is signed out, so a stolen session cannot survive the change."""
+    init()
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
+        return False, "Your password needs at least one letter and one number."
+    if len(password) < 8 or len(password) > 128:
+        return False, "Your password must be 8 to 128 characters."
+    now = time.time()
+    with _LOCK, conn() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            return False, "Account not found."
+        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    return True, ""
+
+
+def change_password(user_id: str, current: str, new: str) -> tuple[bool, str]:
+    init()
+    with conn() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not row["password_hash"] or not verify_password(current, row["password_hash"]):
+        return False, "The current password is not correct."
+    return set_password(user_id, new)
+
+
+def drop_other_sessions(user_id: str, keep_token: str | None) -> int:
+    init()
+    with _LOCK, conn() as db:
+        if keep_token:
+            cur = db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, keep_token))
+        else:
+            cur = db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    return cur.rowcount
+
 
 
 # --------------------------------------------------------- email accounts

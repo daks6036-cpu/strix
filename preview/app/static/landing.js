@@ -20,9 +20,9 @@
     .then(function (res) { return res.ok ? res.json() : null; })
     .then(function (data) {
       if (!data) return;
-      fill("st-agents", fmt(data.specialists || data.agents));
-      fill("st-agents-2", fmt(data.specialists || data.agents));
-      fill("st-sub", fmt(data.subagents));
+      fill("st-agents", fmt(data.agents));
+      fill("st-agents-2", fmt(data.agents));
+      fill("st-lenses", fmt(data.lenses));
       fill("st-rules", fmt(data.rules));
     })
     .catch(function () { /* offline: the defaults in the page stay */ });

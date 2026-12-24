@@ -51,6 +51,8 @@ if str(APP_DIR) not in sys.path:
 from envcompat import env_value, runtime_data_dir  # noqa: E402
 
 import auth  # noqa: E402
+import agents as agent_pipeline  # noqa: E402
+import report as report_engine  # noqa: E402
 import cloud  # noqa: E402
 import connectors  # noqa: E402
 import leakguard  # noqa: E402
@@ -270,9 +272,24 @@ def needs_key(user_id: str | None = None) -> bool:
 def me_payload(user: dict | None) -> dict:
     flags = store.user_flags(user)
     uid = user["id"] if user else None
+    provider = str((user or {}).get("provider") or "")
+    has_password = False
+    if uid:
+        try:
+            with store.conn() as db:
+                row = db.execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+            has_password = bool(row and row["password_hash"])
+        except Exception:  # noqa: BLE001
+            has_password = False
     return {"user": user, "show_rating": flags["show_rating"], "needs_key": needs_key(uid),
             "two_factor": store.twofa_status(uid),
-            "alerts_unread": store.alert_unread(uid)}
+            "alerts_unread": store.alert_unread(uid),
+            "identity": {
+                "kind": "account" if provider in {"email", "google", "apple"} else provider or "guest",
+                "is_guest": provider == "guest",
+                "is_operator": provider == "local",
+                "has_password": has_password,
+            }}
 
 
 def chat_path(chat_id: str) -> Path:
@@ -1157,6 +1174,14 @@ def _finish(chat_id: str, code: int, error: str | None, before: set[str] | None)
         )
         save_chat(chat)
         store.activity_add(chat.get("owner_id"), chat_id, "scan", text[:400])
+    # A completed scan is followed by the ten-agent pipeline: it attributes
+    # every finding to the agent that owns its category, verifies the
+    # evidence against the source and builds the structured report.
+    if run.get("status") == "completed" and (chat.get("source") or {}):
+        try:
+            agent_pipeline.start_pipeline(chat_id, user_id=str(chat.get("owner_id") or "") or None)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def stop_scan(chat_id: str) -> bool:
@@ -2214,6 +2239,18 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 
+    def _with_vid(self, cookies: list[str] | None) -> list[str]:
+        """Attach a fresh visitor id cookie when this request minted one."""
+        out = list(cookies or [])
+        pending = getattr(self, "_pending_vid", None)
+        if pending and not any(c.startswith(VISITOR_COOKIE + "=") for c in out):
+            out.append(self._cookie_header(VISITOR_COOKIE, pending))
+            try:
+                store.note_visit(pending, urlsplit(self.path).path)
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
     def _json(self, status: HTTPStatus | int, payload, cookies: list[str] | None = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(int(status))
@@ -2226,7 +2263,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        for cookie in cookies or []:
+        for cookie in self._with_vid(cookies):
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
@@ -2335,12 +2372,35 @@ class Handler(BaseHTTPRequestHandler):
         return owner.scheme in {"http", "https"} and owner.netloc.lower() in {a.lower() for a in allowed}
 
     def _user(self) -> dict | None:
+        """Who is asking. A signed-in session always wins. Without one, each
+        browser gets its own isolated identity: the owner's own browsers
+        keep the operator account that holds the seeded workspace, and every
+        other browser gets a private guest account. Two visitors never share
+        chats, uploads, settings or API keys."""
         user = store.session_user(self._cookie(SESSION_COOKIE))
         if user and user.get("provider") == "guest":
+            # A session should never belong to a guest identity; ignore it.
             user = None
-        # No sign-in wall: without a session the local operator account is
-        # used, so uploads and scans work the moment the page opens.
-        return user or store.local_user()
+        if user:
+            return user
+        vid = self._vid()
+        if vid and vid in store.operator_vids():
+            return store.local_user()
+        return store.guest_user(vid or "")
+
+    def _vid(self) -> str | None:
+        """The visitor id of this browser. A browser without one is given a
+        fresh id, and the id is set on the response, so API-first clients
+        keep a stable identity too."""
+        vid = self._cookie(VISITOR_COOKIE)
+        if vid:
+            return vid
+        pending = getattr(self, "_pending_vid", None)
+        if pending:
+            return pending
+        vid = uuid.uuid4().hex
+        self._pending_vid = vid
+        return vid
 
     def _uid(self) -> str | None:
         user = self._user()
@@ -2429,8 +2489,10 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, path: str) -> None:
         """``/`` is the landing page; ``/app`` opens the console at once.
 
-        There is no sign-in wall: the local operator account is always in
-        use, so Get Started drops straight into a working app.
+        There is no sign-in wall: every browser gets an identity the moment
+        the page opens (its own private guest account unless it belongs to
+        the operator), so Get Started drops straight into a working app and
+        no two visitors share data.
         """
         cookies: list[str] = []
         vid = self._cookie(VISITOR_COOKIE)
@@ -2460,7 +2522,7 @@ class Handler(BaseHTTPRequestHandler):
         if gzip_ok and not same:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
-        for cookie in cookies or []:
+        for cookie in self._with_vid(cookies):
             self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -2546,6 +2608,78 @@ class Handler(BaseHTTPRequestHandler):
         store.activity_add(user["id"], "", "account",
                            "Email account created." if action == "register" else "Signed in with email.")
         self._json(HTTPStatus.OK, {"ok": True, "user": user, "next": "/app?signin=1"}, cookies=jars)
+
+    def _account_password(self) -> None:
+        """Set a password on an account that has none (the operator and guest
+        identities), or change an existing one. A change signs out every
+        other session of the account."""
+        user = self._user()
+        if user is None:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(6, 300, "account-password"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many password changes. Wait a few minutes."})
+            return
+        body = self._body()
+        current = str(body.get("current_password") or "")
+        new = str(body.get("new_password") or "")
+        uid = user["id"]
+        with store.conn() as db:
+            stored = db.execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+        has_password = bool(stored and stored["password_hash"])
+        if has_password:
+            ok, problem = store.change_password(uid, current, new)
+        else:
+            ok, problem = store.set_password(uid, new)
+        if not ok:
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": problem})
+            return
+        token = store.create_session(uid)
+        store.activity_add(uid, "", "account", "Password set or changed; other sessions signed out.")
+        self._json(
+            HTTPStatus.OK,
+            {"ok": True, "user": store.session_user(token)},
+            cookies=[self._cookie_header(SESSION_COOKIE, token)],
+        )
+
+    def _report_finding(self) -> None:
+        """Mark one of this account's findings as a false positive, or take
+        the mark back. The report is rebuilt so the counts stay honest."""
+        body = self._body()
+        chat_id = str(body.get("chat_id") or "")
+        finding_id = str(body.get("finding_id") or "")
+        chat = self._owned_chat(chat_id)
+        if chat is None:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+            return
+        if not re.fullmatch(r"vuln-\d{1,6}", finding_id):
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "unknown finding"})
+            return
+        marked = bool(body.get("false_positive"))
+        note = str(body.get("note") or "")[:400]
+        changed = False
+        for item in chat.get("findings") or []:
+            if item.get("id") == finding_id:
+                item["false_positive"] = marked
+                item["false_positive_note"] = note if marked else ""
+                if marked:
+                    item["verification"] = "false-positive"
+                    item["verification_note"] = "Marked as a false positive by the account owner." + (
+                        f" Reason: {note}" if note else "")
+                else:
+                    item["verification"] = "unverified"
+                    item["verification_note"] = "The false-positive mark was removed; run verification again."
+                changed = True
+                break
+        if not changed:
+            self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown finding"})
+            return
+        save_chat(chat)
+        try:
+            report_engine.build_report(chat_id, user_id=self._uid())
+        except Exception:  # noqa: BLE001
+            pass
+        self._json(HTTPStatus.OK, {"ok": True, "finding_id": finding_id, "false_positive": marked})
 
     def _oauth_callback(self, vendor: str, form: dict) -> None:
         """Come back from Google or Apple with a code, and open a session."""
@@ -3115,6 +3249,12 @@ class Handler(BaseHTTPRequestHandler):
                         "providers": PROVIDERS,
                         "preflight": preflight(uid),
                         "me": user,
+                        "identity": me_payload(user)["identity"],
+                        "agents": [{"id": a["id"], "name": a["name"], "role": a["role"]}
+                                   for a in agent_pipeline.AGENTS],
+                        "counts": {"agents": agent_pipeline.AGENT_COUNT,
+                                   "lenses": agent_pipeline._lens_count(),
+                                   "rules": agent_pipeline._rule_count()},
                         "show_rating": flags["show_rating"],
                         "needs_key": needs_key(uid),
                         "two_factor": store.twofa_status(uid),
@@ -3141,19 +3281,54 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/stats":
                 payload = dict(store.stats())
-                payload["agents"] = _roster_count()
-                payload["subagents"] = _subagent_count()
-                try:
-                    import swarm_engine  # noqa: PLC0415
-                    payload["specialists"] = len(swarm_engine.AGENT_ROSTER)
-                except Exception:  # noqa: BLE001
-                    payload["specialists"] = payload["agents"]
-                try:
-                    import local_engine  # noqa: PLC0415
-                    payload["rules"] = len(local_engine.RULES)
-                except Exception:  # noqa: BLE001
-                    payload["rules"] = 0
+                # True counts only: the ten agents that really execute, the
+                # thirty detection lenses and the 108 static rules.
+                payload["agents"] = agent_pipeline.AGENT_COUNT
+                payload["lenses"] = agent_pipeline._lens_count()
+                payload["rules"] = agent_pipeline._rule_count()
+                payload["specialists"] = agent_pipeline.AGENT_COUNT
                 self._json(HTTPStatus.OK, payload)
+                return
+            if path == "/api/agents":
+                query = parse_qs(urlsplit(self.path).query)
+                chat_id = str((query.get("chat_id") or [""])[0]) or None
+                uid = self._uid()
+                if chat_id and self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                self._json(HTTPStatus.OK, agent_pipeline.agent_overview(uid, chat_id))
+                return
+            if path == "/api/agents/live":
+                query = parse_qs(urlsplit(self.path).query)
+                chat_id = str((query.get("chat_id") or [""])[0])
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                live = agent_pipeline.live_status(chat_id)
+                chat = load_chat(chat_id, self._uid()) or {}
+                self._json(HTTPStatus.OK, {"live": live, "agent_run": chat.get("agent_run")})
+                return
+            if path.startswith("/api/report/"):
+                rest = path[len("/api/report/"):]
+                parts = rest.split("/")
+                chat_id = parts[0]
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                uid = self._uid()
+                try:
+                    built = report_engine.build_report(chat_id, user_id=uid)
+                except ValueError:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    self._server_error(exc)
+                    return
+                if len(parts) > 1 and parts[1] == "md":
+                    markdown = Path(built["markdown_path"]).read_text(encoding="utf-8")
+                    self._send_text("security-report.md", markdown, "text/markdown; charset=utf-8")
+                    return
+                self._json(HTTPStatus.OK, {"ok": True, "report": built})
                 return
             if path == "/api/connectors":
                 self._json(HTTPStatus.OK, self._connectors_payload())
@@ -3291,6 +3466,40 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path in {"/api/auth/register", "/api/auth/login"}:
                 self._email_auth("register" if path.endswith("register") else "login")
+                return
+            if path == "/api/agents/run":
+                body = self._body()
+                chat_id = str(body.get("chat_id") or "")
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+                    return
+                if not self._rate_user(12, 300, "agent-run"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS,
+                               {"ok": False, "error": "Too many agent runs. Wait a few minutes."})
+                    return
+                result = agent_pipeline.start_pipeline(chat_id, user_id=self._uid())
+                status = HTTPStatus.OK if result.get("ok") else HTTPStatus.CONFLICT
+                self._json(status, result)
+                return
+            if path == "/api/report/enhance":
+                body = self._body()
+                chat_id = str(body.get("chat_id") or "")
+                if not valid_id(chat_id) or self._owned_chat(chat_id) is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
+                    return
+                if not self._rate_user(6, 300, "report-enhance"):
+                    self._json(HTTPStatus.TOO_MANY_REQUESTS,
+                               {"ok": False, "error": "Too many AI report requests. Wait a few minutes."})
+                    return
+                result = report_engine.enhance_with_ai(chat_id, self._uid())
+                status = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST
+                self._json(status, result)
+                return
+            if path == "/api/report/finding":
+                self._report_finding()
+                return
+            if path == "/api/account/password":
+                self._account_password()
                 return
             if path == "/api/auth/logout":
                 store.drop_session(self._cookie(SESSION_COOKIE))
@@ -3553,6 +3762,7 @@ class Handler(BaseHTTPRequestHandler):
         if api_key is not None and len(str(api_key)) > 1000:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "The API key is too long."})
             return
+        remove_key = bool(body.get("remove_key"))
         if len(model) > 200:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "The model name is too long."})
             return
@@ -3560,7 +3770,9 @@ class Handler(BaseHTTPRequestHandler):
         settings = load_settings(uid)
         entry = settings["providers"].get(pid) or {}
         entry["model"] = model
-        if api_key is not None and str(api_key).strip():
+        if remove_key:
+            entry.pop("api_key", None)
+        elif api_key is not None and str(api_key).strip():
             entry["api_key"] = str(api_key).strip()
         # Only a local server needs a base URL. Saving one on a cloud provider
         # would send its key to the wrong host.

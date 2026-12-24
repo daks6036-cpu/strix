@@ -1,0 +1,1092 @@
+"""Smartoai agent hierarchy - ten agents that genuinely execute.
+
+Every agent below is a real unit of work inside one pipeline. Nothing here
+is decorative: each agent has a defined responsibility, takes a defined
+input, produces a defined output, calls real detection tools in this code
+base, writes execution logs, and has an explicit completion criterion. When
+an agent cannot run (for example no source is uploaded) it reports itself as
+inactive with the reason, instead of pretending to work.
+
+The ten agents:
+
+1.  Orchestrator              plans the run, schedules the rest, tracks progress
+2.  Application Reconnaissance inventories files, languages, frameworks, entry points
+3.  Static Analysis           rule sweep (108 rules) + core lenses on every text file
+4.  Authentication Security   auth, session, JWT, privilege, CSRF, rate-limit lenses
+5.  API Security              GraphQL, mass-assignment, WebSocket, redirect lenses
+6.  Dependency Analysis       supply-chain + cloud-config lenses + manifest audit
+7.  Frontend Security         XSS, client-exposure, CORS/header lenses
+8.  Backend Security          injection, traversal, SSRF, upload, XXE, logic lenses
+9.  Verification              re-checks every finding against the current source
+10. Report Generation         builds the structured report from verified results
+
+The detection tools are the existing engines of this app: the 108-rule set in
+``local_engine`` and the 30-category lens engine in ``vuln_lenses``. The
+agents partition that work by domain, so every category has exactly one owner
+and every finding is attributed to the agent that actually produced it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from envcompat import runtime_data_dir
+
+APP_DIR = Path(__file__).resolve().parent
+DATA_DIR = runtime_data_dir(APP_DIR)
+CHATS_DIR = DATA_DIR / "chats"
+SOURCES_DIR = DATA_DIR / "sources"
+REPORTS_DIR = DATA_DIR / "reports"
+
+CHAT_LOCK = threading.Lock()
+RUNNING: dict[str, dict] = {}  # chat_id -> live run state
+
+
+def _iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+# ------------------------------------------------------------------ the roster
+
+AGENTS: list[dict] = [
+    {
+        "id": "orchestrator",
+        "name": "Orchestrator",
+        "role": "Plans the run, schedules every other agent, tracks progress and aggregates the result.",
+        "input": "The chat record and its uploaded source.",
+        "output": "An execution plan, per-agent task states and one run summary.",
+        "tools": ["plan", "schedule", "progress tracking"],
+        "runs_when": "Always, first and last.",
+        "done_when": "Every scheduled agent has finished, errored or reported itself inactive, and the run summary is written.",
+        "categories": [],
+    },
+    {
+        "id": "recon",
+        "name": "Application Reconnaissance",
+        "role": "Inventories the uploaded application: files, languages, frameworks, manifests and entry points.",
+        "input": "The uploaded source tree.",
+        "output": "A file inventory with language and framework detection, manifest list and entry-point candidates.",
+        "tools": ["file walk", "language detection", "framework fingerprints"],
+        "runs_when": "A source tree exists in this chat.",
+        "done_when": "Every file in scope is counted and classified, or the file cap is reached and noted.",
+        "categories": [],
+    },
+    {
+        "id": "static-analysis",
+        "name": "Static Analysis",
+        "role": "Runs the 108-rule engine and the core code lenses over every text file in scope.",
+        "input": "Text files from the source tree.",
+        "output": "Findings with file, line, matched snippet and rule or lens attribution.",
+        "tools": ["local_engine.RULES (108 rules)", "vuln_lenses core categories"],
+        "runs_when": "At least one text file is in scope.",
+        "done_when": "Every text file was scanned by the rule set and the core lenses, or the finding cap stopped the pass and that is noted in the log.",
+        "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging"],
+    },
+    {
+        "id": "auth-security",
+        "name": "Authentication Security",
+        "role": "Hunts broken authentication: session flaws, JWT handling, privilege paths, CSRF and missing auth rate limits.",
+        "input": "Server-side and client code that touches identity.",
+        "output": "Authentication findings attributed to this agent.",
+        "tools": ["vuln_lenses: auth-session, jwt, privilege, csrf, rate-limit"],
+        "runs_when": "At least one file matches the categories' extensions.",
+        "done_when": "Every in-scope file was reviewed by all five authentication categories.",
+        "categories": ["auth-session", "jwt", "privilege", "csrf", "rate-limit"],
+    },
+    {
+        "id": "api-security",
+        "name": "API Security",
+        "role": "Reviews API surfaces: GraphQL exposure, mass assignment, WebSocket trust and open redirects.",
+        "input": "API route, schema and handler code.",
+        "output": "API findings attributed to this agent.",
+        "tools": ["vuln_lenses: graphql, mass-assignment, websocket, open-redirect"],
+        "runs_when": "At least one file matches the categories' extensions.",
+        "done_when": "Every in-scope file was reviewed by all four API categories.",
+        "categories": ["graphql", "mass-assignment", "websocket", "open-redirect"],
+    },
+    {
+        "id": "dependency-analysis",
+        "name": "Dependency Analysis",
+        "role": "Audits manifests and build files: supply-chain lenses plus real manifest checks (install hooks, unpinned sources, missing lockfiles).",
+        "input": "Manifest and CI files (package.json, requirements.txt, CI workflows, Dockerfiles, IaC).",
+        "output": "Supply-chain and dependency findings attributed to this agent.",
+        "tools": ["vuln_lenses: supply-chain, cloud-config", "manifest audit"],
+        "runs_when": "The tree contains at least one manifest, CI or infrastructure file.",
+        "done_when": "Every manifest in scope was audited and the supply-chain and cloud-config lenses ran over matching files.",
+        "categories": ["supply-chain", "cloud-config"],
+    },
+    {
+        "id": "frontend-security",
+        "name": "Frontend Security",
+        "role": "Reviews the browser side: XSS sinks, secrets exposed in client code and CORS or header mistakes.",
+        "input": "HTML, JavaScript and template files.",
+        "output": "Frontend findings attributed to this agent.",
+        "tools": ["vuln_lenses: xss, client-exposure, headers-cors"],
+        "runs_when": "The tree contains at least one frontend file.",
+        "done_when": "Every frontend file was reviewed by all three frontend categories.",
+        "categories": ["xss", "client-exposure", "headers-cors"],
+    },
+    {
+        "id": "backend-security",
+        "name": "Backend Security",
+        "role": "Reviews the server side: SQL/NoSQL/command injection, template injection, traversal, SSRF, uploads, XXE, business logic and email injection.",
+        "input": "Server-side source files.",
+        "output": "Backend findings attributed to this agent.",
+        "tools": ["vuln_lenses: injection-sql, nosql, injection-command, template-injection, path-traversal, ssrf, file-upload, xxe, business-logic, email-injection"],
+        "runs_when": "The tree contains at least one backend source file.",
+        "done_when": "Every backend file was reviewed by all ten backend categories.",
+        "categories": ["injection-sql", "nosql", "injection-command", "template-injection",
+                       "path-traversal", "ssrf", "file-upload", "xxe", "business-logic", "email-injection"],
+    },
+    {
+        "id": "verification",
+        "name": "Verification",
+        "role": "Re-checks every finding against the current source and marks it confirmed, potential or unverified; removes duplicates.",
+        "input": "All findings recorded for this chat and the source tree.",
+        "output": "Each finding carries a verification state and a note with the reason.",
+        "tools": ["evidence re-match against current files", "deduplication"],
+        "runs_when": "The chat has at least one finding.",
+        "done_when": "Every finding has a verification state and duplicates are removed.",
+        "categories": [],
+    },
+    {
+        "id": "report-generation",
+        "name": "Report Generation",
+        "role": "Builds the structured security report from the verified findings: executive summary, scope, methodology, findings by severity, evidence, remediation, verification results and limitations.",
+        "input": "Verified findings, the recon output and the agent run log.",
+        "output": "report.json and report.md stored with the chat and served in the dashboard.",
+        "tools": ["report.build_report"],
+        "runs_when": "The pipeline reached this stage; runs even with zero findings so the report can say so honestly.",
+        "done_when": "The report files are written and linked to the run.",
+        "categories": [],
+    },
+]
+
+AGENT_BY_ID = {a["id"]: a for a in AGENTS}
+AGENT_COUNT = len(AGENTS)
+
+
+# --------------------------------------------------------------- small helpers
+
+def _chat_path(chat_id: str) -> Path:
+    return CHATS_DIR / f"{chat_id}.json"
+
+
+def _read_chat(chat_id: str) -> dict | None:
+    try:
+        data = json.loads(_chat_path(chat_id).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _write_chat(chat: dict) -> None:
+    chat["updated_at"] = time.time()
+    path = _chat_path(chat["id"])
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(chat, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _update_chat(chat_id: str, mutator) -> dict | None:
+    with CHAT_LOCK:
+        chat = _read_chat(chat_id)
+        if chat is None:
+            return None
+        mutator(chat)
+        _write_chat(chat)
+        return chat
+
+
+def source_dir_for(chat: dict) -> Path | None:
+    stored = SOURCES_DIR / str(chat.get("id") or "")
+    if stored.is_dir():
+        return stored
+    source = chat.get("source") or {}
+    raw = str(source.get("path") or "")
+    if raw:
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = APP_DIR.parent.parent / raw if (APP_DIR.parent.parent / raw).exists() else APP_DIR / raw
+        if candidate.exists():
+            return candidate
+    return None
+
+
+# --------------------------------------------------------- agent_runs plumbing
+
+def _run_row_create(chat_id: str, agent_id: str, run_id: str) -> int:
+    import store  # noqa: PLC0415
+    with store.conn() as db:
+        cur = db.execute(
+            "INSERT INTO agent_runs (chat_id, agent_id, status, input, output, log, findings, started_at)"
+            " VALUES (?, ?, 'queued', '', '', '[]', 0, ?)",
+            (chat_id, agent_id, _iso()),
+        )
+        db.commit()
+        return int(cur.lastrowid or 0)
+
+
+def _run_row_update(row_id: int, **fields) -> None:
+    import store  # noqa: PLC0415
+    if not fields:
+        return
+    cols, vals = [], []
+    for key, value in fields.items():
+        if key in {"input", "output", "log"} and not isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=False)
+        cols.append(f"{key} = ?")
+        vals.append(value)
+    vals.append(row_id)
+    with store.conn() as db:
+        db.execute(f"UPDATE agent_runs SET {', '.join(cols)} WHERE id = ?", vals)
+        db.commit()
+
+
+class AgentContext:
+    """One agent's execution state during a pipeline run."""
+
+    def __init__(self, chat_id: str, agent: dict, run_id: str):
+        self.chat_id = chat_id
+        self.agent = agent
+        self.run_id = run_id
+        self.row_id = _run_row_create(chat_id, agent["id"], run_id)
+        self.log: list[dict] = []
+        self.findings = 0
+        self.started = time.time()
+        self.input_summary = ""
+        self.output_summary: dict = {}
+
+    def line(self, text: str) -> None:
+        self.log.append({"t": _iso(), "line": text})
+        live = RUNNING.get(self.chat_id)
+        if live is not None:
+            live["agents"][self.agent["id"]]["log_tail"] = text
+            live["agents"][self.agent["id"]]["status"] = "running"
+
+    def start(self, input_summary: str) -> None:
+        self.input_summary = input_summary
+        _run_row_update(self.row_id, status="running", input=input_summary, started_at=_iso())
+        live = RUNNING.get(self.chat_id)
+        if live is not None:
+            entry = live["agents"][self.agent["id"]]
+            entry["status"] = "running"
+            entry["started_at"] = _iso()
+
+    def finish(self, status: str, output: dict | None = None, findings: int = 0) -> None:
+        self.output_summary = output or {}
+        self.findings = findings
+        _run_row_update(
+            self.row_id,
+            status=status,
+            output=self.output_summary,
+            log=self.log,
+            findings=findings,
+            finished_at=_iso(),
+        )
+        live = RUNNING.get(self.chat_id)
+        if live is not None:
+            entry = live["agents"][self.agent["id"]]
+            entry["status"] = status
+            entry["findings"] = findings
+            entry["finished_at"] = _iso()
+            entry["output"] = self.output_summary
+            entry["seconds"] = round(time.time() - self.started, 2)
+
+    def inactive(self, reason: str) -> None:
+        self.line(f"Inactive: {reason}")
+        self.finish("skipped", {"inactive_reason": reason})
+
+
+# ------------------------------------------------------------- finding storage
+
+_SEV_CVSS = {"critical": 9.1, "high": 7.5, "medium": 5.3, "low": 3.1, "info": 0.0}
+
+
+def _finding_key(item: dict) -> tuple:
+    return (str(item.get("title") or "").strip().lower(),
+            str(item.get("endpoint") or "").strip().lower())
+
+
+def _next_vuln_number(findings: list[dict]) -> int:
+    highest = 0
+    for item in findings:
+        match = re.fullmatch(r"vuln-(\d+)", str(item.get("id") or ""))
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return highest + 1
+
+
+def _engine_finding_to_chat(item: dict, agent: dict, number: int) -> dict:
+    location = (item.get("code_locations") or [{}])[0]
+    file_name = str(location.get("file") or "")
+    line_no = location.get("start_line")
+    endpoint = f"{file_name}:{line_no}" if file_name and line_no else (file_name or item.get("endpoint") or "")
+    out = {
+        "id": f"vuln-{number:04d}",
+        "title": item.get("title") or "Untitled finding",
+        "severity": str(item.get("severity") or "info"),
+        "cvss": item.get("cvss") if item.get("cvss") is not None else _SEV_CVSS.get(str(item.get("severity")), 0.0),
+        "endpoint": endpoint,
+        "description": item.get("description") or "",
+        "remediation": item.get("remediation_steps") or item.get("remediation") or "",
+        "fix_status": "manual",
+        "fix_note": "",
+        "fix_diff": "",
+        "cwe": item.get("cwe") or "",
+        "agent_id": agent["id"],
+        "agent_name": agent["name"],
+        "category": item.get("category") or agent["id"],
+        "confidence": item.get("confidence") or "high",
+        "evidence": item.get("evidence") or (f"`{location.get('snippet')}`" if location.get("snippet") else ""),
+        "technical_analysis": item.get("technical_analysis") or item.get("analysis") or "",
+        "verification": "unverified",
+        "verification_note": "Not verified yet.",
+        "source": "agent",
+        "run_at": _iso(),
+    }
+    return out
+
+
+def _merge_findings(chat_id: str, agent: dict, engine_items: list[dict]) -> tuple[int, int]:
+    """Add new findings and attribute existing identical ones to the agent.
+
+    Returns (added, attributed).
+    """
+    added = 0
+    attributed = 0
+
+    def mutate(chat: dict) -> None:
+        nonlocal added, attributed
+        findings = chat.setdefault("findings", [])
+        index = {_finding_key(f): f for f in findings}
+        number = _next_vuln_number(findings)
+        for item in engine_items:
+            shaped = _engine_finding_to_chat(item, agent, number)
+            key = _finding_key(shaped)
+            existing = index.get(key)
+            if existing is not None:
+                if not existing.get("agent_id"):
+                    existing["agent_id"] = agent["id"]
+                    existing["agent_name"] = agent["name"]
+                    existing["category"] = shaped["category"]
+                    existing.setdefault("cwe", shaped["cwe"])
+                    if not existing.get("evidence"):
+                        existing["evidence"] = shaped["evidence"]
+                    attributed += 1
+                continue
+            findings.append(shaped)
+            index[key] = shaped
+            number += 1
+            added += 1
+
+    _update_chat(chat_id, mutate)
+    return added, attributed
+
+
+# --------------------------------------------------------------- file scoping
+
+def _files_in_scope(root: Path) -> list[Path]:
+    import local_engine  # noqa: PLC0415
+    return local_engine.source_files(root)
+
+
+def _rel(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _read(path: Path) -> str:
+    import local_engine  # noqa: PLC0415
+    return local_engine.read_text(path)
+
+
+# -------------------------------------------------------------- reconnaissance
+
+_LANG_BY_EXT = {
+    "py": "Python", "js": "JavaScript", "mjs": "JavaScript", "cjs": "JavaScript",
+    "ts": "TypeScript", "tsx": "TypeScript (React)", "jsx": "JavaScript (React)",
+    "vue": "Vue", "svelte": "Svelte", "php": "PHP", "rb": "Ruby", "go": "Go",
+    "java": "Java", "kt": "Kotlin", "cs": "C#", "rs": "Rust", "c": "C", "h": "C header",
+    "cpp": "C++", "hpp": "C++ header", "swift": "Swift", "scala": "Scala",
+    "sql": "SQL", "sh": "Shell", "bash": "Shell", "yml": "YAML", "yaml": "YAML",
+    "json": "JSON", "html": "HTML", "htm": "HTML", "css": "CSS", "tf": "Terraform",
+    "gradle": "Gradle", "lua": "Lua", "ex": "Elixir", "exs": "Elixir", "pl": "Perl",
+    "dockerfile": "Dockerfile",
+}
+
+_MANIFEST_NAMES = {
+    "package.json": "npm", "requirements.txt": "pip", "pyproject.toml": "Python project",
+    "pipfile": "pipenv", "poetry.lock": "poetry", "go.mod": "Go modules",
+    "cargo.toml": "Cargo", "cargo.lock": "Cargo lockfile", "gemfile": "Bundler",
+    "composer.json": "Composer", "pom.xml": "Maven", "build.gradle": "Gradle",
+    "dockerfile": "Docker", "docker-compose.yml": "Docker Compose",
+    "docker-compose.yaml": "Docker Compose", "package-lock.json": "npm lockfile",
+    "yarn.lock": "yarn lockfile", "pnpm-lock.yaml": "pnpm lockfile",
+}
+
+_FRAMEWORK_HINTS = [
+    ("Django", [r"manage\.py", r"from django", r"django\."]),
+    ("Flask", [r"from flask", r"import flask"]),
+    ("FastAPI", [r"fastapi", r"from fastapi"]),
+    ("Express", [r"require\(['\"]express", r"from ['\"]express"]),
+    ("Next.js", [r"next/", r"next\.config"]),
+    ("React", [r"from ['\"]react", r"require\(['\"]react"]),
+    ("Vue", [r"from ['\"]vue", r"new Vue"]),
+    ("Angular", [r"@angular/"]),
+    ("Spring", [r"org\.springframework"]),
+    ("Laravel", [r"Illuminate\\"]),
+    ("Rails", [r"Rails\.application", r"config/application\.rb"]),
+]
+
+
+def _run_recon(ctx: AgentContext, root: Path) -> dict:
+    import local_engine  # noqa: PLC0415
+    files = _files_in_scope(root)
+    languages: dict[str, int] = {}
+    manifests: list[dict] = []
+    entry_points: list[str] = []
+    frameworks: set[str] = set()
+    total_bytes = 0
+    text_files = 0
+    for path in files:
+        rel = _rel(path, root)
+        ext = path.suffix.lower().lstrip(".")
+        name = path.name.lower()
+        lang = _LANG_BY_EXT.get(ext) or ("Dockerfile" if name == "dockerfile" else "")
+        if lang:
+            languages[lang] = languages.get(lang, 0) + 1
+        if name in _MANIFEST_NAMES:
+            manifests.append({"file": rel, "kind": _MANIFEST_NAMES[name]})
+        try:
+            total_bytes += path.stat().st_size
+        except OSError:
+            pass
+        text = _read(path)
+        if not text:
+            continue
+        text_files += 1
+        head = text[:4000]
+        if re.search(r"__main__|app\s*=\s*Flask|FastAPI\(|uvicorn\.run|app\.listen|serve\(", head):
+            entry_points.append(rel)
+        for framework, patterns in _FRAMEWORK_HINTS:
+            if framework in frameworks:
+                continue
+            if any(re.search(p, head) or re.search(p, rel) for p in patterns):
+                frameworks.add(framework)
+    top_langs = sorted(languages.items(), key=lambda kv: kv[1], reverse=True)[:8]
+    summary = {
+        "files_total": len(files),
+        "text_files": text_files,
+        "total_bytes": total_bytes,
+        "languages": dict(top_langs),
+        "frameworks": sorted(frameworks),
+        "manifests": manifests[:40],
+        "entry_points": entry_points[:40],
+        "file_cap_reached": len(files) >= local_engine.MAX_FILES,
+    }
+    ctx.line(f"Inventoried {len(files)} files ({text_files} readable as text, {total_bytes} bytes).")
+    if top_langs:
+        ctx.line("Languages: " + ", ".join(f"{k} ({v})" for k, v in top_langs))
+    if frameworks:
+        ctx.line("Frameworks detected: " + ", ".join(sorted(frameworks)))
+    if manifests:
+        ctx.line(f"Manifests found: {len(manifests)} ({', '.join(m['file'] for m in manifests[:6])}{'…' if len(manifests) > 6 else ''})")
+    if entry_points:
+        ctx.line(f"Entry-point candidates: {len(entry_points)}")
+    return summary
+
+
+# --------------------------------------------------------- domain agent runner
+
+def _run_domain_agent(ctx: AgentContext, root: Path, agent: dict) -> tuple[list[dict], dict]:
+    """Run this agent's own lens categories over the files they apply to."""
+    import vuln_lenses  # noqa: PLC0415
+    categories = agent["categories"]
+    items: list[dict] = []
+    scanned = 0
+    matched_files = 0
+    cap = 4000
+    for path in _files_in_scope(root):
+        if len(items) >= cap:
+            ctx.line("Finding cap reached; the pass stops here and that is recorded.")
+            break
+        text = _read(path)
+        if not text:
+            continue
+        rel = _rel(path, root)
+        applicable = []
+        for key in categories:
+            spec = vuln_lenses.CATEGORIES.get(key) or {}
+            exts = spec.get("exts") or set()
+            suffix = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+            if "*" in exts or suffix in exts:
+                applicable.append(key)
+        if not applicable:
+            continue
+        matched_files += 1
+        scanned += 1
+        try:
+            found = vuln_lenses.review_file(rel, text, 1, applicable)
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Review failed on {rel}: {exc}")
+            continue
+        lines = text.splitlines()
+        for item in found:
+            line_no = int(item.get("line") or 1)
+            snippet = lines[line_no - 1].strip()[:220] if 1 <= line_no <= len(lines) else ""
+            item.setdefault("code_locations", [{"file": rel, "start_line": line_no, "snippet": snippet}])
+            item.setdefault("description", item.get("why") or "")
+            item.setdefault("remediation_steps", item.get("fix") or "")
+            item.setdefault("technical_analysis",
+                            f"Lens `{item.get('category', 'lens')}` matched this line in `{rel}`.")
+            item.setdefault("evidence", f"`{snippet}`" if snippet else "")
+            item.setdefault("confidence", "high")
+            item.setdefault("source", "lens")
+            items.append(item)
+    ctx.line(f"Reviewed {matched_files} applicable files with categories: {', '.join(categories)}.")
+    stats = {"files_reviewed": matched_files, "engine_matches": len(items)}
+    return items, stats
+
+
+def _run_static_rules(ctx: AgentContext, root: Path) -> tuple[list[dict], dict]:
+    """The 108-rule engine over every text file."""
+    import local_engine  # noqa: PLC0415
+    files = _files_in_scope(root)
+    found = local_engine.rule_scan(files, root)
+    ctx.line(f"Rule sweep finished: {len(local_engine.RULES)} rules over {len(files)} files, {len(found)} matches.")
+    return found, {"files_scanned": len(files), "rule_matches": len(found)}
+
+
+# ----------------------------------------------------------- dependency audit
+
+_RISKY_RANGE = re.compile(r"^(?:\*|latest|next|x|X|>=?\s*0)$")
+
+
+def _manifest_findings(root: Path) -> list[dict]:
+    """Real manifest checks. Every item produced here is backed by evidence in
+    the actual file: install hooks, unpinned versions, remote sources, missing
+    lockfiles."""
+    items: list[dict] = []
+
+    def add(title: str, severity: str, cwe: str, rel: str, why: str, fix: str,
+            line: int = 1, snippet: str = "") -> None:
+        items.append({
+            "title": title, "severity": severity, "cwe": cwe,
+            "description": why, "remediation_steps": fix,
+            "code_locations": [{"file": rel, "start_line": line, "snippet": snippet}],
+            "category": "dependency-manifest", "confidence": "high",
+            "technical_analysis": f"Manifest audit matched `{rel}`.",
+            "evidence": f"`{snippet}`" if snippet else f"`{rel}`",
+            "source": "manifest-audit",
+        })
+
+    for path in _files_in_scope(root):
+        name = path.name.lower()
+        rel = _rel(path, root)
+        if name == "package.json":
+            try:
+                data = json.loads(_read(path) or "{}")
+            except Exception:  # noqa: BLE001
+                continue
+            scripts = data.get("scripts") or {}
+            for hook in ("preinstall", "install", "postinstall", "prepare"):
+                if hook in scripts:
+                    line = _line_of(_read(path), f'"{hook}"')
+                    add(f"npm {hook} hook runs code at install time", "medium", "CWE-829", rel,
+                        f"The manifest defines a `{hook}` script (`{str(scripts[hook])[:120]}`). "
+                        "Install hooks run automatically on every machine that installs this package, "
+                        "which is a supply-chain execution point.",
+                        "Review the hook, keep it minimal, and pin and verify the packages it runs.",
+                        line, f'"{hook}": "{str(scripts[hook])[:80]}"')
+            unpinned = []
+            risky_sources = []
+            for section in ("dependencies", "devDependencies"):
+                for dep, version in (data.get(section) or {}).items():
+                    v = str(version).strip()
+                    if _RISKY_RANGE.match(v) or v.startswith(("git://", "http://", "https://", "file:")):
+                        if v.startswith(("git://", "http://", "https://", "file:")):
+                            risky_sources.append((dep, v))
+                        else:
+                            unpinned.append((dep, v))
+            if unpinned:
+                line = _line_of(_read(path), unpinned[0][0])
+                names = ", ".join(f"{d}@{v}" for d, v in unpinned[:6])
+                add("Unpinned npm dependency versions", "low", "CWE-1104", rel,
+                    f"{len(unpinned)} dependencies use an open version range or tag ({names}). "
+                    "A future publish of any of them changes what your build installs.",
+                    "Pin exact versions or use a lockfile that the build respects.",
+                    line, f'"{unpinned[0][0]}": "{unpinned[0][1]}"')
+            if risky_sources:
+                line = _line_of(_read(path), risky_sources[0][0])
+                names = ", ".join(f"{d} ({v[:60]})" for d, v in risky_sources[:4])
+                add("npm dependency fetched from a remote URL", "medium", "CWE-829", rel,
+                    f"Dependencies resolve from a raw URL instead of the registry ({names}). "
+                    "The content at that URL can change at any time.",
+                    "Publish through a registry with integrity hashes, or vendor the dependency.",
+                    line, f'"{risky_sources[0][0]}": "{risky_sources[0][1][:80]}"')
+            total_deps = len(data.get("dependencies") or {}) + len(data.get("devDependencies") or {})
+            if total_deps:
+                lock = path.parent / "package-lock.json"
+                yarn = path.parent / "yarn.lock"
+                pnpm = path.parent / "pnpm-lock.yaml"
+                if not (lock.exists() or yarn.exists() or pnpm.exists()):
+                    add("No lockfile next to package.json", "low", "CWE-1104", rel,
+                        f"The manifest declares {total_deps} dependencies but no lockfile "
+                        "(package-lock.json, yarn.lock or pnpm-lock.yaml) sits next to it, so "
+                        "transitive versions float between installs.",
+                        "Commit a lockfile and install with `npm ci` in CI and production.",
+                        1, '"dependencies"')
+        elif name == "requirements.txt":
+            text = _read(path) or ""
+            unpinned_lines = []
+            for i, raw_line in enumerate(text.splitlines(), 1):
+                line = raw_line.split("#", 1)[0].strip()
+                if not line or line.startswith("-"):
+                    continue
+                if "==" not in line and not line.endswith((".whl", ".tar.gz")):
+                    unpinned_lines.append((i, line))
+            if unpinned_lines:
+                i, sample = unpinned_lines[0]
+                add("Unpinned Python requirements", "low", "CWE-1104", rel,
+                    f"{len(unpinned_lines)} requirement lines are not pinned with `==` "
+                    f"(for example `{sample}`). The version installed tomorrow can differ from the one you tested.",
+                    "Pin every requirement with `==` and keep a compiled lockfile for deployments.",
+                    i, sample[:120])
+    return items
+
+
+def _line_of(text: str, needle: str) -> int:
+    idx = text.find(needle)
+    return text.count("\n", 0, idx) + 1 if idx >= 0 else 1
+
+
+# ------------------------------------------------------------------ verifier
+
+def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dict:
+    """Re-check every recorded finding against the source as it is now."""
+    chat = _read_chat(chat_id) or {}
+    findings = chat.get("findings") or []
+    if not findings:
+        ctx.line("No findings recorded; verification has nothing to check.")
+        return {"checked": 0, "confirmed": 0, "potential": 0, "unverified": 0, "duplicates_removed": 0}
+    confirmed = potential = unverified = duplicates = 0
+    seen: dict[tuple, dict] = {}
+    kept: list[dict] = []
+    for item in findings:
+        key = _finding_key(item)
+        if key in seen:
+            duplicates += 1
+            first = seen[key]
+            if not first.get("agent_id") and item.get("agent_id"):
+                first["agent_id"] = item["agent_id"]
+                first["agent_name"] = item.get("agent_name")
+            continue
+        seen[key] = item
+        kept.append(item)
+        endpoint = str(item.get("endpoint") or "")
+        file_part = endpoint.split(":", 1)[0] if endpoint else ""
+        line_part = endpoint.split(":", 1)[1] if ":" in endpoint else ""
+        snippet = str(item.get("evidence") or "").strip().strip("`")
+        file_path = (root / file_part) if (root and file_part) else None
+        if file_path is not None and file_path.is_file():
+            text = _read(file_path) or ""
+            lines = text.splitlines()
+            if snippet:
+                try:
+                    line_no = int(line_part) if line_part else 0
+                except ValueError:
+                    line_no = 0
+                current = lines[line_no - 1].strip()[:220] if 1 <= line_no <= len(lines) else ""
+                if current and snippet in current or current in snippet:
+                    item["verification"] = "confirmed"
+                    item["verification_note"] = f"Confirmed: the matched line is still in {file_part}:{line_no}."
+                    confirmed += 1
+                else:
+                    found_at = next((i for i, ln in enumerate(lines, 1) if snippet in ln), 0)
+                    if found_at:
+                        item["verification"] = "confirmed"
+                        item["verification_note"] = f"Confirmed: the evidence moved to {file_part}:{found_at}."
+                        confirmed += 1
+                    else:
+                        item["verification"] = "unverified"
+                        item["verification_note"] = ("Unverified: the original evidence is no longer in the file; "
+                                                    "the code may have changed since the scan.")
+                        unverified += 1
+            else:
+                try:
+                    line_no = int(line_part) if line_part else 0
+                except ValueError:
+                    line_no = 0
+                if line_no and 1 <= line_no <= len(lines):
+                    item["verification"] = "potential"
+                    item["verification_note"] = ("Potential: the location still exists but this finding has no stored "
+                                                "evidence line, so it cannot be re-matched automatically.")
+                    potential += 1
+                else:
+                    item["verification"] = "unverified"
+                    item["verification_note"] = "Unverified: the recorded location is outside the current file."
+                    unverified += 1
+        else:
+            if file_part and root is not None:
+                item["verification"] = "unverified"
+                item["verification_note"] = f"Unverified: {file_part} is not part of the current source."
+                unverified += 1
+            else:
+                item["verification"] = "unverified"
+                item["verification_note"] = "Unverified: this finding has no file location to re-check."
+                unverified += 1
+        if str(item.get("confidence") or "") == "low" and item.get("verification") == "confirmed":
+            item["verification"] = "potential"
+            item["verification_note"] += " The detector marked it low confidence, so it stays potential until reviewed."
+            confirmed -= 1
+            potential += 1
+
+    def mutate(chat_doc: dict) -> None:
+        chat_doc["findings"] = kept
+
+    _update_chat(chat_id, mutate)
+    ctx.line(f"Checked {len(kept)} findings: {confirmed} confirmed, {potential} potential, "
+             f"{unverified} unverified, {duplicates} duplicates removed.")
+    return {"checked": len(kept), "confirmed": confirmed, "potential": potential,
+            "unverified": unverified, "duplicates_removed": duplicates}
+
+
+# ----------------------------------------------------------------- the report
+
+def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None) -> dict:
+    import report as report_mod  # noqa: PLC0415
+    built = report_mod.build_report(chat_id, user_id=user_id)
+    ctx.line(f"Report written: {built.get('markdown_path', '')}")
+    ctx.line(f"Report JSON: {built.get('json_path', '')}")
+    return {"markdown_path": built.get("markdown_path"), "json_path": built.get("json_path"),
+            "findings": built.get("finding_count", 0), "severity_counts": built.get("severity_counts") or {}}
+
+
+# ------------------------------------------------------------------ pipeline
+
+PIPELINE_ORDER = ["orchestrator", "recon", "static-analysis", "auth-security", "api-security",
+                  "dependency-analysis", "frontend-security", "backend-security", "verification",
+                  "report-generation"]
+
+
+def _live_init(chat_id: str, run_id: str) -> None:
+    RUNNING[chat_id] = {
+        "run_id": run_id,
+        "started_at": _iso(),
+        "status": "running",
+        "agents": {a["id"]: {"name": a["name"], "status": "queued", "findings": 0,
+                              "log_tail": "", "seconds": 0.0}
+                   for a in AGENTS},
+    }
+
+
+def _prune_live() -> None:
+    """Drop finished live states so the RUNNING map cannot grow forever."""
+    now = time.time()
+    for key in list(RUNNING.keys()):
+        entry = RUNNING.get(key) or {}
+        if entry.get("status") in {"completed", "failed"}:
+            finished = entry.get("finished_at_ts") or 0
+            if now - finished > 1800:
+                RUNNING.pop(key, None)
+
+
+def _prune_agent_runs(chat_id: str, keep: int = 200) -> None:
+    """Keep the execution log bounded per chat."""
+    try:
+        import store  # noqa: PLC0415
+        with store.conn() as db:
+            db.execute(
+                "DELETE FROM agent_runs WHERE chat_id = ? AND id NOT IN ("
+                " SELECT id FROM agent_runs WHERE chat_id = ? ORDER BY id DESC LIMIT ?)",
+                (chat_id, chat_id, keep),
+            )
+            db.commit()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
+    """Start the agent pipeline on a chat in the background. One at a time."""
+    live = RUNNING.get(chat_id)
+    if live and live.get("status") == "running":
+        return {"ok": False, "error": "An agent run is already working on this chat."}
+    chat = _read_chat(chat_id)
+    if chat is None:
+        return {"ok": False, "error": "unknown chat"}
+    run = chat.get("run") or {}
+    if run.get("status") == "running":
+        return {"ok": False, "error": "A scan is running in this chat. Wait for it to finish."}
+    run_id = uuid.uuid4().hex[:12]
+    _prune_live()
+    _prune_agent_runs(chat_id)
+    _live_init(chat_id, run_id)
+    thread = threading.Thread(target=_pipeline, args=(chat_id, user_id, run_id),
+                              name=f"agents-{chat_id}", daemon=True)
+    thread.start()
+    return {"ok": True, "run_id": run_id}
+
+
+def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
+    run_started = time.time()
+    chat = _read_chat(chat_id)
+    root = source_dir_for(chat) if chat else None
+    source_note = str(root) if root else ""
+    results: dict[str, dict] = {}
+    try:
+        # ---- orchestrator opens the run
+        orch = AgentContext(chat_id, AGENT_BY_ID["orchestrator"], run_id)
+        orch.start(f"chat={chat_id} source={source_note or 'none'}")
+        orch.line(f"Run {run_id} opened for chat {chat_id}.")
+        orch.line("Execution order: " + " → ".join(PIPELINE_ORDER[1:]))
+        if root is None:
+            orch.line("No source tree is attached to this chat; detection agents will report inactive.")
+        else:
+            orch.line(f"Source in scope: {root}")
+
+        recon_summary: dict = {}
+        if root is not None:
+            ctx = AgentContext(chat_id, AGENT_BY_ID["recon"], run_id)
+            ctx.start(f"source={source_note}")
+            try:
+                recon_summary = _run_recon(ctx, root)
+                ctx.finish("done", recon_summary)
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Recon failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
+            results["recon"] = recon_summary
+        else:
+            ctx = AgentContext(chat_id, AGENT_BY_ID["recon"], run_id)
+            ctx.start("source=none")
+            ctx.inactive("no source tree is attached to this chat")
+
+        detection_ids = ["static-analysis", "auth-security", "api-security",
+                         "dependency-analysis", "frontend-security", "backend-security"]
+        total_added = 0
+        for agent_id in detection_ids:
+            agent = AGENT_BY_ID[agent_id]
+            ctx = AgentContext(chat_id, agent, run_id)
+            if root is None:
+                ctx.start("source=none")
+                ctx.inactive("no source tree is attached to this chat")
+                continue
+            ctx.start(f"source={source_note} categories={','.join(agent['categories']) or 'rules'}")
+            try:
+                items: list[dict] = []
+                stats: dict = {}
+                if agent_id == "static-analysis":
+                    rule_items, rule_stats = _run_static_rules(ctx, root)
+                    lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
+                    items = rule_items + lens_items
+                    stats = {**rule_stats, **lens_stats}
+                elif agent_id == "dependency-analysis":
+                    lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
+                    manifest_items = _manifest_findings(root)
+                    ctx.line(f"Manifest audit produced {len(manifest_items)} findings from real manifest contents.")
+                    items = lens_items + manifest_items
+                    stats = {**lens_stats, "manifest_findings": len(manifest_items)}
+                else:
+                    items, stats = _run_domain_agent(ctx, root, agent)
+                if agent_id == "static-analysis":
+                    nothing = not (stats.get("files_reviewed") or stats.get("files_scanned"))
+                else:
+                    nothing = not stats.get("files_reviewed", 1)
+                if nothing:
+                    ctx.inactive("no file in this upload matches this agent's scope")
+                    continue
+                added, attributed = _merge_findings(chat_id, agent, items)
+                total_added += added
+                ctx.line(f"{len(items)} engine matches → {added} new findings recorded, "
+                         f"{attributed} existing findings attributed to this agent.")
+                stats.update({"new_findings": added, "attributed": attributed})
+                ctx.finish("done", stats, findings=added)
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Agent failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
+            results[agent_id] = ctx.output_summary
+
+        # ---- verification
+        ctx = AgentContext(chat_id, AGENT_BY_ID["verification"], run_id)
+        ctx.start(f"chat={chat_id}")
+        try:
+            vstats = _run_verification(ctx, root, chat_id)
+            if vstats["checked"] == 0:
+                ctx.inactive("this chat has no findings to verify")
+            else:
+                ctx.finish("done", vstats, findings=0)
+            results["verification"] = vstats
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Verification failed: {exc}")
+            ctx.finish("error", {"error": str(exc)})
+
+        # ---- report generation
+        ctx = AgentContext(chat_id, AGENT_BY_ID["report-generation"], run_id)
+        ctx.start(f"chat={chat_id}")
+        try:
+            rstats = _run_report(ctx, chat_id, user_id)
+            ctx.finish("done", rstats)
+            results["report-generation"] = rstats
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Report generation failed: {exc}")
+            ctx.finish("error", {"error": str(exc)})
+
+        # ---- orchestrator closes the run
+        elapsed = round(time.time() - run_started, 2)
+        orch.line(f"Run complete in {elapsed}s. {total_added} new findings recorded.")
+        orch.finish("done", {"seconds": elapsed, "new_findings": total_added,
+                             "report": (results.get("report-generation") or {}).get("markdown_path")})
+
+        def mutate(chat_doc: dict) -> None:
+            live = RUNNING.get(chat_id) or {}
+            agent_states = []
+            for a in AGENTS:
+                entry = (live.get("agents") or {}).get(a["id"]) or {}
+                agent_states.append({
+                    "id": a["id"], "name": a["name"],
+                    "status": entry.get("status") or "idle",
+                    "findings": entry.get("findings") or 0,
+                    "seconds": entry.get("seconds") or 0.0,
+                })
+            chat_doc["agent_run"] = {
+                "run_id": run_id,
+                "status": "completed",
+                "started_at": live.get("started_at"),
+                "finished_at": _iso(),
+                "seconds": elapsed,
+                "new_findings": total_added,
+                "agents": agent_states,
+                "report": (results.get("report-generation") or {}).get("markdown_path"),
+            }
+
+        _update_chat(chat_id, mutate)
+        live = RUNNING.get(chat_id)
+        if live is not None:
+            live["status"] = "completed"
+            live["finished_at"] = _iso()
+            live["finished_at_ts"] = time.time()
+    except Exception as exc:  # noqa: BLE001
+        live = RUNNING.get(chat_id)
+        if live is not None:
+            live["status"] = "failed"
+            live["error"] = str(exc)
+            live["finished_at_ts"] = time.time()
+        def mutate_fail(chat_doc: dict) -> None:
+            chat_doc["agent_run"] = {"run_id": run_id, "status": "failed", "error": str(exc),
+                                     "finished_at": _iso()}
+        _update_chat(chat_id, mutate_fail)
+
+
+def live_status(chat_id: str) -> dict | None:
+    live = RUNNING.get(chat_id)
+    if live is None:
+        return None
+    out = {"run_id": live.get("run_id"), "status": live.get("status"),
+           "started_at": live.get("started_at"), "finished_at": live.get("finished_at"),
+           "error": live.get("error"),
+           "agents": []}
+    for a in AGENTS:
+        entry = (live.get("agents") or {}).get(a["id"]) or {}
+        out["agents"].append({"id": a["id"], "name": a["name"],
+                              "status": entry.get("status") or "idle",
+                              "findings": entry.get("findings") or 0,
+                              "log_tail": entry.get("log_tail") or "",
+                              "seconds": entry.get("seconds") or 0.0})
+    return out
+
+
+# ---------------------------------------------------------------- API surface
+
+def _owned_chat_ids(user_id: str | None) -> list[str]:
+    ids: list[str] = []
+    if not CHATS_DIR.is_dir():
+        return ids
+    for path in CHATS_DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not user_id or str(data.get("owner_id") or "") == str(user_id):
+            ids.append(str(data.get("id") or path.stem))
+    return ids
+
+
+def agent_overview(user_id: str | None, chat_id: str | None = None) -> dict:
+    """The ten agents with their definitions and real execution history for
+    this account (never another account's runs)."""
+    import store  # noqa: PLC0415
+    owned = set(_owned_chat_ids(user_id))
+    if chat_id:
+        if user_id and chat_id not in owned:
+            return {"agents": [], "runs": [], "error": "unknown chat"}
+        owned = {chat_id}
+    history: dict[str, list[dict]] = {a["id"]: [] for a in AGENTS}
+    if owned:
+        marks = ",".join("?" for _ in owned)
+        with store.conn() as db:
+            rows = db.execute(
+                f"SELECT id, chat_id, agent_id, status, input, output, log, findings, started_at, finished_at"
+                f" FROM agent_runs WHERE chat_id IN ({marks}) ORDER BY id DESC LIMIT 400",
+                tuple(owned),
+            ).fetchall()
+        for row in rows:
+            entry = {
+                "id": row["id"], "chat_id": row["chat_id"], "status": row["status"],
+                "input": _safe_json(row["input"], row["input"]),
+                "output": _safe_json(row["output"], {}),
+                "findings": row["findings"], "started_at": row["started_at"],
+                "finished_at": row["finished_at"],
+                "log": _safe_json(row["log"], []),
+            }
+            history.get(row["agent_id"], []).append(entry)
+    agents_out = []
+    for a in AGENTS:
+        runs = history.get(a["id"], [])
+        last = runs[0] if runs else None
+        agents_out.append({
+            "id": a["id"], "name": a["name"], "role": a["role"],
+            "input": a["input"], "output": a["output"], "tools": a["tools"],
+            "runs_when": a["runs_when"], "done_when": a["done_when"],
+            "categories": a["categories"],
+            "state": (last or {}).get("status") or "idle",
+            "last_run": last,
+            "runs_total": len(runs),
+            "findings_total": sum(int(r.get("findings") or 0) for r in runs),
+        })
+    live = live_status(chat_id) if chat_id else None
+    return {"agents": agents_out, "live": live,
+            "counts": {"agents": AGENT_COUNT,
+                       "lenses": _lens_count(), "rules": _rule_count()}}
+
+
+def _safe_json(raw, fallback):
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        return json.loads(raw or "")
+    except Exception:  # noqa: BLE001
+        return fallback
+
+
+def _lens_count() -> int:
+    try:
+        import vuln_lenses  # noqa: PLC0415
+        return len(vuln_lenses.CATEGORIES)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _rule_count() -> int:
+    try:
+        import local_engine  # noqa: PLC0415
+        return len(local_engine.RULES)
+    except Exception:  # noqa: BLE001
+        return 0
