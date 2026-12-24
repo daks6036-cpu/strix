@@ -209,10 +209,14 @@ def public_settings(user_id: str | None = None) -> dict:
     for pid, entry in settings.get("providers", {}).items():
         if not isinstance(entry, dict):
             continue
+        last_test = entry.get("last_test") if isinstance(entry.get("last_test"), dict) else None
         saved[pid] = {
             "model": entry.get("model") or "",
             "api_base": entry.get("api_base") or "",
             "has_key": bool(entry.get("api_key")),
+            "last_test": ({"ok": bool(last_test.get("ok")),
+                           "detail": str(last_test.get("detail") or "")[:200],
+                           "at": last_test.get("at")} if last_test else None),
         }
     return {
         "active": settings.get("active"),
@@ -3775,7 +3779,11 @@ class Handler(BaseHTTPRequestHandler):
         elif api_key is not None and str(api_key).strip():
             entry["api_key"] = str(api_key).strip()
         # Only a local server needs a base URL. Saving one on a cloud provider
-        # would send its key to the wrong host.
+        # would send its key to the wrong host, so it is refused outright.
+        if api_base and not PROVIDER_BY_ID[pid].get("needs_base"):
+            self._json(HTTPStatus.BAD_REQUEST,
+                       {"error": "This provider does not use a custom base URL. Its key always goes to the provider's own endpoint."})
+            return
         if PROVIDER_BY_ID[pid].get("needs_base"):
             if api_base:
                 if not re.match(r"^https?://[A-Za-z0-9.\-:/\[\]_]+$", api_base):
@@ -3871,6 +3879,18 @@ class Handler(BaseHTTPRequestHandler):
                 }
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "detail": str(exc)[:400]}
+        # Remember the connection status for this account so the settings
+        # page can show whether the provider is actually reachable.
+        try:
+            settings = load_settings(uid)
+            entry = settings["providers"].get(pid) or {}
+            entry["last_test"] = {"ok": bool(result.get("ok")),
+                                  "detail": str(result.get("detail") or "")[:200],
+                                  "at": time.time()}
+            settings["providers"][pid] = entry
+            store.settings_set(uid, settings)
+        except Exception:  # noqa: BLE001
+            pass
         self._json(HTTPStatus.OK, result)
 
     def _rename(self, chat: dict) -> None:
