@@ -192,6 +192,11 @@ def _write_chat(chat: dict) -> None:
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(chat, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
+    # Let the server's chat-summary cache know a chat changed outside it.
+    try:
+        (CHATS_DIR / ".bump").write_text(str(time.time()), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _update_chat(chat_id: str, mutator) -> dict | None:
@@ -891,9 +896,15 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 elif agent_id == "dependency-analysis":
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
                     manifest_items = _manifest_findings(root)
-                    ctx.line(f"Manifest audit produced {len(manifest_items)} findings from real manifest contents.")
+                    import local_engine  # noqa: PLC0415
+                    manifest_names = {"package.json", "requirements.txt"}
+                    manifest_files = [p for p in _files_in_scope(root) if p.name.lower() in manifest_names]
+                    ctx.line(f"Manifest audit examined {len(manifest_files)} manifest file(s) and produced "
+                             f"{len(manifest_items)} findings from real manifest contents.")
                     items = lens_items + manifest_items
-                    stats = {**lens_stats, "manifest_findings": len(manifest_items)}
+                    stats = {**lens_stats, "manifest_findings": len(manifest_items),
+                             "manifest_files": len(manifest_files),
+                             "files_reviewed": lens_stats.get("files_reviewed", 0) + len(manifest_files)}
                 else:
                     items, stats = _run_domain_agent(ctx, root, agent)
                 if agent_id == "static-analysis":

@@ -2,216 +2,302 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="color-scheme" content="light dark" />
+<meta name="color-scheme" content="dark light" />
+<meta name="theme-color" content="#0a0f16" id="meta-theme-color" />
 <script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Smartoai.code — autonomous security agents that find every hole and hand you the fix</title>
-<meta name="description" content="Hundreds of autonomous cybersecurity agents scan your code around the clock. No API key. Upload a zip, get every vulnerability and a master prompt that fixes them all." />
+<title>Smartoai.code — a real security team for the code you ship</title>
+<meta name="description" content="Upload your source code. Ten real security agents and a 108-rule, 30-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
 <link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
-<link rel="icon" href="/mascot-owlgard.svg" type="image/svg+xml" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0f16'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%2322d3ee' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
+<div class="bg-fx" aria-hidden="true">
+  <div class="bg-grid"></div>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+  <div class="bg-scan"></div>
+</div>
+
 <header class="nav" id="top">
   <div class="nav-in">
-    <a class="wordmark" href="/welcome">Smartoai<span>.code</span></a>
+    <a class="wordmark" href="/welcome">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2.6l8 3.4v6.3c0 4.6-3.3 8.3-8 9.9-4.7-1.6-8-5.3-8-9.9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 5-5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      Smartoai<span class="wm-accent">.code</span>
+    </a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#how">How it works</a>
       <a href="#agents">Agents</a>
-      <a href="#keyless">No key</a>
+      <a href="#platform">Platform</a>
+      <a href="#security">Security</a>
       <a href="#foundation">Foundation</a>
     </nav>
     <div class="nav-cta">
       <div class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></div>
-      <a class="btn btn-solid" href="/app">Get Started</a>
+      <button class="btn btn-ghost btn-sm" id="nav-signin" type="button">Sign in</button>
+      <a class="btn btn-primary btn-sm" href="/app">Get Started</a>
     </div>
   </div>
 </header>
 
 <main id="main">
 
-  <!-- ============================================================ hero -->
+  <!-- ============================================================== hero -->
   <section class="hero">
-    <div class="hero-grid">
-      <div class="hero-copy">
-        <p class="eyebrow">Autonomous application security</p>
-        <h1>Find every hole.<br />Hand you the fix.</h1>
+    <div class="hero-in">
+      <div class="hero-copy rise">
+        <p class="eyebrow"><span class="live-dot"></span>Application security, executed</p>
+        <h1>Your code has<br />holes. <span class="accent-grad">Find them</span><br />before they do.</h1>
         <p class="lede">
-          Upload a zip of your code. Hundreds of autonomous cybersecurity
-          agents swarm it — rules, deep analysis, red team — and come back
-          with every vulnerability, loophole, bug and security hole,
-          plus one professional prompt that fixes them all.
+          Upload your source and a real security pipeline goes to work: ten
+          specialist agents, a 108-rule engine and 30 vulnerability lenses.
+          Every finding carries evidence from <em>your</em> code, a verification
+          state, and the fix. No API key. No account required to start.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid btn-lg" href="/app">Get Started</a>
-          <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
+          <a class="btn btn-primary btn-lg" href="/app">Start a security scan</a>
+          <button class="btn btn-ghost btn-lg" id="hero-register" type="button">Create an account</button>
         </div>
-        <p class="hero-note">No account. No API key. Scanning starts the moment your zip lands.</p>
+        <p class="hero-note">Private per-browser workspace · files never leave your server · Apache-2.0 foundation</p>
       </div>
 
-      <figure class="hero-art" aria-hidden="true">
+      <figure class="hero-art rise rise-2" aria-hidden="true">
         <div class="terminal">
-          <div class="term-bar"><i></i><i></i><i></i><span>smartoai — sweep</span></div>
-          <pre class="term-body"><span class="t-dim">$</span> drop <b>backend.zip</b>
-<span class="t-ok">✓</span> unpacked 1,284 files
-<span class="t-dim">→</span> 10 specialist agents dispatched
-<span class="t-bad">!</span> CRITICAL  hardcoded AWS key
-             <span class="t-dim">app/config.py:41</span>
-<span class="t-warn">!</span> HIGH      SQL concatenation
-             <span class="t-dim">api/users.py:87</span>
-<span class="t-warn">!</span> HIGH      command injection
-             <span class="t-dim">jobs/runner.py:12</span>
-<span class="t-dim">→</span> master fix prompt written
-<span class="t-ok">✓</span> 37 findings · 37 fixes queued<span class="t-cursor"></span></pre>
+          <div class="term-bar"><i></i><i></i><i></i><span>smartoai — assessment</span></div>
+          <pre class="term-body"><span class="t-dim">$</span> upload <b>payments-api.zip</b>
+<span class="t-ok">✓</span> 214 files inventoried · Python, TypeScript, YAML
+<span class="t-dim">→</span> 10 agents dispatched
+<span class="t-dim">[recon]</span> Flask + Express detected · 3 manifests
+<span class="t-dim">[static]</span> 108 rules · 31 matches
+<span class="t-bad">!</span> CRITICAL  AWS access key hardcoded
+             <span class="t-dim">config/settings.py:41 · confirmed</span>
+<span class="t-warn">!</span> HIGH      SQL built from an f-string
+             <span class="t-dim">api/users.py:87 · confirmed</span>
+<span class="t-warn">!</span> HIGH      Missing rate limit on login
+             <span class="t-dim">auth/routes.py:12 · confirmed</span>
+<span class="t-dim">[verify]</span> 12 confirmed · 2 potential · 0 unverified
+<span class="t-ok">✓</span> report written — executive summary, evidence, fixes<span class="t-cursor"></span></pre>
+        </div>
+        <div class="hero-chips">
+          <span class="hchip">No fake findings</span>
+          <span class="hchip">Evidence re-checked</span>
+          <span class="hchip">Your data stays yours</span>
         </div>
       </figure>
     </div>
 
-    <dl class="stat-strip" id="stats">
+    <dl class="stat-strip rise rise-3" id="stats">
       <div class="stat"><dt>Specialist agents</dt><dd id="st-agents">10</dd></div>
       <div class="stat"><dt>Detection lenses</dt><dd id="st-lenses">30</dd></div>
-      <div class="stat"><dt>Detection rules</dt><dd id="st-rules">108</dd></div>
-      <div class="stat"><dt>Autopilot</dt><dd>24/7</dd></div>
-      <div class="stat"><dt>API keys needed</dt><dd>0</dd></div>
+      <div class="stat"><dt>Static rules</dt><dd id="st-rules">108</dd></div>
+      <div class="stat"><dt>API keys required</dt><dd>0</dd></div>
     </dl>
   </section>
 
-  <!-- ============================================================ how -->
+  <!-- ========================================================= how it works -->
   <section class="band" id="how">
     <div class="band-in">
-      <p class="eyebrow">How it works</p>
-      <h2>Zip in. Findings out. Fixes ready.</h2>
-      <ol class="steps">
-        <li class="step">
-          <span class="step-no">01</span>
-          <h3>Drop your code</h3>
-          <p>
-            Upload a zip, tar or whole folder. The moment it lands in the
-            workspace the sweep starts by itself — no prompt, no button,
-            no sign-in.
-          </p>
-        </li>
-        <li class="step">
-          <span class="step-no">02</span>
-          <h3>The agents swarm it</h3>
-          <p>
-            108 deterministic rules run first for speed, then hundreds of
-            specialist agents dig through every file: injection, auth gaps,
-            secrets, crypto, cloud, mobile, supply chain, LLM security,
-            race conditions, logic bugs. The 24/7 autopilot keeps sweeping
-            while you sleep.
-          </p>
-        </li>
-        <li class="step">
-          <span class="step-no">03</span>
-          <h3>Get the master fix prompt</h3>
-          <p>
-            Every finding arrives with its proof, its severity and its exact
-            fix. One professional prompt bundles them all, ordered critical
-            first, with acceptance criteria per fix — hand it to any coding
-            agent and the holes close.
-          </p>
-        </li>
-      </ol>
-    </div>
-  </section>
-
-  <!-- ========================================================== agents -->
-  <section class="band band-invert" id="agents">
-    <div class="band-in">
-      <p class="eyebrow">The roster</p>
-      <h2><span id="st-agents-2">10</span> specialist agents.<br />One job: your attack surface.</h2>
-      <p class="band-lede">
-        Every agent carries its own lens — SQL in stored procedures, OAuth
-        PKCE downgrades, SAML signature wrapping, container escapes, prototype
-        pollution, SSRF to the cloud metadata service. Each one is paired with
-        subagents that grind the files in parallel. When an AI key is present
-        they reason with a model; without one they run deep static analysis.
-        Either way they work.
-      </p>
-      <ul class="lens-list">
-        <li>Injection &amp; deserialization</li>
-        <li>Auth, sessions &amp; access control</li>
-        <li>Secrets &amp; key management</li>
-        <li>Crypto &amp; TLS</li>
-        <li>Cloud &amp; IaC</li>
-        <li>Containers &amp; Kubernetes</li>
-        <li>CI/CD &amp; supply chain</li>
-        <li>Mobile &amp; WebView</li>
-        <li>API &amp; GraphQL</li>
-        <li>SSRF &amp; redirects</li>
-        <li>Business logic</li>
-        <li>LLM &amp; prompt security</li>
-        <li>Race conditions</li>
-        <li>Headers &amp; browser</li>
-        <li>Forensics &amp; audit</li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- ========================================================= keyless -->
-  <section class="band" id="keyless">
-    <div class="band-in">
-      <p class="eyebrow">Zero friction</p>
-      <h2>It works with no API key at all.</h2>
-      <div class="split">
-        <div>
-          <p>
-            Most scanners stop at the door: create an account, paste an
-            OpenAI key, wait for quota. Smartoai.code does not. The local
-            engine ships 108 detection rules, and the swarm runs keyless
-            deep analysis across the whole roster — taint tracking from
-            request to sink, swallowed errors, security asserts, timing
-            leaks, race windows and more.
-          </p>
-          <p>
-            Bring your own key later if you want a model-assisted review on
-            top. Nothing breaks without it.
-          </p>
+      <p class="eyebrow rise">How it works</p>
+      <h2 class="rise">Three steps. Real results.</h2>
+      <div class="how-grid">
+        <div class="how-card rise rise-1">
+          <span class="how-num">01</span>
+          <h3>Upload your code</h3>
+          <p>Drop a zip, a tarball or a whole source folder. It lands in your
+          private workspace and the scan starts immediately — no sign-in wall,
+          no configuration ritual.</p>
         </div>
-        <ul class="ticks">
-          <li>No sign-in wall</li>
-          <li>No API key required</li>
-          <li>Zip upload starts the scan itself</li>
-          <li>24/7 autopilot on every project</li>
-          <li>Findings ranked by severity</li>
-          <li>Master fix prompt after every pass</li>
-          <li>SARIF, Markdown, JSON exports</li>
-          <li>Patches never touch your source</li>
-        </ul>
+        <div class="how-card rise rise-2">
+          <span class="how-num">02</span>
+          <h3>The pipeline executes</h3>
+          <p>The reconnaissance agent inventories your stack. Six domain
+          agents run the rule engine and the lens engine over the files they
+          own. Every step is logged; every finding names the agent that
+          produced it.</p>
+        </div>
+        <div class="how-card rise rise-3">
+          <span class="how-num">03</span>
+          <h3>Verified report, honest states</h3>
+          <p>The verification agent re-reads the matched line in your current
+          source and marks each finding confirmed, potential or unverified.
+          The report tells you what was checked — and what this kind of scan
+          cannot see.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- ===================================================== foundation -->
-  <section class="band band-invert" id="foundation">
+  <!-- ============================================================= agents -->
+  <section class="band band-alt" id="agents">
     <div class="band-in">
-      <p class="eyebrow">Provenance</p>
-      <h2>Built on the foundation of Strix</h2>
-      <p class="band-lede">
-        The engine beneath this app is <b>Strix</b>, the open-source AI
-        security agent engine — its agent pipeline, report writers and
-        sandbox tooling live at the core of Smartoai.code. Strix is released
-        under the <b>Apache License, Version 2.0</b> (checked against the
-        upstream <code>LICENSE</code> and <code>pyproject.toml</code> — it is
-        not AGPL). We keep the license and the notices with the software.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-solid" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
-        <a class="btn btn-ghost" href="/license" target="_blank" rel="noopener">Read the license</a>
+      <p class="eyebrow rise">The roster — every name is real</p>
+      <h2 class="rise">Ten agents. Defined jobs. Visible work.</h2>
+      <p class="band-lede rise">This platform does not claim hundreds of agents
+      that do nothing. These ten exist, execute and log every run. When one
+      cannot run — no frontend files, no findings to verify — it reports
+      itself inactive instead of pretending.</p>
+      <div class="agent-grid">
+        <div class="agent-chip rise rise-1"><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
+        <div class="agent-chip rise rise-1"><b>Reconnaissance</b><span>files, stack, entry points</span></div>
+        <div class="agent-chip rise rise-2"><b>Static Analysis</b><span>108 rules + core lenses</span></div>
+        <div class="agent-chip rise rise-2"><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
+        <div class="agent-chip rise rise-3"><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
+        <div class="agent-chip rise rise-3"><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
+        <div class="agent-chip rise rise-4"><b>Frontend Security</b><span>XSS, client secrets, headers</span></div>
+        <div class="agent-chip rise rise-4"><b>Backend Security</b><span>injection, SSRF, uploads</span></div>
+        <div class="agent-chip rise rise-5"><b>Verification</b><span>re-checks every evidence line</span></div>
+        <div class="agent-chip rise rise-5"><b>Report Generation</b><span>structured, honest reports</span></div>
       </div>
     </div>
   </section>
 
-  <!-- ============================================================ cta -->
-  <section class="band band-cta">
-    <div class="band-in center">
-      <h2>Drop the zip. Let the agents out.</h2>
-      <p class="band-lede">Your first sweep starts in seconds.</p>
-      <div class="hero-actions center">
-        <a class="btn btn-solid btn-lg" href="/app">Get Started</a>
+  <!-- =========================================================== platform -->
+  <section class="band" id="platform">
+    <div class="band-in">
+      <p class="eyebrow rise">The platform</p>
+      <h2 class="rise">A working console, not a demo.</h2>
+      <div class="feat-grid">
+        <div class="feat-card rise rise-1">
+          <div class="feat-ico">◈</div>
+          <h3>Dashboard first</h3>
+          <p>The app opens on a real dashboard — security score, severity
+          overview, recent assessments, agent activity. Never a stranger's
+          loaded conversation.</p>
+        </div>
+        <div class="feat-card rise rise-2">
+          <div class="feat-ico">▤</div>
+          <h3>Findings with evidence</h3>
+          <p>Every finding shows the matched line, file and number from your
+          code, the CWE, why it matters and exactly how to fix it. Expandable
+          details, copy buttons, clear severity.</p>
+        </div>
+        <div class="feat-card rise rise-3">
+          <div class="feat-ico">⎙</div>
+          <h3>Professional reports</h3>
+          <p>Executive summary, scope, methodology, findings by severity,
+          evidence, remediation, verification results and limitations.
+          Markdown and JSON, downloadable.</p>
+        </div>
+        <div class="feat-card rise rise-1">
+          <div class="feat-ico">⚡</div>
+          <h3>Your AI key, optional</h3>
+          <p>Bring your own provider — OpenAI, Anthropic, Gemini, local
+          Ollama and more. Keys are validated against the provider, stored
+          server-side for your account only, and can be deleted at any time.</p>
+        </div>
+        <div class="feat-card rise rise-2">
+          <div class="feat-ico">◔</div>
+          <h3>AI that cannot invent</h3>
+          <p>When configured, the AI explains and prioritises the real
+          findings — and its answer is validated against them. A finding it
+          invents is discarded before it ever reaches the report.</p>
+        </div>
+        <div class="feat-card rise rise-3">
+          <div class="feat-ico">☾</div>
+          <h3>Themes, not glare</h3>
+          <p>Midnight Cyber, Graphite and Light Professional join the classic
+          Ink, Carbon, Paper, Grove, Ember and Midnight palettes. Your choice
+          is remembered, and animations respect reduced-motion settings.</p>
+        </div>
+      </div>
+
+      <div class="preview rise">
+        <div class="preview-head">
+          <div>
+            <h3>Live product preview</h3>
+            <p>This is the real application served by this server — not a
+            screenshot. Interact with it right here.</p>
+          </div>
+          <div class="preview-tools">
+            <button type="button" class="btn btn-ghost btn-sm" data-size="desktop">Desktop</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-size="tablet">Tablet</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-size="phone">Phone</button>
+            <a class="btn btn-ghost btn-sm" href="/app" target="_blank" rel="noopener">Open full app</a>
+          </div>
+        </div>
+        <div class="preview-stage">
+          <div class="preview-frame-wrap" id="preview-frame-wrap" data-size="desktop">
+            <div class="pv-chrome"><i></i><i></i><i></i><span>/app</span></div>
+            <iframe id="preview-frame" src="/app" title="Live preview of the security console" loading="lazy"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================== security -->
+  <section class="band band-alt" id="security">
+    <div class="band-in">
+      <p class="eyebrow rise">Security of the platform itself</p>
+      <h2 class="rise">Built to survive its own threat model.</h2>
+      <div class="sec-grid">
+        <div class="sec-item rise rise-1">
+          <h3>Per-account isolation</h3>
+          <p>Every browser gets its own private identity. Conversations,
+          projects, uploads, findings, reports, agent logs and API keys are
+          scoped to the owning account and verified server-side on every
+          request. Cross-account access returns 404.</p>
+        </div>
+        <div class="sec-item rise rise-2">
+          <h3>Real authentication</h3>
+          <p>Email + password accounts with scrypt hashing, rate-limited
+          attempts, optional TOTP two-factor with backup codes, server-side
+          session expiry, and password set/change that signs out every other
+          session.</p>
+        </div>
+        <div class="sec-item rise rise-3">
+          <h3>Keys that stay secret</h3>
+          <p>Provider keys never reach the browser — settings only ever say
+          <em>has key</em>. Keys never appear in URLs, logs, error messages,
+          AI prompts of other accounts, or reports.</p>
+        </div>
+        <div class="sec-item rise rise-4">
+          <h3>Hardened by default</h3>
+          <p>Same-origin CSRF enforcement, per-route rate limits, streaming
+          uploads with executable blocking, SSRF-guarded provider URLs,
+          a strict content security policy, and masked server errors.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================= foundation -->
+  <section class="band" id="foundation">
+    <div class="band-in">
+      <div class="fdn rise">
+        <div>
+          <p class="eyebrow">Provenance</p>
+          <h2>Built on Strix, under Apache-2.0.</h2>
+          <p class="band-lede">The scan engine and agent pipeline derive from
+          <b>Strix</b>, the open-source AI security agent engine published by
+          the Strix project under the <b>Apache License, Version 2.0</b> —
+          verified against the upstream LICENSE file. Not AGPL. Use,
+          modification and redistribution are permitted, including
+          commercially.</p>
+        </div>
+        <div class="fdn-links">
+          <a class="btn btn-primary" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
+          <a class="btn btn-ghost" href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener">Read the license</a>
+          <a class="btn btn-ghost" href="/license" target="_blank" rel="noopener">License in this app</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ cta -->
+  <section class="cta-band">
+    <div class="cta-in rise">
+      <h2>Point it at your code.<br />See what it finds.</h2>
+      <p>No account needed for your first scan. Create one when you want it
+      secured and portable.</p>
+      <div class="hero-actions" style="justify-content:center">
+        <a class="btn btn-primary btn-lg" href="/app">Get Started — it's free</a>
+        <button class="btn btn-ghost btn-lg" id="cta-register" type="button">Create an account</button>
       </div>
     </div>
   </section>
@@ -220,29 +306,66 @@
 
 <footer class="foot">
   <div class="foot-in">
-    <div class="foot-brand">
-      <span class="wordmark">Smartoai<span>.code</span></span>
-      <p>Autonomous application security. Findings are real, fixes are yours to approve.</p>
+    <div class="foot-col foot-brand">
+      <a class="wordmark" href="/welcome"><span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2.6l8 3.4v6.3c0 4.6-3.3 8.3-8 9.9-4.7-1.6-8-5.3-8-9.9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 5-5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>Smartoai<span class="wm-accent">.code</span></a>
+      <p>A real security console: ten agents, honest findings, private workspaces. Built on the Apache-2.0 Strix foundation.</p>
     </div>
-    <nav class="foot-links" aria-label="Footer">
-      <a href="/app">App</a>
-      <a href="/guide">Guide</a>
+    <div class="foot-col">
+      <h4>Product</h4>
+      <a href="/app">Security console</a>
+      <a href="#how">How it works</a>
+      <a href="#agents">Agents</a>
+      <a href="#security">Platform security</a>
+    </div>
+    <div class="foot-col">
+      <h4>Resources</h4>
+      <a href="/guide" target="_blank" rel="noopener">Guide</a>
+      <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
+      <a href="/license" target="_blank" rel="noopener">Apache-2.0 license</a>
+    </div>
+    <div class="foot-col">
+      <h4>Legal</h4>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
-      <a href="/license">License</a>
-      <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
-    </nav>
-    <div class="foot-theme">
-      <span>Theme</span>
-      <div class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></div>
+      <div class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme" style="margin-top:10px"></div>
     </div>
-    <p class="foot-fine">
-      Built on the foundation of Strix (Apache-2.0). Test only systems you are
-      allowed to test. <span id="foot-year"></span>
-    </p>
+  </div>
+  <div class="foot-bar">
+    <span id="foot-year">© Smartoai.code</span>
+    <span>Findings come from real engines. No fake counts, no invented results.</span>
   </div>
 </footer>
 
-<script src="/landing.js"></script>
+<!-- auth modal -->
+<div class="modal" id="auth-modal" hidden role="dialog" aria-modal="true" aria-labelledby="auth-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="auth-title">Sign in</h2>
+      <button class="modal-x" id="auth-close" aria-label="Close">✕</button>
+    </div>
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab active" id="tab-signin" role="tab">Sign in</button>
+      <button type="button" class="auth-tab" id="tab-register" role="tab">Create account</button>
+    </div>
+    <form id="auth-form">
+      <div id="register-fields" hidden>
+        <label class="field"><span>Name</span><input id="auth-name" autocomplete="name" maxlength="60" placeholder="Your name" /></label>
+        <label class="field"><span>Age</span><input id="auth-age" type="number" min="13" max="120" placeholder="18" /></label>
+      </div>
+      <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" /></label>
+      <label class="field"><span>Password</span><input id="auth-password" type="password" autocomplete="current-password" maxlength="128" placeholder="Your password" /></label>
+      <label class="field" id="twofa-wrap" hidden><span>2FA code</span><input id="auth-twofa" inputmode="numeric" maxlength="12" placeholder="6 digit code or backup code" /></label>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit" id="auth-submit">Sign in</button>
+      </div>
+      <p class="form-note" id="auth-note"></p>
+    </form>
+    <p class="auth-alt">Just want to scan? <a href="/app">Open the console</a> — no account needed.</p>
+  </div>
+</div>
+
+<script src="/landing.js" defer></script>
 </body>
 </html>

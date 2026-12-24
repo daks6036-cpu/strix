@@ -3,778 +3,524 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Smartoai.code — AI white hat</title>
-<meta name="color-scheme" content="light dark" />
-<meta name="theme-color" content="#f6f6f3" id="meta-theme-color" />
+<title>Smartoai.code — Security Console</title>
+<meta name="color-scheme" content="dark light" />
+<meta name="theme-color" content="#0a0f16" id="meta-theme-color" />
 <script src="/theme-boot.js"></script>
 <link rel="stylesheet" href="/styles.css" />
 <link rel="stylesheet" href="/themes.css" />
-<link rel="preload" as="script" href="/app.js" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23f6f6f3'/><rect x='0.75' y='0.75' width='30.5' height='30.5' rx='6.5' fill='none' stroke='%23161616' stroke-width='1.5'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%23161616' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%23161616' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0f16'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%2322d3ee' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
 </head>
 <body>
 
 <div class="shell" id="shell">
-  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
     <div class="brand-row">
       <div class="brand">
         <span class="mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2.6l8 3.4v6.3c0 4.6-3.3 8.3-8 9.9-4.7-1.6-8-5.3-8-9.9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 5-5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 24 24" width="19" height="19"><path d="M12 2.6l8 3.4v6.3c0 4.6-3.3 8.3-8 9.9-4.7-1.6-8-5.3-8-9.9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 5-5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </span>
         <div class="brand-text">
           <strong>Smartoai.code</strong>
-          <small>AI white hat</small>
+          <small>Security console</small>
         </div>
       </div>
-      <button class="icon-btn side-hide" id="side-hide" type="button" aria-label="Hide sidebar" title="Hide sidebar">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7M20 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
     </div>
 
-    <button class="new-chat" id="new-chat" type="button">
-      <span class="plus">+</span> New scan
+    <button class="new-scan-btn" id="nav-new-scan" type="button">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      New security scan
     </button>
 
-    <nav class="side-nav" aria-label="Main">
-      <button type="button" class="nav-item active" data-view="scan" id="nav-scan">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 5h16v11H8l-4 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-        Scan workspace
+    <nav class="side-nav" id="side-nav" aria-label="Sections">
+      <button type="button" class="nav-item active" data-section="dashboard">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="15" width="7" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        Dashboard
       </button>
-      <button type="button" class="nav-item" data-view="posture" id="nav-posture">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M5 19V9M12 19V5M19 19v-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        Security posture
+      <button type="button" class="nav-item" data-section="projects">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        Projects
       </button>
-      <button type="button" class="nav-item" data-view="preview" id="nav-preview">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="3.5" y="5" width="17" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 20h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        Preview
+      <button type="button" class="nav-item" data-section="findings">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        Findings
+        <span class="nav-badge alert" id="nav-findings-badge" hidden>0</span>
       </button>
-      <button type="button" class="nav-item" data-view="foundation" id="nav-foundation">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 20h16M6 20V9l6-5 6 5v11M10 20v-6h4v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-        Foundation
+      <button type="button" class="nav-item" data-section="assistant">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 5h16v11H8l-4 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.5 10h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        AI security assistant
       </button>
-      <button type="button" class="nav-item" id="side-mcp">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        MCP
-        <span class="badge" id="mcp-badge">0</span>
+      <button type="button" class="nav-item" data-section="agents">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        Agents
       </button>
-      <button type="button" class="nav-item" id="side-tokens">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="8" cy="15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 12l8-8M16 7l2.5 2.5M13.5 9.5L16 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        API tokens
+      <button type="button" class="nav-item" data-section="history">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Scan history
       </button>
-      <button type="button" class="nav-item" id="side-security">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3l7 3v5c0 4-2.8 7.5-7 9-4.2-1.5-7-5-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Security
-        <span class="badge" id="alerts-badge" hidden>0</span>
+      <button type="button" class="nav-item" data-section="apiconfig">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M8.5 15.5l-2 2a3.5 3.5 0 0 1-5-5l2-2M15.5 8.5l2-2a3.5 3.5 0 0 1 5 5l-2 2M9 15l6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        API configuration
+      </button>
+      <button type="button" class="nav-item" data-section="settings">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v3M12 18.2v3M4.5 7.8l2.6 1.5M16.9 14.7l2.6 1.5M19.5 7.8l-2.6 1.5M7.1 14.7l-2.6 1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        Settings
+        <span class="nav-badge" id="alerts-badge" hidden>0</span>
       </button>
     </nav>
 
     <div class="side-label-row">
-      <span class="side-label">Chat history</span>
-      <button type="button" class="link-mini" id="refresh-chats" title="Refresh chat history">Refresh</button>
+      <span class="side-label">Recent scans</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="refresh-chats" title="Refresh">↻</button>
     </div>
     <nav class="chat-list" id="chat-list" aria-live="polite"></nav>
 
     <div class="side-foot">
-      <button class="provider-pill" id="provider-pill" type="button">
+      <button class="provider-pill" id="provider-pill" type="button" title="API configuration">
         <span class="pdot" id="provider-dot"></span>
-        <span class="ptext" id="provider-text">No AI key</span>
+        <span class="ptext" id="provider-text">No AI provider</span>
         <span class="chev">›</span>
       </button>
-      <div class="checks" id="checks"></div>
-
-      <div class="built-on" id="built-on">
-        <span class="side-label">Built on</span>
-        <p>This project is built on an open-source foundation under the Apache-2.0 license.</p>
-        <div class="built-links">
-          <a href="/license" target="_blank" rel="noopener">Apache-2.0 license</a>
-        </div>
-      </div>
-
-      <div class="theme-row">
-        <span class="side-label">Theme</span>
+      <div>
+        <span class="side-label" style="padding:0 4px 4px">Theme</span>
         <div class="theme-dots" id="theme-dots" role="radiogroup" aria-label="Colour theme"></div>
       </div>
-
       <div class="acct-card">
-        <span class="acct-av" id="acct-av" aria-hidden="true">◎</span>
+        <span class="acct-av" id="acct-av" aria-hidden="true">G</span>
         <div class="acct-txt">
-          <b id="acct-name">Local operator</b>
-          <small id="acct-sub">No account needed</small>
+          <b id="acct-name">Guest</b>
+          <small id="acct-sub">Private workspace</small>
         </div>
       </div>
-      <p class="attrib"><a href="/guide" target="_blank" rel="noopener">Guide</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+      <p class="attrib"><a href="/welcome" target="_blank" rel="noopener">Home</a> · <a href="/guide" target="_blank" rel="noopener">Guide</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
     </div>
   </aside>
-  <div class="side-backdrop" id="side-backdrop" hidden></div>
+  <div class="scrim" id="scrim"></div>
 
   <main class="main">
     <header class="topbar">
-      <button class="icon-btn menu-btn" id="menu-btn" type="button" aria-label="Show or hide the sidebar" title="Show or hide the sidebar">
+      <button class="icon-btn menu-btn" id="menu-btn" type="button" aria-label="Show or hide navigation" title="Menu">
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
       </button>
       <div class="title-wrap">
-        <h1 id="chat-title">New scan</h1>
-        <div class="meta" id="chat-meta"></div>
-      </div>
-      <div class="view-tabs" role="tablist" aria-label="Views">
-        <button type="button" class="vtab active" data-view="scan" id="tab-scan" role="tab">Scan</button>
-        <button type="button" class="vtab" data-view="posture" id="tab-posture" role="tab">Posture</button>
-        <button type="button" class="vtab" data-view="preview" id="tab-preview" role="tab">Preview</button>
+        <h1 id="page-title">Dashboard</h1>
+        <div class="meta" id="page-meta"></div>
       </div>
       <div class="top-actions">
-        <div class="theme-wrap" id="theme-wrap">
-          <button type="button" class="ghost theme-btn" id="btn-theme" title="Colour theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu">
-            <span class="t-swatch" id="theme-swatch" aria-hidden="true"></span><span id="theme-name">Ink</span>
+        <div class="dropdown" id="theme-wrap">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-theme" aria-haspopup="true" aria-expanded="false">
+            <span class="t-swatch" id="theme-swatch" aria-hidden="true"></span><span id="theme-name">Midnight Cyber</span>
           </button>
-          <div class="theme-menu" id="theme-menu" role="menu" aria-label="Colour theme" hidden></div>
+          <div class="dropdown-menu" id="theme-menu" role="menu" aria-label="Colour theme" hidden></div>
         </div>
-        <button type="button" class="ghost" id="btn-mcp" title="MCP servers and agent wrappers">MCP</button>
-        <button type="button" class="swarm-btn" id="btn-swarm" title="Run the combined agent swarm">Swarm</button>
-        <button type="button" class="ghost" id="btn-settings">AI key</button>
-        <button type="button" class="ghost danger" id="btn-stop" hidden>Stop scan</button>
+        <button type="button" class="btn btn-primary btn-sm hide-phone" id="top-new-scan">+ New scan</button>
       </div>
     </header>
 
-    <section class="view active" id="view-scan" aria-label="Scan workspace">
-      <div class="thread" id="thread"></div>
-      <footer class="composer" id="composer">
-        <div class="scope">
-          <div class="add-wrap" id="add-wrap">
-            <button type="button" class="act-add" id="add-btn" aria-haspopup="true" aria-expanded="false" aria-controls="add-menu" aria-label="Add a file or a source folder" title="Add a file or a source folder">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-              <span>Add</span>
-            </button>
-            <div class="add-menu" id="add-menu" hidden>
-              <button type="button" class="add-opt" id="file-opt" data-input="file-input">
-                <b>Add file</b><small>zip, tar, or any file — up to 8 GB</small>
-              </button>
-              <button type="button" class="add-opt" id="folder-opt" data-input="folder-input">
-                <b>Add source</b><small>a whole folder tree</small>
-              </button>
-              <p class="add-note">On a phone, pick the files of the folder. A computer sends the whole folder.</p>
+    <div class="views" id="views">
+
+      <!-- ===================================================== Dashboard -->
+      <section class="view active" id="view-dashboard" aria-label="Dashboard">
+        <div class="view-inner">
+          <div class="dash-hero rise">
+            <div class="hero-copy">
+              <h2 id="dash-greeting">Welcome back<span class="accent-text">.</span></h2>
+              <p>Your private security workspace. Upload source, run real scans, review verified findings and follow the ten agents while they work. Nothing here is shared with any other account.</p>
+              <div class="hero-actions">
+                <button class="btn btn-primary btn-lg" id="dash-new-scan">Start a new assessment</button>
+                <button class="btn btn-lg" id="dash-open-assistant">Open the assistant</button>
+              </div>
             </div>
-            <input class="file-sink" id="file-input" type="file" multiple aria-label="Add one or more files" />
-            <input class="file-sink" id="folder-input" type="file" webkitdirectory directory multiple aria-label="Add a source folder" />
-          </div>
-          <input id="target" class="target" placeholder="Target: URL, domain, IP or folder" autocomplete="off" spellcheck="false" />
-          <span class="chip" id="source-chip" hidden></span>
-        </div>
-        <div class="input-row">
-          <textarea id="prompt" rows="1" placeholder="Tell Smartoai.code what to test. For example: find injection and missing access checks."></textarea>
-          <button class="send" id="btn-send" type="button" aria-label="Send">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h13M11 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-        </div>
-        <p class="hintline" id="hintline">Scans run without Docker. Test only systems you are allowed to test.</p>
-      </footer>
-    </section>
-
-    <section class="view" id="view-posture" aria-label="Security posture">
-      <div class="posture" id="posture"></div>
-    </section>
-
-    <section class="view" id="view-preview" aria-label="Preview">
-      <div class="preview-bar">
-        <div>
-          <b>Live preview</b>
-          <small>This is the real home page served by this running app. Nothing here is a mock.</small>
-        </div>
-        <div class="preview-tools">
-          <button type="button" class="ghost tiny" data-size="desktop" id="pv-desktop">Desktop</button>
-          <button type="button" class="ghost tiny" data-size="tablet" id="pv-tablet">Tablet</button>
-          <button type="button" class="ghost tiny" data-size="phone" id="pv-phone">Phone</button>
-          <button type="button" class="ghost tiny" id="pv-refresh">Refresh</button>
-          <a class="ghost tiny" href="/welcome" target="_blank" rel="noopener">Open in new tab</a>
-        </div>
-      </div>
-      <div class="preview-stage" id="preview-stage">
-        <div class="preview-frame-wrap" id="preview-frame-wrap">
-          <div class="pv-chrome"><i></i><i></i><i></i><span id="pv-url">/welcome</span></div>
-          <iframe id="preview-frame" src="/welcome" title="Live preview of the app"></iframe>
-        </div>
-      </div>
-    </section>
-
-    <section class="view" id="view-foundation" aria-label="Foundation">
-      <div class="foundation">
-        <div class="fdn-hero">
-          <span class="fdn-kicker">Provenance</span>
-          <h2>This app was made on the foundation of Strix</h2>
-          <p>
-            Smartoai.code stands on <b>Strix</b>, the open-source AI security agent
-            engine by the Strix project. The scan engine, agent pipeline, report
-            writers and sandbox tooling derive from it. Everything else here —
-            the local no-Docker engine, the keyless swarm, the black-and-white
-            console — is built on top of that foundation.
-          </p>
-          <div class="fdn-links">
-            <a class="swarm-btn" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
-            <a class="ghost" href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener">Read the license</a>
-            <a class="ghost" href="/license" target="_blank" rel="noopener">License in this app</a>
-          </div>
-        </div>
-
-        <div class="fdn-grid">
-          <div class="fdn-card">
-            <h3>License check</h3>
-            <p>
-              The upstream Strix repository publishes its code under the
-              <b>Apache License, Version 2.0</b> (verified against the
-              <code>LICENSE</code> file and <code>pyproject.toml</code> of
-              <code>usestrix/strix</code>). It is <b>not</b> AGPL. The Apache-2.0
-              terms allow use, modification and redistribution, including in
-              commercial products, provided the license and notices are kept and
-              no one is told the license gives extra patent rights.
-            </p>
-            <ul class="fdn-list">
-              <li><b>SPDX:</b> Apache-2.0</li>
-              <li><b>Source:</b> <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">github.com/usestrix/strix</a></li>
-              <li><b>Notice kept:</b> this app ships the license text at <a href="/license" target="_blank" rel="noopener">/license</a></li>
-              <li><b>Warranty:</b> none — the software is provided “as is”</li>
-            </ul>
+            <div class="score-dial" id="dash-score-wrap" hidden>
+              <div class="dial" id="dash-dial"><div class="dial-in"><div><b id="dash-score">–</b><small>security score</small></div></div></div>
+            </div>
           </div>
 
-          <div class="fdn-card">
-            <h3>What comes from Strix</h3>
-            <ul class="fdn-list">
-              <li>Agent planning and the multi-agent pipeline (<code>strix/agents/</code>)</li>
-              <li>Report writers: Markdown, JSON, CSV, SARIF</li>
-              <li>Sandbox execution tooling and skill packs</li>
-              <li>CLI / TUI / viewer interfaces and the runtime</li>
-            </ul>
-            <h3 class="fdn-sub">What is built here on top</h3>
-            <ul class="fdn-list">
-              <li>Local no-Docker engine with 108 static rules</li>
-              <li>Keyless swarm: hundreds of autonomous agents, no API key needed</li>
-              <li>24/7 autopilot, leak guard, master fix prompts</li>
-            </ul>
+          <div class="grid grid-4">
+            <div class="card stat-card hoverable rise rise-1">
+              <div class="stat-top"><span class="stat-label">Projects</span>
+                <span class="stat-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span></div>
+              <div class="stat-value" id="stat-projects">0</div>
+              <div class="stat-foot" id="stat-projects-foot">scan workspaces</div>
+            </div>
+            <div class="card stat-card hoverable rise rise-2">
+              <div class="stat-top"><span class="stat-label">Open findings</span>
+                <span class="stat-ico red"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span></div>
+              <div class="stat-value" id="stat-open">0</div>
+              <div class="stat-foot" id="stat-open-foot">across all projects</div>
+            </div>
+            <div class="card stat-card hoverable rise rise-3">
+              <div class="stat-top"><span class="stat-label">Confirmed</span>
+                <span class="stat-ico green"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l7 3v5c0 4-2.8 7.5-7 9-4.2-1.5-7-5-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+              <div class="stat-value" id="stat-confirmed">0</div>
+              <div class="stat-foot" id="stat-confirmed-foot">re-verified in source</div>
+            </div>
+            <div class="card stat-card hoverable rise rise-4">
+              <div class="stat-top"><span class="stat-label">Agents ready</span>
+                <span class="stat-ico violet"><svg viewBox="0 0 24 24" width="17" height="17"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div>
+              <div class="stat-value" id="stat-agents">10</div>
+              <div class="stat-foot">real agents, real work</div>
+            </div>
           </div>
 
-          <div class="fdn-card">
-            <h3>Attribution</h3>
-            <p>
-              Copyright the Strix project contributors. Licensed under the
-              Apache License, Version 2.0. Portions of this product are derived
-              from Strix; the full license text ships with this application and
-              is available from the upstream repository.
-            </p>
-            <p class="fdn-note">
-              “Strix” and the Strix project names belong to their respective
-              owners. This project is not affiliated with or endorsed by the
-              Strix project; it is built on the open-source foundation Strix
-              published.
-            </p>
+          <div class="grid grid-2">
+            <div class="card rise rise-2">
+              <div class="card-head"><h3>Severity overview</h3><span class="side-note" id="sev-total-note"></span></div>
+              <div class="sev-bars" id="dash-severity"></div>
+            </div>
+            <div class="card rise rise-3">
+              <div class="card-head"><h3>Findings by verification</h3><span class="side-note">honest states</span></div>
+              <div class="sev-bars" id="dash-verification"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card rise rise-3">
+              <div class="card-head"><h3>Recent assessments</h3><button class="btn btn-ghost btn-sm" data-goto="history">View all</button></div>
+              <div class="item-list" id="dash-recent"></div>
+            </div>
+            <div class="card rise rise-4">
+              <div class="card-head"><h3>Recent activity</h3><span class="side-note">your account only</span></div>
+              <div class="item-list" id="dash-activity"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card rise rise-4">
+              <div class="card-head"><h3>Agent activity</h3><button class="btn btn-ghost btn-sm" data-goto="agents">Open agents</button></div>
+              <div class="agent-mini-grid" id="dash-agents"></div>
+            </div>
+            <div class="card rise rise-5">
+              <div class="card-head"><h3>Available tools</h3><span class="side-note">in this workspace</span></div>
+              <div class="tool-chips" id="dash-tools"></div>
+              <div class="card-head" style="margin-top:var(--sp-5)"><h3>Account &amp; API configuration</h3></div>
+              <div class="kv-list" id="dash-account"></div>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+
+      <!-- =================================================== New security scan -->
+      <section class="view" id="view-new-scan" aria-label="New security scan">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>New security scan</h2><p class="sub">Upload your code and the scan starts immediately. The ten-agent pipeline verifies every finding and writes a structured report. No account or API key is required.</p></div>
+          </div>
+          <div class="steps">
+            <span class="step-chip on"><b>1</b> Name the assessment</span>
+            <span class="step-chip on"><b>2</b> Add your code</span>
+            <span class="step-chip"><b>3</b> Agents scan &amp; verify</span>
+          </div>
+          <div class="card">
+            <div class="form-row">
+              <label class="field"><span>Assessment name</span>
+                <input id="scan-title" maxlength="80" placeholder="For example: Payments API review" />
+              </label>
+              <label class="field"><span>Target (optional)</span>
+                <input id="scan-target" maxlength="200" placeholder="URL, domain, IP or folder" spellcheck="false" />
+              </label>
+            </div>
+          </div>
+          <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Upload source code">
+            <div class="dz-ico"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 16V4M7.5 8.5L12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+            <h3>Drop your code here to start</h3>
+            <p>A zip, a tarball, a whole source folder, or single files — up to 8 GB. The files stay in your private workspace.</p>
+            <div class="dz-actions">
+              <button class="btn btn-primary" id="dz-zip" type="button">Upload archive or files</button>
+              <button class="btn" id="dz-folder" type="button">Upload a source folder</button>
+            </div>
+            <small>Executables are refused. On a phone, pick the files of the folder.</small>
+          </div>
+          <input type="file" id="file-input" multiple hidden />
+          <input type="file" id="folder-input" webkitdirectory directory multiple hidden />
+          <div class="card" id="upload-progress-card" hidden>
+            <div class="card-head"><h3 id="upload-progress-title">Uploading…</h3><span class="side-note" id="upload-progress-pct"></span></div>
+            <div class="progress"><i id="upload-progress-bar" style="width:0%"></i></div>
+            <p class="card-sub" id="upload-progress-note" style="margin-top:var(--sp-2)"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= Projects -->
+      <section class="view" id="view-projects" aria-label="Projects">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>Projects</h2><p class="sub">Every assessment is a private project: its source, conversation, findings and reports belong to this account only.</p></div>
+            <div class="head-actions"><button class="btn btn-primary" data-goto="new-scan">+ New assessment</button></div>
+          </div>
+          <div id="projects-list"></div>
+        </div>
+      </section>
+
+      <!-- ========================================================= Findings -->
+      <section class="view" id="view-findings" aria-label="Findings">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>Findings</h2><p class="sub">Everything the engines and agents recorded across your projects, with evidence and an honest verification state for each one.</p></div>
+            <div class="head-actions"><button class="btn" id="findings-export">Export report</button></div>
+          </div>
+          <div class="filter-bar">
+            <button class="filter-btn on" data-sev="all">All</button>
+            <button class="filter-btn" data-sev="critical">Critical</button>
+            <button class="filter-btn" data-sev="high">High</button>
+            <button class="filter-btn" data-sev="medium">Medium</button>
+            <button class="filter-btn" data-sev="low">Low</button>
+            <button class="filter-btn" data-sev="info">Info</button>
+            <span style="flex:1"></span>
+            <select class="search-input" id="findings-project" style="max-width:240px"></select>
+            <input class="search-input" id="findings-search" placeholder="Search title, file or CWE…" />
+          </div>
+          <div id="findings-list"></div>
+        </div>
+      </section>
+
+      <!-- ================================================ AI security assistant -->
+      <section class="view view-chat" id="view-assistant" aria-label="AI security assistant">
+        <div class="thread" id="thread"><div class="thread-inner" id="thread-inner"></div></div>
+        <footer class="composer">
+          <div class="composer-inner">
+            <div class="scope-row">
+              <button type="button" class="act-add" id="chat-add" title="Attach source to this assessment">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+                Add source
+              </button>
+              <input id="chat-target" class="target-input" placeholder="Target: URL, domain, IP or folder" autocomplete="off" spellcheck="false" />
+              <span class="chip" id="source-chip" hidden></span>
+              <button class="btn btn-ghost btn-sm" id="chat-run-agents" title="Run the ten-agent pipeline on this assessment">Run agents</button>
+              <button class="btn btn-ghost btn-sm" id="chat-report" title="Open the structured report">Report</button>
+              <button class="btn btn-ghost btn-sm" id="chat-delete" title="Delete this assessment">Delete</button>
+            </div>
+            <div class="input-row">
+              <textarea id="prompt" rows="1" placeholder="Tell the assistant what to test. For example: look hard at login, uploads and admin checks."></textarea>
+              <button class="send-btn" id="btn-send" type="button" aria-label="Send">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h13M11 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+            <p class="hintline" id="hintline">Scans run without an AI key. Test only systems you are allowed to test.</p>
+          </div>
+        </footer>
+      </section>
+
+      <!-- =========================================================== Agents -->
+      <section class="view" id="view-agents" aria-label="Agents">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>Agents</h2><p class="sub" id="agents-sub">Ten agents that genuinely execute. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.</p></div>
+            <div class="head-actions">
+              <select class="search-input" id="agents-project" style="max-width:260px"></select>
+              <button class="btn btn-primary" id="agents-run">Run the pipeline</button>
+            </div>
+          </div>
+          <div class="pipeline" id="agents-pipeline"></div>
+          <div class="grid grid-3" id="agents-grid"></div>
+          <div class="card" id="agent-log-card" hidden>
+            <div class="card-head"><h3 id="agent-log-title">Execution log</h3><button class="btn btn-ghost btn-sm" id="agent-log-close">Close</button></div>
+            <div class="agent-log" id="agent-log"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================== Scan history -->
+      <section class="view" id="view-history" aria-label="Scan history">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>Scan history</h2><p class="sub">Every assessment run on this account, with its real status, finding count and report access.</p></div>
+            <div class="head-actions"><button class="btn btn-ghost" id="history-refresh">Refresh</button></div>
+          </div>
+          <div class="card table-wrap" id="history-table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- ============================================== API configuration -->
+      <section class="view" id="view-apiconfig" aria-label="API configuration">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>API configuration</h2><p class="sub">Connect an AI provider for deeper review and AI-written reports. Keys are stored server-side for your account only and are never sent back to the browser, to other accounts, or into reports.</p></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Provider</h3><span class="conn-status unknown" id="conn-status"><span class="cdot"></span>not tested</span></div>
+            <div class="provider-grid" id="provider-grid"></div>
+            <form id="provider-form" style="margin-top:var(--sp-4); display:flex; flex-direction:column; gap:var(--sp-3)">
+              <div class="form-row">
+                <label class="field"><span>Model</span><input id="field-model" autocomplete="off" spellcheck="false" /><small id="model-hint"></small></label>
+                <label class="field" id="field-key-wrap"><span>API key</span><input id="field-key" type="password" autocomplete="off" placeholder="Paste the key" /><small id="key-hint">Leave empty to keep the saved key.</small></label>
+              </div>
+              <label class="field" id="field-base-wrap" hidden><span>Base URL (local servers only)</span><input id="field-base" autocomplete="off" spellcheck="false" /><small id="base-hint"></small></label>
+              <div class="form-actions">
+                <button class="btn btn-primary" type="submit" id="save-provider">Save provider</button>
+                <button class="btn" type="button" id="test-provider">Test connection</button>
+                <button class="btn btn-danger" type="button" id="remove-key" hidden>Remove saved key</button>
+              </div>
+              <p class="form-note" id="form-note"></p>
+            </form>
+          </div>
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-head"><h3>API tokens</h3><span class="side-note">CI &amp; automation</span></div>
+              <p class="card-sub" style="margin-bottom:var(--sp-3)">A token starts scans from scripts. It can only reach your own projects. The token is shown once.</p>
+              <form id="token-form" style="display:flex; gap:var(--sp-2)">
+                <input class="search-input" id="token-name" autocomplete="off" placeholder="Token name, e.g. GitHub Actions" maxlength="60" style="flex:1" />
+                <button class="btn btn-primary" type="submit">Create</button>
+              </form>
+              <div id="token-new" hidden style="margin-top:var(--sp-3)">
+                <p class="form-note ok">Copy this token now. It will not be shown again.</p>
+                <div class="codeblock"><div class="cb-head"><span>token</span><button class="copy-btn" type="button" id="token-copy">Copy</button></div><pre id="token-value"></pre></div>
+              </div>
+              <div class="item-list" id="token-list" style="margin-top:var(--sp-3)"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>MCP connections</h3><span class="side-note">coding agents</span></div>
+              <p class="card-sub" style="margin-bottom:var(--sp-3)">Connect the coding agent that built your app as an MCP worker so it joins combined passes.</p>
+              <div class="item-list" id="mcp-list"></div>
+              <button class="btn" id="mcp-add-btn" style="margin-top:var(--sp-3)">Add a connection</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= Settings -->
+      <section class="view" id="view-settings" aria-label="Settings">
+        <div class="view-inner">
+          <div class="view-head">
+            <div><h2>Settings</h2><p class="sub">Your identity, account security, appearance and data. Everything here belongs to this account only.</p></div>
+          </div>
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-head"><h3>Account</h3><span class="tag" id="identity-kind-tag">guest</span></div>
+              <div class="identity-banner">
+                <span class="acct-av" id="set-av">G</span>
+                <div>
+                  <b id="set-name">Guest</b>
+                  <p class="card-sub" id="set-identity-note">This browser has its own private guest account. Create a password to secure it, or register a real account from the home page.</p>
+                </div>
+              </div>
+              <div class="kv-list" id="set-identity-kv" style="margin-top:var(--sp-4)"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Password</h3><span class="side-note" id="pw-state"></span></div>
+              <form id="password-form" style="display:flex; flex-direction:column; gap:var(--sp-3)">
+                <label class="field" id="pw-current-wrap" hidden><span>Current password</span><input id="pw-current" type="password" autocomplete="current-password" /></label>
+                <label class="field"><span>New password</span><input id="pw-new" type="password" autocomplete="new-password" placeholder="8+ characters, letters and numbers" /></label>
+                <label class="field"><span>Repeat new password</span><input id="pw-new2" type="password" autocomplete="new-password" /></label>
+                <div class="form-actions"><button class="btn btn-primary" type="submit" id="pw-save">Set password</button></div>
+                <p class="form-note" id="pw-note"></p>
+              </form>
+            </div>
+          </div>
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-head"><h3>Two-factor authentication</h3><span class="side-note" id="twofa-state"></span></div>
+              <p class="card-sub" id="twofa-status-text">Checking…</p>
+              <div class="form-actions" style="margin-top:var(--sp-3)">
+                <button class="btn btn-sm btn-primary" type="button" id="twofa-setup-btn">Set up 2FA</button>
+                <button class="btn btn-sm btn-danger" type="button" id="twofa-disable-btn" hidden>Turn off</button>
+              </div>
+              <div id="twofa-setup-box" hidden style="margin-top:var(--sp-3)">
+                <p class="card-sub">Add this secret to your authenticator app, then type the 6 digit code.</p>
+                <div class="codeblock"><div class="cb-head"><span>secret</span><button class="copy-btn" type="button" id="twofa-copy-btn">Copy</button></div><pre id="twofa-secret"></pre></div>
+                <label class="field" style="margin-top:var(--sp-2)"><span>6 digit code</span><input id="twofa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" /></label>
+                <div class="form-actions"><button class="btn btn-sm btn-primary" type="button" id="twofa-enable-btn">Turn on 2FA</button></div>
+              </div>
+              <div id="twofa-backup-box" hidden style="margin-top:var(--sp-3)">
+                <p class="form-note ok">Save these backup codes now — each works once and they are shown only this time.</p>
+                <div class="codeblock"><pre id="twofa-backup-codes"></pre></div>
+              </div>
+              <p class="form-note" id="twofa-note"></p>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Key-leak alerts</h3></div>
+              <label style="display:flex; gap:var(--sp-3); align-items:flex-start; font-size:var(--fs-sm)">
+                <input type="checkbox" id="key-alerts-toggle" checked style="margin-top:3px" />
+                <span><b>Alert me about leaked keys</b><br /><span class="card-sub">An uploaded key is revoked at once and you get a warning with file and line. Applies to your account only.</span></span>
+              </label>
+              <div class="form-actions" style="margin-top:var(--sp-3)"><button class="btn btn-sm" type="button" id="key-alerts-save">Save</button></div>
+              <div class="side-label-row" style="padding-left:0"><span class="side-label">Security alerts</span><button class="btn btn-ghost btn-sm" type="button" id="alerts-read-btn">Mark all read</button></div>
+              <div class="item-list" id="alert-list"></div>
+              <p class="form-note" id="alerts-note"></p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Appearance</h3><span class="side-note">remembered on this device</span></div>
+            <div class="provider-grid" id="theme-grid"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Data &amp; session</h3></div>
+            <p class="card-sub" id="session-note">Your data is stored per account. Signing out ends the session; session tokens expire server-side after 30 days.</p>
+            <div class="form-actions" style="margin-top:var(--sp-3)">
+              <button class="btn btn-danger" id="btn-logout" hidden>Sign out</button>
+              <a class="btn btn-ghost" href="/guide" target="_blank" rel="noopener">Guide</a>
+              <a class="btn btn-ghost" href="/license" target="_blank" rel="noopener">Apache-2.0 license</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
   </main>
 </div>
 
-<div class="scrim" id="scrim" hidden></div>
-
-<!-- AI provider drawer -->
-<aside class="drawer" id="drawer" hidden aria-hidden="true" aria-label="AI provider">
-  <div class="drawer-head">
-    <div>
-      <span class="drawer-kicker">Engine</span>
-      <h2>AI model and key</h2>
-      <p>The key is the brain. The built-in agents, your MCP server and the rule engine are the hands. Your key is stored for your account only and is never sent back to the browser.</p>
+<!-- confirm modal -->
+<div class="modal" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+  <div class="modal-card">
+    <h2 id="confirm-title">Are you sure?</h2>
+    <p class="modal-sub" id="confirm-text"></p>
+    <div class="form-actions" style="margin-top:var(--sp-4)">
+      <button class="btn btn-primary" type="button" id="confirm-yes">Yes</button>
+      <button class="btn btn-ghost" type="button" id="confirm-no">Cancel</button>
     </div>
-    <button class="icon-btn" id="drawer-close" type="button" aria-label="Close">✕</button>
   </div>
-  <div class="drawer-body">
-    <div class="guide-card account-key-note">
-      <b>Your key, your account</b>
-      <p>This API key and model belong to your account only. Another account cannot see them, use them or change them. Each new user must add their own key.</p>
+</div>
+
+<!-- report modal -->
+<div class="modal" id="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="report-title">
+  <div class="modal-card" style="max-width:760px">
+    <div class="card-head">
+      <h2 id="report-title">Security report</h2>
+      <button class="icon-btn" id="report-close" aria-label="Close">✕</button>
     </div>
-    <div class="side-label">Pick a provider</div>
-    <div class="provider-grid" id="provider-grid"></div>
-    <form class="provider-form" id="provider-form">
-      <div class="form-head">
-        <strong id="form-title">Provider</strong>
-        <span class="tag" id="form-tag">cloud</span>
-      </div>
-      <label class="field">
-        <span>Model</span>
-        <input id="field-model" autocomplete="off" spellcheck="false" />
-        <small id="model-hint"></small>
-      </label>
-      <label class="field" id="field-key-wrap">
-        <span>API key — unlocks the model</span>
-        <input id="field-key" type="password" autocomplete="off" placeholder="Paste the key" />
-        <small id="key-hint">Leave empty to keep the saved key.</small>
-      </label>
-      <label class="field" id="field-base-wrap" hidden>
-        <span>Base URL</span>
-        <input id="field-base" autocomplete="off" spellcheck="false" />
-        <small id="base-hint"></small>
-      </label>
-      <div class="form-row">
-        <label class="field">
-          <span>Scan mode</span>
-          <select id="field-mode">
-            <option value="quick">quick</option>
-            <option value="standard">standard</option>
-            <option value="deep">deep</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Budget (USD)</span>
-          <input id="field-budget" type="number" min="1" step="1" value="10" />
-        </label>
-      </div>
-      <label class="field">
-        <span>Agent power (your API key drives this)</span>
-        <select id="field-power">
-          <option value="saver">Saver — cached answers, 2 calls at once (best for free keys)</option>
-          <option value="balanced">Balanced — 3 calls at once, longer answers</option>
-          <option value="max">Max — 5 calls at once, deepest review (uses more credit)</option>
-        </select>
-        <small>Every mode reuses cached answers for unchanged code. Saver protects free-tier credit.</small>
-      </label>
-      <label class="field">
-        <span>Agent engine</span>
-        <select id="field-engine">
-          <option value="auto">Auto — full agent when possible</option>
-          <option value="host">Full agent (host, no Docker)</option>
-          <option value="local">Quick rules only (no AI)</option>
+    <div id="report-body"></div>
+  </div>
+</div>
+
+<!-- MCP modal -->
+<div class="modal" id="mcp-modal" hidden role="dialog" aria-modal="true" aria-labelledby="mcp-title">
+  <div class="modal-card" style="max-width:560px">
+    <div class="card-head">
+      <h2 id="mcp-title">Add an MCP connection</h2>
+      <button class="icon-btn" id="mcp-modal-close" aria-label="Close">✕</button>
+    </div>
+    <form id="mcp-form" style="display:flex; flex-direction:column; gap:var(--sp-3)">
+      <label class="field"><span>Name</span><input id="mcp-name" autocomplete="off" placeholder="Agent that built my app" /></label>
+      <label class="field"><span>Type</span>
+        <select id="mcp-mode">
+          <option value="url">Agent wrapper URL (any coding agent)</option>
+          <option value="command">Local MCP server (stdio command)</option>
         </select>
       </label>
-      <div class="form-actions">
-        <button class="primary" type="submit" id="save-provider">Save provider</button>
-        <button class="ghost" type="button" id="test-provider">Test connection</button>
-      </div>
-      <p class="form-note" id="form-note"></p>
-    </form>
-  </div>
-</aside>
-
-<!-- Swarm drawer -->
-<aside class="drawer drawer-wide" id="swarm-panel" hidden aria-hidden="true" aria-label="Agent swarm">
-  <div class="drawer-head">
-    <div>
-      <span class="drawer-kicker">Combined engine</span>
-      <h2>Agent swarm</h2>
-      <p>Rules, the AI key, your MCP server and the agents work as one team. Findings wait for your yes before anything is patched.</p>
-    </div>
-    <button class="icon-btn" id="swarm-close" type="button" aria-label="Close">✕</button>
-  </div>
-  <div class="drawer-body">
-    <div class="combo-card" id="combo-card">
-      <div class="combo-title">Every pass combines four strengths</div>
-      <div class="combo-grid">
-        <span class="combo-chip on" id="comb-rules"><b>Rules</b><small>35 checks, always on</small></span>
-        <span class="combo-chip on" id="comb-ai"><b>AI key</b><small id="comb-ai-sub">reads the code</small></span>
-        <span class="combo-chip" id="comb-mcp"><b>MCP</b><small id="swarm-mcp-status">not connected</small></span>
-        <span class="combo-chip on"><b>Swarm</b><small id="comb-swarm-sub">auto-sized agents</small></span>
-      </div>
-      <p class="roster-line" id="roster-line">Named specialist agents and subagents join every pass.</p>
-    </div>
-
-    <label class="field">
-      <span>Worker</span>
-      <select id="swarm-worker">
-        <option value="">Built-in white hat (AI model) + auto MCP</option>
-      </select>
-      <small id="swarm-worker-hint">Leave this on the default and a connected MCP server joins on its own. You can also pick one worker here. Workers only read during review; fixes run after you approve them.</small>
-    </label>
-    <div class="form-row">
-      <label class="field">
-        <span>How many agents</span>
-        <input id="swarm-size" type="number" min="0" max="256" step="1" value="0" />
-        <small>0 = Auto. Smartoai.code reads the size of your code and picks the count.</small>
-      </label>
-      <label class="field">
-        <span>Auto choice</span>
-        <input id="swarm-auto" readonly value="Measure code…" />
-        <small id="swarm-hint">Each agent is a real worker thread. The machine sets the cap.</small>
-      </label>
-    </div>
-    <label class="field">
-      <span>Extra order (optional)</span>
-      <textarea id="swarm-extra" rows="2" placeholder="For example: look hard at login, uploads, admin checks and IDOR."></textarea>
-      <small>Each agent adds this to its task. Name one bug class or one feature.</small>
-    </label>
-    <div class="form-actions">
-      <button class="primary" type="button" id="swarm-start">Start combined pass</button>
-      <button class="ghost" type="button" id="swarm-stop">Stop swarm</button>
-    </div>
-    <p class="form-note" id="swarm-note"></p>
-
-    <div class="auto-box" id="auto-box">
-      <label class="auto-head" for="auto-on">
-        <span class="auto-switch"><input type="checkbox" id="auto-on" /><i aria-hidden="true"></i></span>
-        <span class="auto-txt"><b>Autopilot — keep scanning 24/7</b>
-          <small>The server starts a fresh combined pass on a timer. It keeps going when you close the page or sign out. The app server must stay running. Stop swarm pauses autopilot.</small></span>
-      </label>
-      <div class="form-row auto-row">
-        <label class="field">
-          <span>Every (minutes)</span>
-          <input id="auto-interval" type="number" min="1" max="1440" step="1" value="60" />
-        </label>
-        <label class="field">
-          <span>Skill pack</span>
-          <select id="auto-skill"></select>
-        </label>
-      </div>
-      <label class="field">
-        <span>Automation worker — built-in swarm, MCP connector, plugin or coding agent</span>
-        <select id="auto-worker"></select>
-        <small>Leave it on auto and a connected MCP server joins each pass on its own. Pick a connector to force it as the worker. Each run gets the worker, the MCP plugin, the skill pack and your extra order.</small>
-      </label>
-      <div class="form-actions">
-        <button class="ghost" type="button" id="auto-save">Save autopilot</button>
-      </div>
-      <p class="form-note" id="auto-note"></p>
-    </div>
-
-    <div class="swarm-stats" id="swarm-stats"></div>
-    <div class="swarm-links" id="swarm-links"></div>
-    <div class="side-label">Agents</div>
-    <div class="agent-list" id="agent-list"></div>
-    <div class="side-label-row">
-      <span class="side-label">Findings — waiting for your approval</span>
-      <button class="primary tiny" type="button" id="fix-all-btn" hidden>Approve all fixes</button>
-    </div>
-    <label class="field" id="fix-worker-wrap">
-      <span>Fix worker</span>
-      <select id="fix-worker">
-        <option value="">Auto — connected MCP first, then a free coding agent</option>
-      </select>
-      <small id="fix-worker-hint">No changes run until you approve. Auto picks OpenCode, Muse Code, Crush or Goose if one is installed and no MCP is connected.</small>
-    </label>
-    <div class="form-actions">
-      <button class="primary tiny" type="button" id="solve-all-btn" hidden>Solve all by itself</button>
-    </div>
-    <div class="fix-bar" id="fix-bar" hidden></div>
-    <div class="swarm-findings" id="swarm-findings"></div>
-  </div>
-</aside>
-
-<!-- MCP drawer -->
-<aside class="drawer" id="mcp-panel" hidden aria-hidden="true" aria-label="MCP">
-  <div class="drawer-head">
-    <div>
-      <span class="drawer-kicker">Model Context Protocol</span>
-      <h2>MCP</h2>
-      <p>Your coding agent knows how your app is built. Add it here as an MCP URL or an MCP server, and it joins every combined pass. Only MCP and agent wrappers are listed here.</p>
-    </div>
-    <button class="icon-btn" id="mcp-close" type="button" aria-label="Close">✕</button>
-  </div>
-  <div class="drawer-body">
-    <div class="guide-card">
-      <b>Get a URL for any AI coding agent</b>
-      <p>Run the small wrapper on the machine that holds your coding agent. The wrapper prints a URL and a key. Paste both here.</p>
-      <ol class="mini-steps">
-        <li><a href="/agent_wrapper.py" download>Download agent_wrapper.py</a> <small>(or <a href="/guide#wrapper" target="_blank" rel="noopener">read the guide</a>)</small></li>
-        <li><code>python3 agent_wrapper.py --command claude --args '["-p","{prompt}"]' --port 8765 --key YOUR_SECRET_KEY</code></li>
-        <li>Use URL <code>http://127.0.0.1:8765/run</code> below, and the same key.</li>
-      </ol>
-      <p class="tiny-note">The wrapper speaks HTTP and requires a bearer key. If the agent runs on another machine, put HTTPS in front of it and use that public URL.</p>
-    </div>
-
-    <div class="side-label">Your MCP connections</div>
-    <div class="mcp-list" id="mcp-list"></div>
-
-    <div class="side-label">Add MCP</div>
-    <form class="provider-form" id="mcp-form">
-      <div class="form-row">
-        <label class="field">
-          <span>Name</span>
-          <input id="mcp-name" autocomplete="off" placeholder="Agent that built my app" />
-        </label>
-        <label class="field">
-          <span>Type</span>
-          <select id="mcp-mode">
-            <option value="url">Agent wrapper URL (any coding agent)</option>
-            <option value="command">Local MCP server (stdio command)</option>
-          </select>
-        </label>
-      </div>
-      <div id="mcp-url-wrap">
-        <label class="field">
-          <span>MCP URL</span>
-          <input id="mcp-url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8765/run" />
-          <small>The wrapper URL. Smartoai.code sends the prompt and the working copy path; your agent answers and reviews the code.</small>
-        </label>
-      </div>
+      <label class="field" id="mcp-url-wrap"><span>MCP URL</span><input id="mcp-url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8765/run" /></label>
       <div id="mcp-cmd-wrap" hidden>
-        <label class="field">
-          <span>MCP preset</span>
-          <select id="mcp-preset"></select>
-        </label>
         <div class="form-row">
-          <label class="field">
-            <span>Command</span>
-            <input id="mcp-command" autocomplete="off" spellcheck="false" placeholder="npx" />
-          </label>
-          <label class="field">
-            <span>Arguments</span>
-            <input id="mcp-args" autocomplete="off" spellcheck="false" placeholder="-y @modelcontextprotocol/server-memory" />
-          </label>
-        </div>
-        <label class="field">
-          <span>Environment (optional, one KEY=value per line)</span>
-          <textarea id="mcp-env" rows="2" spellcheck="false" placeholder="GITHUB_TOKEN={api_key}"></textarea>
-          <small>Values stay on this machine. Saved values are never sent back.</small>
-        </label>
-        <div class="field">
-          <span>Import MCP config from JSON (optional)</span>
-          <textarea id="mcp-json" rows="2" spellcheck="false" placeholder='{"mcpServers":{"my-server":{"command":"npx","args":["-y","my-mcp"],"env":{"TOKEN":"x"}}}}'></textarea>
-          <button class="ghost tiny" type="button" id="mcp-fill">Fill the form</button>
+          <label class="field"><span>Command</span><input id="mcp-command" autocomplete="off" spellcheck="false" placeholder="npx" /></label>
+          <label class="field"><span>Arguments</span><input id="mcp-args" autocomplete="off" spellcheck="false" placeholder="-y @modelcontextprotocol/server-memory" /></label>
         </div>
       </div>
-      <label class="field">
-        <span>API key (required for an agent URL; optional for a free MCP server)</span>
-        <input id="mcp-key" type="password" autocomplete="off" placeholder="Paste the wrapper key or MCP server key" />
-        <small id="mcp-key-hint">Free MCP servers need no key. For an agent wrapper URL, Smartoai.code needs the wrapper key. The key stays on this machine. Leave empty when you edit to keep the saved key.</small>
-      </label>
+      <label class="field"><span>API key (required for an agent URL)</span><input id="mcp-key" type="password" autocomplete="off" placeholder="Wrapper key" /></label>
       <div class="form-actions">
-        <button class="primary" type="submit" id="mcp-save">Save and test MCP</button>
-        <button class="ghost" type="button" id="mcp-reset">Reset</button>
+        <button class="btn btn-primary" type="submit">Save and test</button>
       </div>
       <p class="form-note" id="mcp-note"></p>
     </form>
-
-    <div class="side-label">Use MCP on this chat</div>
-    <div class="mcp-use" id="mcp-use">
-      <label class="field">
-        <span>MCP connection</span>
-        <select id="mcp-use-select"></select>
-      </label>
-      <label class="field" id="mcp-tool-wrap">
-        <span>Tool</span>
-        <select id="mcp-tool-select"></select>
-        <small id="mcp-tool-hint"></small>
-      </label>
-      <label class="field" id="mcp-args-wrap">
-        <span>Tool arguments (JSON)</span>
-        <textarea id="mcp-tool-args" rows="2" spellcheck="false" placeholder='{"path": "{source}"}'></textarea>
-      </label>
-      <label class="field" id="mcp-prompt-wrap">
-        <span>Task for the wrapper agent</span>
-        <textarea id="mcp-prompt" rows="2">Review this code for security bugs. Do not edit files; list each finding and the exact replacement line.</textarea>
-      </label>
-      <div class="form-actions">
-        <button class="primary" type="button" id="mcp-run">Run on this chat</button>
-      </div>
-      <p class="form-note" id="mcp-run-note"></p>
-      <pre class="conn-output" id="mcp-output" hidden></pre>
-    </div>
-
-    <div class="side-label">Recent runs</div>
-    <div class="conn-runs" id="mcp-runs"></div>
   </div>
-</aside>
-
-<!-- Tokens drawer -->
-<aside class="drawer" id="tokens-panel" hidden aria-hidden="true" aria-label="API tokens">
-  <div class="drawer-head">
-    <div>
-      <span class="drawer-kicker">Automation</span>
-      <h2>API tokens</h2>
-      <p>Start a combined scan from CI or a script. A token can only reach your own chats. The full token is shown once.</p>
-    </div>
-    <button class="icon-btn" id="tokens-close" type="button" aria-label="Close">✕</button>
-  </div>
-  <div class="drawer-body">
-    <form class="provider-form" id="token-form">
-      <label class="field">
-        <span>Token name</span>
-        <input id="token-name" autocomplete="off" placeholder="GitHub Actions" maxlength="60" />
-      </label>
-      <div class="form-actions">
-        <button class="primary" type="submit" id="token-create">Create token</button>
-      </div>
-      <p class="form-note" id="token-note"></p>
-    </form>
-    <div class="token-new" id="token-new" hidden>
-      <b>Copy this token now. It will not be shown again.</b>
-      <code id="token-value"></code>
-      <button class="ghost tiny" type="button" id="token-copy">Copy</button>
-    </div>
-    <pre class="api-sample" id="api-sample">curl -X POST /api/v1/scan \
-  -H "Authorization: Bearer vg_..." \
-  -H "Content-Type: application/json" \
-  -d '{"chat_id":"YOUR_CHAT_ID"}'</pre>
-    <div class="side-label">Your tokens</div>
-    <div class="token-list" id="token-list"></div>
-  </div>
-</aside>
-
-<!-- Security drawer -->
-<aside class="drawer" id="security-panel" hidden aria-hidden="true" aria-label="Security">
-  <div class="drawer-head">
-    <div>
-      <span class="drawer-kicker">Your account</span>
-      <h2>Security</h2>
-      <p>Two-factor authentication, key-leak alerts and account data controls. These checks run on the server.</p>
-    </div>
-    <button class="icon-btn" id="security-close" type="button" aria-label="Close">✕</button>
-  </div>
-  <div class="drawer-body">
-    <div class="guide-card">
-      <b>Two-factor authentication (2FA)</b>
-      <p id="twofa-status">Checking…</p>
-      <div class="form-actions">
-        <button class="primary tiny" type="button" id="twofa-setup-btn">Set up 2FA</button>
-        <button class="ghost tiny" type="button" id="twofa-disable-btn" hidden>Turn off 2FA</button>
-      </div>
-      <div id="twofa-setup-box" hidden>
-        <p class="tiny-note">Add this secret to your authenticator app (Google Authenticator, Aegis, 1Password and others), then type the 6 digit code below.</p>
-        <code class="code-box" id="twofa-secret"></code>
-        <button class="ghost tiny" type="button" id="twofa-copy-btn">Copy secret</button>
-        <label class="field">
-          <span>6 digit code from the app</span>
-          <input id="twofa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" />
-        </label>
-        <button class="primary tiny" type="button" id="twofa-enable-btn">Turn on 2FA</button>
-      </div>
-      <div id="twofa-backup-box" hidden>
-        <b>Save these backup codes now</b>
-        <p class="tiny-note">Each code works once. They are shown only this time. Keep them somewhere safe.</p>
-        <pre class="code-box" id="twofa-backup-codes"></pre>
-      </div>
-      <p class="form-note" id="twofa-note"></p>
-    </div>
-
-    <div class="guide-card">
-      <label class="auto-toggle">
-        <input type="checkbox" id="key-alerts-toggle" checked />
-        <span><b>Key-leak and secret alerts</b>
-          <small>When on, an uploaded key or API token is revoked at once and you get a warning with the file, line and reason. Common hardcoded secrets also raise a warning. Turn it off to stop these alerts; your own leaked keys are still revoked.</small></span>
-      </label>
-      <div class="form-actions">
-        <button class="ghost tiny" type="button" id="key-alerts-save">Save alert setting</button>
-      </div>
-      <p class="form-note" id="alerts-note"></p>
-    </div>
-
-    <div class="side-label-row">
-      <span class="side-label">Security alerts</span>
-      <button class="ghost tiny" type="button" id="alerts-read-btn">Mark all read</button>
-    </div>
-    <div class="alert-list" id="alert-list"></div>
-    <div class="guide-card">
-      <b>Session</b>
-      <p class="tiny-note">Smartoai.code runs in local operator mode — there is no account to sign out of. Chats, source files, findings, MCP connections, API tokens, settings and alerts live in this browser session and its local store.</p>
-    </div>
-  </div>
-</aside>
-
-<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+</div>
 
 <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true">
   <div class="drop-inner">
-    <strong>Drop to add source</strong>
-    <span>A zip, tar.gz or any single file. The files stay on this machine.</span>
+    <strong>Drop to upload and scan</strong>
+    <span>A zip, a tarball, or any files. They stay in your private workspace.</span>
   </div>
 </div>
 
-<!-- Onboarding: step 1 key, step 2 optional MCP -->
-<div class="modal" id="onboard" hidden role="dialog" aria-modal="true" aria-labelledby="onboard-title">
-  <div class="modal-card onboard-card">
-    <div class="modal-head">
-      <span class="modal-mark" aria-hidden="true">S</span>
-      <div>
-        <h2 id="onboard-title">Add your API key</h2>
-        <p id="onboard-sub">Smartoai.code needs an AI key to read your code and run agents. The key stays on this machine. You can change it later in AI key.</p>
-      </div>
-    </div>
-
-    <div id="onboard-step1">
-      <form id="onboard-form">
-        <label class="field">
-          <span>Provider</span>
-          <select id="onboard-provider"></select>
-        </label>
-        <label class="field">
-          <span>Model</span>
-          <input id="onboard-model" autocomplete="off" spellcheck="false" />
-          <small id="onboard-model-hint"></small>
-        </label>
-        <label class="field">
-          <span>API key</span>
-          <input id="onboard-key" type="password" autocomplete="off" placeholder="Paste your API key" />
-          <small id="onboard-hint">Use Test key to check it before you save.</small>
-          <small>Your account starts in Saver power with cached answers, so a free key lasts longer. Change it later in AI key.</small>
-        </label>
-        <div class="form-actions">
-          <button class="primary" type="submit" id="onboard-save">Save key</button>
-          <button class="ghost" type="button" id="onboard-test">Test key</button>
-          <button class="ghost" type="button" id="onboard-skip">Not now</button>
-        </div>
-        <p class="form-note" id="onboard-note"></p>
-      </form>
-    </div>
-
-    <div id="onboard-step2" hidden>
-      <div class="mcp-boost">
-        <span class="boost-tag">Optional · MCP</span>
-        <h3>Let the coding agent that built your app join the hunt.</h3>
-        <p>Your coding agent already knows how your app thinks: its routes, its data, and where the bodies are buried. Connected as an MCP worker, it works beside Smartoai.code's scanner. That means deeper attack paths, fewer false alarms, and patches that look like they belong in your code. It is optional. You can skip it and add it later in MCP.</p>
-      </div>
-      <div class="guide-card compact">
-        <b>How to get its URL — 3 short steps</b>
-        <ol class="mini-steps">
-          <li><a href="/agent_wrapper.py" download>Download agent_wrapper.py</a></li>
-          <li><code>python3 agent_wrapper.py --command claude --args '["-p","{prompt}"]' --port 8765 --key YOUR_SECRET_KEY</code></li>
-          <li>Copy the URL it prints: <code>http://127.0.0.1:8765/run</code>. Paste it below with a name and the same key.</li>
-        </ol>
-        <p class="tiny-note">Use any coding agent: Claude Code, Codex, Cursor, Gemini CLI and more. <a href="/guide#wrapper" target="_blank" rel="noopener">Full wrapper guide →</a></p>
-      </div>
-      <form id="ob-mcp-form">
-        <label class="field">
-          <span>Name it</span>
-          <input id="ob-mcp-name" autocomplete="off" placeholder="Claude Code — built this app" maxlength="80" />
-        </label>
-        <label class="field">
-          <span>MCP URL from the wrapper</span>
-          <input id="ob-mcp-url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8765/run" />
-        </label>
-        <label class="field">
-          <span>API key (required for the MCP connection)</span>
-          <input id="ob-mcp-key" type="password" autocomplete="off" placeholder="The same key you passed to the wrapper" />
-          <small>Keys stay on this machine and are never sent back.</small>
-        </label>
-        <div class="form-actions">
-          <button class="primary" type="submit" id="ob-mcp-save">Connect MCP</button>
-          <button class="ghost" type="button" id="ob-mcp-skip">Skip for now</button>
-        </div>
-        <p class="form-note" id="ob-mcp-note"></p>
-      </form>
-    </div>
-  </div>
-</div>
-
-<!-- Confirm modal for fix approval -->
-<div class="modal" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-  <div class="modal-card confirm-card">
-    <h2 id="confirm-title">Apply fixes?</h2>
-    <p id="confirm-text"></p>
-    <div class="form-actions">
-      <button class="primary" type="button" id="confirm-yes">Yes, apply fixes</button>
-      <button class="ghost" type="button" id="confirm-no">Cancel</button>
-    </div>
-  </div>
-</div>
-
-<div class="rate-card" id="rate-card" hidden role="dialog" aria-label="Rate Smartoai.code">
-  <button class="rate-x" id="rate-close" type="button" aria-label="Close">✕</button>
-  <b>How many stars for Smartoai.code?</b>
-  <small>One tap. It shows on the home page.</small>
-  <div class="rate-stars" id="rate-stars">
-    <button type="button" data-star="1" aria-label="1 star">★</button>
-    <button type="button" data-star="2" aria-label="2 stars">★</button>
-    <button type="button" data-star="3" aria-label="3 stars">★</button>
-    <button type="button" data-star="4" aria-label="4 stars">★</button>
-    <button type="button" data-star="5" aria-label="5 stars">★</button>
-  </div>
-  <p class="rate-note" id="rate-note"></p>
-</div>
-
-<div class="toast" id="toast" hidden></div>
+<div class="toast-stack" id="toast-stack"></div>
 
 <script src="/app.js" defer></script>
 </body>

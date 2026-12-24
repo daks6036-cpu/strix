@@ -4,47 +4,70 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — Terms</title>
-<meta name="color-scheme" content="light dark" />
+<meta name="color-scheme" content="dark light" />
 <script src="/theme-boot.js"></script>
-<link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
+<style>
+  :root {
+    color-scheme: dark;
+    --paper: #0a0f16; --card: #101823; --card-2: #16202e;
+    --ink: #e9f2f8; --ink-2: #c3d2dd; --muted: #8ba0b1; --dim: #66798a;
+    --rgb: 233, 242, 248;
+    --accent: #22d3ee; --accent-rgb: 34, 211, 238; --accent-ink: #04252c;
+    --line: rgba(148, 180, 200, 0.14); --line-strong: rgba(148, 180, 200, 0.26);
+    --wash-soft: rgba(148, 180, 200, 0.06);
+    --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-ui); background: var(--paper); color: var(--ink); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 26px; border-bottom: 1px solid var(--line); }
+  .brand b { color: var(--ink); font-size: 16px; }
+  .nav-links a { margin-left: 18px; color: var(--muted); font-size: 14px; font-weight: 600; }
+  .nav-links a:hover { color: var(--ink); text-decoration: none; }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 26px 80px; }
+  .eyebrow { color: var(--accent); font-size: 12px; font-weight: 750; letter-spacing: 0.14em; text-transform: uppercase; }
+  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -0.02em; line-height: 1.15; margin: 14px 0 10px; }
+  .lede { color: var(--muted); font-size: 16px; margin-bottom: 36px; }
+  h2 { font-size: 21px; margin: 36px 0 10px; }
+  h3 { font-size: 15.5px; margin: 18px 0 4px; color: var(--ink-2); }
+  p, li { color: var(--ink-2); font-size: 14.5px; }
+  ul { padding-left: 20px; }
+  footer { border-top: 1px solid var(--line); padding: 22px 26px; color: var(--dim); font-size: 13px; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+</style>
 </head>
 <body>
 <header class="nav">
-  <a class="brand" href="/"><b>Smartoai.code</b></a>
+  <a class="brand" href="/welcome"><b>Smartoai.code</b></a>
   <nav class="nav-links">
     <a href="/welcome">Home</a>
-    <a class="nav-cta" href="/app">Open the app</a>
+    <a href="/app">Open the app</a>
   </nav>
 </header>
 <main>
-  <section class="hero">
-    <p class="eyebrow">Terms of use</p>
-    <h1>Test only systems you are <em>allowed</em> to test.</h1>
-    <p class="sub">Smartoai.code helps you find and fix security bugs. You stay responsible for where you point it.</p>
-  </section>
+  <p class="eyebrow">Terms of use</p>
+  <h1>Test only systems you are allowed to test.</h1>
+  <p class="lede">Smartoai.code helps you find and fix security bugs. You stay responsible for where you point it.</p>
 
-  <section class="how">
-    <h2>Rules</h2>
-    <div class="steps">
-      <article><b>Permission</b><p>Use Smartoai.code only on code and systems you own, or that you have written permission to test.</p></article>
-      <article><b>No harm</b><p>Do not use Smartoai.code to attack, damage, or access systems without permission.</p></article>
-      <article><b>Your keys</b><p>You bring your own AI provider and connector keys. You pay the provider for their use, under their terms.</p></article>
-      <article><b>Third-party tools</b><p>AI coding agents, MCP servers and custom connectors belong to their makers. Their licences and terms apply.</p></article>
-    </div>
-  </section>
+  <h2>Rules</h2>
+  <h3>Permission</h3>
+  <p>Use Smartoai.code only on code and systems you own, or that you have written permission to test. Scanning a URL or host you do not control may be illegal — the target field exists for systems you are authorised to assess.</p>
+  <h3>No harm</h3>
+  <p>Do not use Smartoai.code to attack, damage, overload or access systems without permission.</p>
+  <h3>Your keys, your providers</h3>
+  <p>You bring your own AI provider keys. You pay and deal with the provider under their own terms. The built-in rule, lens and agent engines work without any key.</p>
+  <h3>Third-party tools</h3>
+  <p>AI coding agents, MCP servers and custom connectors belong to their makers. Their licences and terms apply to their use.</p>
 
-  <section class="how">
-    <h2>What Smartoai.code promises</h2>
-    <p class="sub">The software is provided as is, with no warranty. AI can miss a bug or write an imperfect patch. Always review a patch before you ship it. Every patch is checked for syntax only, not for logic.</p>
-    <p class="sub">The project is open source under the Apache-2.0 licence and is built on an open-source foundation.</p>
-  </section>
+  <h2>What this software promises — and what it does not</h2>
+  <p>The software is provided as is, with no warranty. Findings come from real engines, but static analysis can produce false positives and can miss vulnerabilities that need runtime context. The report states its limitations for that reason.</p>
+  <p>An AI provider can explain and prioritise recorded findings, but it can also be wrong. Review every finding and every suggested fix before you ship it. Findings are marked confirmed, potential, unverified or false positive so you always know what was actually checked.</p>
+  <p>The project is open source under the Apache-2.0 license and is built on the Apache-2.0 Strix foundation. "Strix" belongs to its respective owners; this project is not affiliated with or endorsed by the Strix project.</p>
 </main>
 <footer>
-  <p>Open source under the Apache-2.0 license, built on an open-source foundation.</p>
-  <p class="footer-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
-  <p class="footer-links"><span class="foot-theme-inline">Theme</span> <span class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></span></p>
+  <span>Open source under the Apache-2.0 license.</span>
+  <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/welcome">Home</a></span>
 </footer>
-<script src="/landing.js"></script>
 </body>
 </html>

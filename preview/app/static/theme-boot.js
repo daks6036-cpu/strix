@@ -1,7 +1,11 @@
-/* Smartoai.code — applies the saved colour theme before first paint.
-   A same-origin file so the server's CSP (script-src 'self') allows it;
-   loaded synchronously in <head> so the page never flashes the wrong ink. */
-try {
-  var t = localStorage.getItem("smartoai.theme");
-  if (t) document.documentElement.dataset.theme = t;
-} catch (e) { /* private mode: the default Ink theme stays */ }
+/* Apply the saved theme before first paint. Default: Midnight Cyber. */
+(function () {
+  var KEY = "smartoai.theme";
+  var KNOWN = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight"];
+  var id = "cyber";
+  try {
+    var saved = localStorage.getItem(KEY);
+    if (saved && KNOWN.indexOf(saved) !== -1) id = saved;
+  } catch (error) { /* private mode */ }
+  document.documentElement.dataset.theme = id;
+})();

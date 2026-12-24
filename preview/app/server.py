@@ -330,7 +330,12 @@ def save_chat(chat: dict) -> None:
 def chat_summaries(owner_id: str | None = None) -> list[dict]:
     now = time.time()
     cached = _CHAT_SUMMARY_CACHE["items"]
-    if cached is None or now - _CHAT_SUMMARY_CACHE["at"] > 1.5:
+    try:
+        bump_at = (CHATS_DIR / ".bump").stat().st_mtime
+    except OSError:
+        bump_at = 0.0
+    if (cached is None or now - _CHAT_SUMMARY_CACHE["at"] > 1.5
+            or bump_at > _CHAT_SUMMARY_CACHE["at"]):
         items = []
         if CHATS_DIR.is_dir():
             for path in CHATS_DIR.glob("*.json"):
@@ -1772,61 +1777,294 @@ def check_email_signup(body: dict) -> tuple[dict | None, str]:
 
 
 def _dashboard(user_id: str | None) -> dict:
-    """Real security posture from this account's findings. No seeded values."""
+    """Real security posture from this account's findings. No seeded values.
+
+    Findings live in two real stores: the chat records (rule, lens and agent
+    scans) and the swarm tables (combined passes). Both are read, both are
+    scoped to this account's own chats, and nothing is invented.
+    """
     chats = chat_summaries(user_id) if user_id else []
     ids = [c["id"] for c in chats if c.get("id")]
     empty = {
         "score": None, "total": 0, "open": 0, "fixed": 0, "verified": 0,
-        "by_severity": {}, "by_status": {}, "by_source": {}, "top_files": [],
-        "scans": 0, "chats": len(ids), "fix_rate": None, "task_done": 0,
-        "agents": 0, "cloud": cloud.status(), "mcp": _mcp_ready(user_id),
+        "by_severity": {}, "by_status": {}, "by_source": {}, "by_agent": {},
+        "by_verification": {}, "top_files": [], "scans": 0, "chats": len(ids),
+        "fix_rate": None, "task_done": 0, "agents": 0, "cloud": cloud.status(),
+        "mcp": _mcp_ready(user_id),
     }
     if not ids:
         return empty
     marks = ",".join("?" for _ in ids)
-    with store.conn() as db:
-        findings = db.execute(
-            f"SELECT severity, status, source, path FROM swarm_findings WHERE chat_id IN ({marks})", ids
-        ).fetchall()
-        tasks_done = db.execute(
-            f"SELECT COUNT(*) FROM swarm_tasks WHERE chat_id IN ({marks}) AND status = 'done'", ids
-        ).fetchone()[0]
-        scans = db.execute(
-            f"SELECT COUNT(*) FROM swarm_runs WHERE chat_id IN ({marks}) AND started_at IS NOT NULL", ids
-        ).fetchone()[0]
-        agents = db.execute(
-            f"SELECT COUNT(*) FROM swarm_agents WHERE chat_id IN ({marks})", ids
-        ).fetchone()[0]
+    weights = {"critical": 12, "high": 7, "medium": 3, "low": 1, "info": 0}
     by_sev: dict[str, int] = {}
     by_status: dict[str, int] = {}
     by_source: dict[str, int] = {}
+    by_agent: dict[str, int] = {}
+    by_verification: dict[str, int] = {}
     files: dict[str, int] = {}
     open_weight = 0
-    weights = {"critical": 12, "high": 7, "medium": 3, "low": 1, "info": 0}
-    for row in findings:
-        sev = str(row["severity"] or "info").lower()
-        status = str(row["status"] or "found")
-        src = str(row["source"] or "agent")
-        by_sev[sev] = by_sev.get(sev, 0) + 1
+    total = fixed = verified = 0
+    seen: set = set()
+
+    def note(severity: str, status: str, source: str, agent: str, verification: str,
+             path: str, open_: bool) -> None:
+        nonlocal total, fixed, verified, open_weight
+        total += 1
+        by_sev[severity] = by_sev.get(severity, 0) + 1
         by_status[status] = by_status.get(status, 0) + 1
-        by_source[src] = by_source.get(src, 0) + 1
-        files[row["path"]] = files.get(row["path"], 0) + 1
-        if status not in {"patched", "verified"}:
-            open_weight += weights.get(sev, 2)
-    total = len(findings)
-    fixed = sum(n for s, n in by_status.items() if s in {"patched", "verified"})
-    verified = by_status.get("verified", 0)
-    score = None if total == 0 else max(0, min(100, 100 - open_weight))
+        by_source[source] = by_source.get(source, 0) + 1
+        if agent:
+            by_agent[agent] = by_agent.get(agent, 0) + 1
+        if verification:
+            by_verification[verification] = by_verification.get(verification, 0) + 1
+        if path:
+            files[path] = files.get(path, 0) + 1
+        if open_:
+            open_weight += weights.get(severity, 2)
+        else:
+            fixed += 1
+            if status in {"verified", "patched", "fixed"}:
+                verified += 1
+
+    # 1) findings recorded in the chats themselves (rule/lens/agent scans)
+    for cid in ids:
+        chat = load_chat(cid)
+        if not chat:
+            continue
+        for item in chat.get("findings") or []:
+            sev = str(item.get("severity") or "info").lower()
+            fp = bool(item.get("false_positive"))
+            fix_status = str(item.get("fix_status") or "manual")
+            if fp:
+                status = "false-positive"
+            elif fix_status in {"fixed", "patched", "verified"}:
+                status = fix_status
+            else:
+                status = "open"
+            endpoint = str(item.get("endpoint") or "")
+            path = endpoint.split(":", 1)[0] if endpoint else ""
+            note(sev, status, str(item.get("source") or "scan"),
+                 str(item.get("agent_name") or ""),
+                 str(item.get("verification") or ""), path,
+                 open_=(status == "open"))
+            seen.add((cid, str(item.get("title") or ""), endpoint))
+
+    # 2) swarm findings that are not the same record as a chat finding
+    task_done = 0
+    scans = 0
+    swarm_agents = 0
+    try:
+        with store.conn() as db:
+            rows = db.execute(
+                f"SELECT chat_id, title, severity, status, source, path, agent FROM swarm_findings"
+                f" WHERE chat_id IN ({marks})", ids).fetchall()
+            task_done = db.execute(
+                f"SELECT COUNT(*) FROM swarm_tasks WHERE chat_id IN ({marks}) AND status = 'done'",
+                ids).fetchone()[0]
+            scans = db.execute(
+                f"SELECT COUNT(*) FROM swarm_runs WHERE chat_id IN ({marks}) AND started_at IS NOT NULL",
+                ids).fetchone()[0]
+            swarm_agents = db.execute(
+                f"SELECT COUNT(*) FROM swarm_agents WHERE chat_id IN ({marks})", ids).fetchone()[0]
+        for row in rows:
+            key = (row["chat_id"], str(row["title"] or ""), str(row["path"] or ""))
+            if key in seen:
+                continue
+            sev = str(row["severity"] or "info").lower()
+            status = str(row["status"] or "found")
+            open_ = status not in {"patched", "verified", "dismissed", "false-positive"}
+            note(sev, "open" if open_ else status, str(row["source"] or "swarm"),
+                 str(row["agent"] or ""), "", str(row["path"] or ""), open_)
+    except Exception:  # noqa: BLE001
+        pass
+
     top = sorted(files.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+    score = None if total == 0 else max(0, min(100, 100 - open_weight))
+    try:
+        import agents as agent_pipeline  # noqa: PLC0415
+        agent_count = agent_pipeline.AGENT_COUNT
+    except Exception:  # noqa: BLE001
+        agent_count = swarm_agents
     return {
         "score": score, "total": total, "open": total - fixed, "fixed": fixed,
         "verified": verified, "by_severity": by_sev, "by_status": by_status,
-        "by_source": by_source, "top_files": [{"path": p, "count": n} for p, n in top],
-        "scans": int(scans or 0), "chats": len(ids),
-        "fix_rate": round(verified / total, 2) if total else None,
-        "task_done": int(tasks_done or 0), "agents": int(agents or 0),
+        "by_source": by_source, "by_agent": by_agent,
+        "by_verification": by_verification,
+        "top_files": [{"path": p, "count": n} for p, n in top],
+        "scans": max(scans, len([c for c in chats if c.get("status") == "completed"])),
+        "chats": len(ids),
+        "fix_rate": None if total == 0 else round(100.0 * fixed / total, 1),
+        "task_done": task_done, "agents": agent_count,
         "cloud": cloud.status(), "mcp": _mcp_ready(user_id),
     }
+
+
+def _mcp_ready(owner_id: str | None) -> list[dict]:
+    """MCP servers of this account that are connected and ready."""
+    if not owner_id:
+        return []
+    # An agent wrapper (HTTP) and a stdio MCP server are both "MCP" in the UI.
+    return [
+        c for c in connectors.list_connectors(owner_id)
+        if c.get("kind") in {"mcp", "http"} and c.get("status") == "connected"
+    ]
+
+
+FREE_SOLVER_PRESETS = ("opencode", "muse-code", "crush", "goose")
+FREE_MCP_PRESETS = ("mcp-freebuff", "mcp-everything", "mcp-fetch", "mcp-playwright", "mcp-context7")
+
+
+def _solvers(owner_id: str | None) -> dict:
+    """Workers this account can use to solve findings after it approves them."""
+    workers: list[dict] = []
+    if owner_id:
+        for row in connectors.list_connectors(owner_id):
+            full = connectors.get_connector(row["id"])
+            if full and row.get("kind") in {"mcp", "http", "agent"} and connectors.connector_ready(full) \
+                    and row.get("status") == "connected":
+                workers.append({"id": row["id"], "name": row["name"], "kind": row["kind"],
+                                "preset": row.get("preset") or "", "label": connectors.KIND_LABEL.get(row["kind"], row["kind"])})
+    free_agents: list[dict] = []
+    for pid in FREE_SOLVER_PRESETS:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        exe, wanted = connectors.resolve_command({"command": preset.get("command") or ""}, preset)
+        free_agents.append({"preset": pid, "name": preset.get("name") or pid,
+                            "command": preset.get("command") or wanted,
+                            "installed": bool(exe), "install": preset.get("install") or "",
+                            "note": "Installed on this machine. Auto can use it after your approval." if exe
+                            else "Not installed yet. Install it, or connect an MCP worker."})
+    free_mcp: list[dict] = []
+    for pid in FREE_MCP_PRESETS:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        free_mcp.append({"preset": pid, "name": preset.get("name") or pid,
+                         "description": preset.get("description") or "",
+                         "install": preset.get("install") or ""})
+    return {"workers": workers, "free_agents": free_agents, "free_mcp": free_mcp,
+            "auto_available": bool(workers or any(a["installed"] for a in free_agents))}
+
+
+def _auto_solver_connector(owner_id: str, preferred: str = "") -> tuple[dict | None, str]:
+    """Pick the best ready worker: a connected MCP first, then a free coding agent."""
+    if not owner_id:
+        return None, "Open the app first."
+    if not preferred:
+        ready = []
+        for c in connectors.list_connectors(owner_id):
+            full = connectors.get_connector(c["id"])
+            if full and c.get("kind") in {"mcp", "http", "agent"} and connectors.connector_ready(full) \
+                    and c.get("status") == "connected":
+                ready.append(c)
+        for kind in ("mcp", "http", "agent"):
+            for row in ready:
+                if row.get("kind") == kind:
+                    return connectors.get_connector(row["id"]), f"Connected {connectors.KIND_LABEL.get(kind, kind)}: {row['name']}."
+    # No MCP yet (or a specific free agent was picked). Use a free agent.
+    order = [preferred] if preferred in FREE_SOLVER_PRESETS else list(FREE_SOLVER_PRESETS)
+    for pid in order:
+        preset = connectors.PRESET_BY_ID.get(pid) or {}
+        exe, wanted = connectors.resolve_command({"command": preset.get("command") or ""}, preset)
+        if not exe:
+            continue
+        existing = next((c for c in connectors.list_connectors(owner_id)
+                         if c.get("kind") == "agent" and c.get("preset") == pid), None)
+        cid = existing["id"] if existing else ""
+        if not cid:
+            try:
+                made = connectors.save_connector({
+                    "preset": pid, "kind": "agent", "name": f"{preset.get('name') or pid} (free solver)",
+                    "description": "Free coding agent installed on this machine, used to solve approved findings.",
+                    "api_key": "",
+                }, owner_id=owner_id)
+                cid = made["id"]
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            test = connectors.test_connector(cid)
+        except Exception:  # noqa: BLE001
+            test = {"ok": False}
+        if test.get("ok"):
+            return connectors.get_connector(cid), f"Free coding agent on this machine: {preset.get('name') or pid}."
+    options = _solvers(owner_id)
+    hint = ", ".join(a["name"] for a in options["free_agents"]) or "OpenCode, Muse Code, Crush, Goose"
+    return None, (
+        "No connected MCP worker and no free coding agent was found on this machine. "
+        f"Connect an MCP server in the MCP panel, or install a free agent such as {hint}, then try again. "
+        "Free MCP bridges such as Freebuff, Fetch and Everything are listed in the MCP panel."
+    )
+
+
+def _fix_lock(chat_id: str) -> threading.Lock:
+    with FIX_LOCKS_GUARD:
+        lock = FIX_LOCKS.get(chat_id)
+        if lock is None:
+            lock = threading.Lock()
+            FIX_LOCKS[chat_id] = lock
+        return lock
+
+
+def apply_approved_fixes(chat_id: str, finding_ids: list[int] | None = None,
+                         connector_id: str = "",
+                         route: tuple | None = None) -> dict:
+    """The user agreed. Apply the suggested lines to the working copy now.
+
+    If an MCP server or coding agent worked on this chat, it runs a fix pass
+    next, on the approved findings only. Review always comes first; fixes
+    never run before the user's yes.
+    """
+    with _fix_lock(chat_id):
+        import swarm_engine  # noqa: PLC0415
+
+        result = swarm_engine.apply_pending_fixes(chat_id, finding_ids)
+        if connector_id:
+            model_id, _pid, api_key, api_base = route if route else ("", "", None, None)
+            try:
+                fix = swarm_engine.fix_with_connector(
+                    chat_id, connector_id, finding_ids, model_id, api_key, api_base
+                )
+            except Exception as exc:  # noqa: BLE001
+                fix = {"ran": False, "error": str(exc)[:300]}
+            result["connector_fix"] = fix
+    return result
+
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+AUTH_GUARD: dict[str, list[float]] = {}
+AUTH_GUARD_LOCK = threading.Lock()
+
+
+def check_email_signup(body: dict) -> tuple[dict | None, str]:
+    """Validate a new email account. No field may be empty or weak."""
+    name = " ".join(str(body.get("name") or "").split())
+    email = str(body.get("email") or "").strip().lower()
+    password = str(body.get("password") or "")
+    if not name:
+        return None, "Type your name. It cannot be empty."
+    if len(name) < 2 or len(name) > 60:
+        return None, "Your name must be 2 to 60 characters."
+    if not re.search(r"[A-Za-z\u00C0-\u024F\u0400-\u04FF]", name):
+        return None, "Your name must hold at least one letter."
+    if not email:
+        return None, "Type your email. It cannot be empty."
+    if len(email) > 254 or not EMAIL_RE.match(email) or ".." in email:
+        return None, "Type a real email address, for example name@example.com."
+    age_raw = body.get("age")
+    if age_raw is None or str(age_raw).strip() == "":
+        return None, "Type your age. It cannot be empty."
+    try:
+        age = int(str(age_raw).strip())
+    except (TypeError, ValueError):
+        return None, "Your age must be a whole number."
+    if age < 13:
+        return None, "You must be 13 or older to create an account."
+    if age > 120:
+        return None, "Type an age from 13 to 120."
+    if not password:
+        return None, "Type a password. It cannot be empty."
+    if len(password) < 8 or len(password) > 128:
+        return None, "Your password must be 8 to 128 characters."
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
+        return None, "Your password needs at least one letter and one number."
+    return {"name": name, "email": email, "password": password, "age": age}, ""
 
 
 # ---------------------------------------------------------- swarm and autopilot
@@ -2290,15 +2528,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             pass
 
+    def _read_raw_body(self, cap: int) -> bytes:
+        """Read the request body once, so a keep-alive connection is never
+        corrupted by an unread body leaking into the next request."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > cap:
+            return b""
+        try:
+            return self.rfile.read(length)
+        except Exception:  # noqa: BLE001
+            return b""
+
     def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if not length:
+        raw = getattr(self, "_raw_body", None)
+        if raw is None:
+            raw = self._read_raw_body(MAX_JSON_BODY)
+            self._raw_body = raw
+        if not raw:
             return {}
-        if length > MAX_JSON_BODY:
-            # Never read a huge JSON body into memory. The caller checks the
-            # size first and sends 413.
-            return {}
-        raw = self.rfile.read(length)
         try:
             data = json.loads(raw or b"{}")
         except json.JSONDecodeError:
@@ -3465,6 +3715,11 @@ class Handler(BaseHTTPRequestHandler):
             if not is_upload and length > MAX_JSON_BODY:
                 self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "The request body is larger than 1 MB."})
                 return
+            # Consume the body now. A route that answers without reading its
+            # body would otherwise corrupt this keep-alive connection and the
+            # next request on it would fail with a bad-request error.
+            if not is_upload and not is_callback:
+                self._raw_body = self._read_raw_body(MAX_JSON_BODY)
             if path in {"/api/auth/google/callback", "/api/auth/apple/callback"}:
                 self._oauth_callback("google" if "google" in path else "apple", self._form())
                 return
@@ -3662,7 +3917,9 @@ class Handler(BaseHTTPRequestHandler):
                         "error": f"This account has {len(mine)} chats, the limit. Delete old chats first.",
                     })
                     return
-                chat = new_chat(owner_id=uid)
+                body = self._body()
+                title = str(body.get("title") or "").strip()[:80] or "New scan"
+                chat = new_chat(title=title, owner_id=uid)
                 store.activity_add(uid, chat["id"], "chat", "New scan chat created.")
                 self._json(HTTPStatus.OK, chat)
                 return
@@ -3712,6 +3969,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
+        self._raw_body = self._read_raw_body(MAX_JSON_BODY)
         if not self._rate_ok(120):
             self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many requests. Try again in a minute."})
             return

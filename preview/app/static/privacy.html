@@ -4,56 +4,85 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — Privacy</title>
-<meta name="color-scheme" content="light dark" />
+<meta name="color-scheme" content="dark light" />
 <script src="/theme-boot.js"></script>
-<link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
+<style>
+  :root {
+    color-scheme: dark;
+    --paper: #0a0f16; --card: #101823; --card-2: #16202e;
+    --ink: #e9f2f8; --ink-2: #c3d2dd; --muted: #8ba0b1; --dim: #66798a;
+    --rgb: 233, 242, 248;
+    --accent: #22d3ee; --accent-rgb: 34, 211, 238; --accent-ink: #04252c;
+    --line: rgba(148, 180, 200, 0.14); --line-strong: rgba(148, 180, 200, 0.26);
+    --wash-soft: rgba(148, 180, 200, 0.06);
+    --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-ui); background: var(--paper); color: var(--ink); line-height: 1.6; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 26px; border-bottom: 1px solid var(--line); }
+  .brand b { color: var(--ink); font-size: 16px; }
+  .nav-links a { margin-left: 18px; color: var(--muted); font-size: 14px; font-weight: 600; }
+  .nav-links a:hover { color: var(--ink); text-decoration: none; }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 26px 80px; }
+  .eyebrow { color: var(--accent); font-size: 12px; font-weight: 750; letter-spacing: 0.14em; text-transform: uppercase; }
+  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -0.02em; line-height: 1.15; margin: 14px 0 10px; }
+  .lede { color: var(--muted); font-size: 16px; margin-bottom: 36px; }
+  h2 { font-size: 21px; margin: 36px 0 10px; }
+  h3 { font-size: 15.5px; margin: 18px 0 4px; color: var(--ink-2); }
+  p, li { color: var(--ink-2); font-size: 14.5px; }
+  ul { padding-left: 20px; }
+  footer { border-top: 1px solid var(--line); padding: 22px 26px; color: var(--dim); font-size: 13px; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+</style>
 </head>
 <body>
 <header class="nav">
-  <a class="brand" href="/"><b>Smartoai.code</b></a>
+  <a class="brand" href="/welcome"><b>Smartoai.code</b></a>
   <nav class="nav-links">
     <a href="/welcome">Home</a>
-    <a class="nav-cta" href="/app">Open the app</a>
+    <a href="/app">Open the app</a>
   </nav>
 </header>
 <main>
-  <section class="hero">
-    <p class="eyebrow">Privacy</p>
-    <h1>Your keys and your code stay on <em>this machine</em>.</h1>
-    <p class="sub">Smartoai.code is open source (Apache-2.0). It runs on its own server. It has no ads, no tracking pixels and no data brokers.</p>
-  </section>
+  <p class="eyebrow">Privacy</p>
+  <h1>Your code, your keys and your results stay on this server — in your account only.</h1>
+  <p class="lede">Smartoai.code is open source (Apache-2.0). It runs on its own server. It has no ads, no tracking pixels and no data brokers.</p>
 
-  <section class="how">
-    <h2>What Smartoai.code stores</h2>
-    <div class="steps">
-      <article><b>Account</b><p>When you sign in with Google, Apple or email, Smartoai.code stores your name, email, avatar link and a user id. Email sign-up also asks for your age and stores it. An email account also stores a salted scrypt password hash, never the clear password. If you turn on 2FA, the server stores the 2FA secret and hashed single-use backup codes, never in the browser. There is no guest account.</p></article>
-      <article><b>Session</b><p>A random cookie keeps you signed in. It is HttpOnly and SameSite=Lax. It ends when you sign out.</p></article>
-      <article><b>Counters</b><p>Smartoai.code counts page views, accounts, agent tasks, findings, patches and star ratings. The home page shows these real numbers.</p></article>
-      <article><b>Work data</b><p>Your chats, uploaded source code, scan findings and connector runs stay in the app database and folders on this server.</p></article>
-    </div>
-  </section>
+  <h2>Who you are to the server</h2>
+  <h3>Per-browser guest identity</h3>
+  <p>Open the app and your browser receives its own private guest account, identified by an HttpOnly cookie. Two visitors never share chats, uploads, findings, reports, settings or API keys — every record carries the owning account and is verified server-side on every request.</p>
+  <h3>Operator</h3>
+  <p>The browser that runs this installation can be recognised as the operator account of this machine. Its workspace is separate from every guest and every registered account.</p>
+  <h3>Email account</h3>
+  <p>You can register with name, email, password and age (13+). The password is stored only as a salted scrypt hash — never in clear text. Optional two-factor authentication stores its secret and hashed single-use backup codes server-side, never in the browser.</p>
+  <h3>Sessions</h3>
+  <p>Sign-in creates a random session token, stored in an HttpOnly, SameSite=Lax cookie and kept server-side with a 30-day expiry. Signing out deletes the session immediately. Changing your password signs out every other session of the account.</p>
 
-  <section class="how">
-    <h2>Keys</h2>
-    <p class="sub">AI provider keys and agent settings are saved per account in the app database. Smartoai.code never sends a saved key back to the browser. Smartoai.code sends a key only to the provider or connector that needs it, to do the task you asked for.</p>
-  </section>
+  <h2>What the server stores, per account</h2>
+  <ul>
+    <li>Your assessments: uploaded source files, conversations, scan logs, findings, verification states and generated reports.</li>
+    <li>Your AI provider settings and keys. A saved key is never sent back to the browser — the interface only ever learns that a key exists.</li>
+    <li>Your API tokens (hashed), MCP connections, security alerts, activity log and preferences.</li>
+    <li>Aggregate, anonymous counters (visits and page views) shown on public pages.</li>
+  </ul>
 
-  <section class="how">
-    <h2>What leaves the server</h2>
-    <p class="sub">When a scan or a connector runs, the code or target you gave is sent to the AI provider or connector you chose, so it can do the work. The provider's own privacy terms apply to that request. Nothing else leaves the server.</p>
-  </section>
+  <h2>What leaves the server</h2>
+  <p>Nothing, except the work you ask for: when a scan or an AI step runs, the relevant code or findings are sent to the AI provider <em>you</em> configured, under that provider's own terms. Provider keys travel only in the server-side request to that provider. Keys never appear in URLs, logs, error messages or reports, and one account's key is never used for another account.</p>
 
-  <section class="how">
-    <h2>Your choices</h2>
-    <p class="sub">Open <b>Security</b> in the app sidebar to sign out, turn on 2FA, change key alerts or delete your account. Account deletion asks for confirmation and your 2FA code when 2FA is on, then removes your account, settings, keys, tokens, alerts, chats and uploaded source. You can delete a chat and its uploaded source at any time. To remove everything, stop the server and delete the data folder.</p>
-  </section>
+  <h2>Your choices</h2>
+  <ul>
+    <li>Delete any assessment and its uploaded source at any time from the app.</li>
+    <li>Remove a saved API key in API configuration — it is deleted from the server immediately.</li>
+    <li>Sign out from Settings, or let the session expire on its own.</li>
+    <li>Account deletion removes the account, its settings, keys, tokens, alerts, chats and uploaded source.</li>
+    <li>To remove everything on this installation, stop the server and delete its data directory.</li>
+  </ul>
 </main>
 <footer>
-  <p>Open source under the Apache-2.0 license, built on an open-source foundation.</p>
-  <p class="footer-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
-  <p class="footer-links"><span class="foot-theme-inline">Theme</span> <span class="theme-dots" data-theme-dots role="radiogroup" aria-label="Colour theme"></span></p>
+  <span>Open source under the Apache-2.0 license.</span>
+  <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/welcome">Home</a></span>
 </footer>
-<script src="/landing.js"></script>
 </body>
 </html>
