@@ -267,3 +267,94 @@ auto-sync after a chat change, missing-table honesty with the schema SQL
 offered, metadata-address refusal, and disconnect. The browser checks
 additionally verify the new card renders with an honest state, still with
 zero console errors.
+
+
+---
+
+# Addendum 2 — agents working together, deeper cyber rules, legal review (2026-12-24)
+
+## Verified together, with defects found and fixed
+
+The eleven-agent pipeline and the swarm deep pass (478 roster specialists,
+each task worked with a named subagent) were exercised live on the same
+chats and then encoded as integration tests. The engines themselves worked;
+the *coordination* had five real defects, all fixed:
+
+1. **Autopilot duplicated passes.** Upload arms 24/7 autopilot (due
+   immediately) and starts the scan; the loop then launched a redundant swarm
+   pass seconds after a manual one, overwriting its run record (requested
+   size 4, recorded 16). The loop now defers while a scan is running and for
+   one schedule interval after any just-finished pass.
+2. **Swarm re-registration orphaned findings.** Each pass deleted and
+   re-inserted the 478 swarm_agents rows, so findings from earlier passes
+   pointed at agent ids that no longer existed. Registration now upserts by
+   roster position and preserves ids.
+3. **Dashboard double-counted across stores.** Chat findings were keyed by
+   (title, "file:line") and swarm findings by (title, file), so the dedupe
+   never matched. Both sides now key by (file, line); swarm agent ids also
+   resolve to roster role names instead of raw numbers.
+4. **DELETEs locked out by page traffic.** `do_DELETE` shared the
+   `http:all:{ip}` rate bucket with GET (1800/min); after 120 total requests
+   in a minute every deletion was refused. Deletes now have their own bucket.
+5. **Supabase disconnect could resurrect itself.** Sync/test bookkeeping did
+   read-modify-write on settings; a sync finishing after the user disconnected
+   wrote the cleared URL+key back. Write-backs now verify the stored config
+   is still the one the operation started with, and skip otherwise.
+
+The structured report now merges swarm findings instead of ignoring them:
+same-line duplicates of pipeline findings are counted once (with the numbers
+stated in methodology and the executive summary), and any swarm-only finding
+enters the report naming its specialist and subagent. The dashboard score
+still measures security findings only; legal findings are counted separately
+(`legal_open`).
+
+## Cybersecurity detection: 108 → 136 rules
+
+28 rules added, each verified firing on purpose-built fixtures: shipped
+`.env`/private-key/git-credentials/cloud-key/SQL-dump files (new filename
+rules — the scanner now also surfaces files whose *name* is the violation,
+even with non-text extensions), secrets in browser-exposed env vars,
+Supabase service-role in client code, tokens in localStorage/sessionStorage/
+AsyncStorage, insecure cookies (Flask + Express), hard-coded express-session
+secret, world-open Firebase rules, root static serving, FastAPI docs left
+public, X-Forwarded-For trust, client-supplied prices, AI output executed as
+code, `shell: true`, reflecting CORS, cleartext HTTP calls, WebView wildcard
+origins and JS bridges, public-read S3 ACLs, card-number/CVV columns, secrets
+in logs, and tracebacks built where they can reach callers. Firebase `.rules`
+files are now in scope for scanning at all.
+
+## Legal & compliance review (new 11th agent)
+
+Criteria were derived from a pre-launch audit checklist supplied with the
+request. The document itself is **not** shipped, named, or served anywhere in
+the app (an automated test greps the whole app tree for it and asserts no PDF
+exists); the checks are implemented in this codebase's own generic wording.
+
+`legal_review.py` runs 16 deterministic checks over the uploaded source —
+linked privacy policy and terms, consent before tracking, account deletion,
+data export, age handling, marketing opt-out, billing clarity at checkout,
+refund/tax-invoicing review, contact route, card/ID-document storage,
+personal data in logs, retention writing, a security contact, session-replay
+masking, and personal-data sharing with AI providers. Each check reports
+pass / issue / not-applicable / needs-review with file evidence; issues become
+findings attributed to the Legal & Compliance agent (marked "potential" for
+human confirmation, since absence-based checks are not line re-matches), and
+the report carries a dedicated legal section labelled "not legal advice".
+
+## Honest counts
+
+Every count is computed live: `/api/stats` reports 11 agents, 30 lenses,
+136 rules. Static copy was corrected to match, the landing roster shows the
+real 11 agents, and the landing's decorative terminal is now labelled
+"example run" so it cannot be mistaken for a live one.
+
+## Tests
+
+185 → **213 executed, 213 passed, 0 failed** (three consecutive full runs,
+browser tests included, no console errors). New checks cover: pipeline +
+legal agent completion, the new rules firing through the pipeline, legal
+findings' source/attribution/verification state, swarm completion with the
+full roster, autopilot deferral, agent-id preservation across passes, report
+legal section + swarm merge (including merging a swarm finding once its
+pipeline twin is marked false positive), dashboard legal separation, direct
+engine checks, and the no-exposed-document assertion.

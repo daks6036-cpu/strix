@@ -255,7 +255,7 @@ const SECTION_TITLES = {
   projects: ["Projects", "Every assessment, privately stored"],
   findings: ["Findings", "Verified results with evidence"],
   assistant: ["AI security assistant", "Conversation and scan workspace"],
-  agents: ["Agents", "Ten real agents with visible execution logs"],
+  agents: ["Agents", "Eleven real agents with visible execution logs"],
   history: ["Scan history", "Every run on this account"],
   apiconfig: ["API configuration", "Providers, keys, tokens and MCP"],
   settings: ["Settings", "Identity, security and appearance"],
@@ -393,7 +393,7 @@ function renderDashboard() {
   const confirmed = (d.by_verification || {}).confirmed || 0;
   animateNumber($("#stat-confirmed"), confirmed);
   $("#stat-confirmed-foot").textContent = total ? "evidence re-checked in source" : "run a scan to see results";
-  animateNumber($("#stat-agents"), S.counts.agents || 10);
+  animateNumber($("#stat-agents"), S.counts.agents || 11);
 
   const scoreWrap = $("#dash-score-wrap");
   if (d.score !== null && d.score !== undefined && total > 0) {
@@ -408,7 +408,7 @@ function renderDashboard() {
   /* severity bars */
   const sevBox = $("#dash-severity");
   const maxSev = Math.max(1, ...SEV_ORDER.map((s) => bySev[s] || 0));
-  $("#sev-total-note").textContent = total ? `${total} findings recorded` : "no findings recorded";
+  $("#sev-total-note").textContent = total ? `${total} findings recorded${d.legal_open ? ` (${d.legal_open} legal)` : ""}` : "no findings recorded";
   sevBox.innerHTML = SEV_ORDER.map((s) => {
     const n = bySev[s] || 0;
     return `<div class="sev-row"><span class="lbl">${s.charAt(0).toUpperCase() + s.slice(1)}</span>`
@@ -468,9 +468,9 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 108} rules`],
+    ["Rule engine", true, `${S.counts.rules || 136} rules`],
     ["Lens engine", true, `${S.counts.lenses || 30} categories`],
-    ["Ten-agent pipeline", true, "real execution"],
+    [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
     ["Verification", true, "evidence re-check"],
     ["Structured reports", true, "md + json"],
     ["AI provider", Boolean((S.settings || {}).active), (S.settings || {}).active ? "configured" : "not configured"],
@@ -709,7 +709,7 @@ function renderThread() {
   if (agentRun && agentRun.status === "completed") {
     const done = (agentRun.agents || []).filter((a) => a.status === "done").length;
     html += `<div class="msg agent"><div class="msg-meta"><span class="who">Agent pipeline</span><span class="when">${esc(agentRun.finished_at ? agentRun.finished_at.slice(11, 16) + " UTC" : "")}</span></div><div class="body">`
-      + `<div class="tool-line ok"><span class="tick">✓</span> ${done} of 10 agents executed · ${agentRun.new_findings || 0} new findings · ${(agentRun.seconds || 0)}s</div>`
+      + `<div class="tool-line ok"><span class="tick">✓</span> ${done} of ${(agentRun.agents || []).length || S.counts.agents || 11} agents executed · ${agentRun.new_findings || 0} new findings · ${(agentRun.seconds || 0)}s</div>`
       + `<div class="pipeline" style="margin-top:var(--sp-2)">` + (agentRun.agents || []).map((a) =>
         `<span class="p-node ${a.status}"><span class="status-dot ${a.status}"></span>${esc(a.name)}</span>`).join("") + `</div>`
       + `</div></div>`;
@@ -796,7 +796,7 @@ async function runAgentsOn(chatId) {
   try {
     const result = await api("/api/agents/run", { method: "POST", body: { chat_id: chatId } });
     if (!result.ok) { toast(result.error || "Could not start the agents.", "err"); return; }
-    toast("Agent pipeline started — ten agents are executing.", "ok");
+    toast(`Agent pipeline started — ${S.counts.agents || 11} agents are executing.`, "ok");
     S.agentLive = { status: "running" };
     pollAgentRun(chatId);
   } catch (err) { toast(err.message, "err"); }
@@ -934,14 +934,13 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `Ten agents that genuinely execute — backed by ${counts.lenses || 30} detection lenses and ${counts.rules || 108} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 30} detection lenses and ${counts.rules || 136} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
 
   /* pipeline strip */
-  const order = ["orchestrator", "recon", "static-analysis", "auth-security", "api-security",
-    "dependency-analysis", "frontend-security", "backend-security", "verification", "report-generation"];
+  const order = agents.map((a) => a.id);
   const names = {};
   agents.forEach((a) => { names[a.id] = a.name; });
   $("#agents-pipeline").innerHTML = order.map((id, i) => {
@@ -1049,6 +1048,15 @@ async function openReport(chatId) {
 
 function renderReport(chatId, r) {
   const body = $("#report-body");
+  const legal = r.legal_review || {};
+  const legalHtml = (legal.available && (legal.checks || []).length) ? `
+    <h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">Legal &amp; compliance review</h3>
+    <p class="card-sub" style="margin-top:var(--sp-2)">${(legal.summary || {}).pass || 0} pass · ${(legal.summary || {}).issue || 0} issue(s) · ${(legal.summary || {})["needs-review"] || 0} needs human review · ${(legal.summary || {})["not-applicable"] || 0} not applicable · automated source review, not legal advice</p>
+    <div style="margin-top:var(--sp-2)">` + legal.checks.map((c) => {
+      const lbl = { pass: "PASS", issue: "ISSUE", "needs-review": "NEEDS REVIEW", "not-applicable": "N/A" }[c.status] || c.status;
+      const mapped = c.status === "pass" ? "confirmed" : c.status === "issue" ? "unverified" : "potential";
+      return `<div class="finding-row"><div class="fr-head" style="cursor:default"><span class="verify-tag ${mapped}">${esc(lbl)}</span><span class="fr-title"><b>${esc(c.title)}</b><small>${esc(c.evidence || "")}</small></span></div><div class="fr-body" style="display:block"><p>${esc(c.detail || "")}</p>${c.remediation ? `<p style="margin-top:6px"><b>Fix:</b> ${esc(c.remediation)}</p>` : ""}</div></div>`;
+    }).join("") + `</div>` : "";
   const sev = r.severity_counts || {};
   const states = r.status_counts || {};
   const ai = r.ai || {};
@@ -1060,6 +1068,7 @@ function renderReport(chatId, r) {
     <h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">Severity &amp; verification</h3>
     <p style="margin-top:var(--sp-2)">${SEV_ORDER.map((s) => `<span class="sev-badge ${s}" style="margin-right:6px">${sev[s] || 0} ${s}</span>`).join("")}</p>
     <p class="card-sub" style="margin-top:var(--sp-2)">${states.confirmed || 0} confirmed · ${states.potential || 0} potential · ${states.unverified || 0} unverified · ${states["false-positive"] || 0} false positive</p>
+    ${(r.deep_pass && r.deep_pass.swarm_total) ? `<p class="card-sub" style="margin-top:var(--sp-2)">Swarm deep pass (specialist agents with subagents): ${r.deep_pass.swarm_total} recorded · ${r.deep_pass.merged} merged into the findings above · ${r.deep_pass.duplicates} duplicates of pipeline findings not double-counted</p>` : ""}
     ${(ai.used && (ai.priorities || []).length) ? `<h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">AI-recommended fix order</h3>`
       + `<ol style="margin:var(--sp-2) 0 0 18px;font-size:var(--fs-sm);color:var(--ink-2)">` + ai.priorities.map((p) =>
         `<li style="margin-bottom:4px"><b>${esc(p.id)}</b> — ${esc(p.reason)}</li>`).join("") + `</ol>` : ""}
@@ -1076,6 +1085,7 @@ function renderReport(chatId, r) {
       + (f.verification_note ? `<p style="margin-top:6px;color:var(--muted)">${esc(f.verification_note)}</p>` : "")
       + ((ai.finding_notes || {})[f.id] ? `<p style="margin-top:6px;color:var(--accent)"><b>AI note:</b> ${esc(ai.finding_notes[f.id])}</p>` : "")
       + `</div></div>`).join("") : `<p class="card-sub">No open findings were recorded for this source.</p>`) + `</div>`
+    + legalHtml
     + `<h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">Limitations</h3>`
     + `<ul style="margin:var(--sp-2) 0 0 18px;font-size:var(--fs-sm);color:var(--muted)">` + (r.limitations || []).map((l) => `<li style="margin-bottom:4px">${esc(l)}</li>`).join("") + `</ul>`
     + `<div class="form-actions" style="margin-top:var(--sp-4)">`

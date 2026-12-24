@@ -4,7 +4,9 @@ The report is assembled only from what the engines actually produced:
 
 * the findings recorded for this chat (title, severity, evidence, location),
 * the verification state the Verification agent assigned each finding,
-* the execution log of the ten agents,
+* the execution log of the agent pipeline,
+* the swarm deep-pass findings (merged, duplicates removed),
+* the legal & compliance review over the same source,
 * the recon inventory of the uploaded source.
 
 Nothing is invented. When an AI provider is configured for the account, the
@@ -218,6 +220,102 @@ def _finding_public(item: dict) -> dict:
     }
 
 
+def _swarm_findings_merged(chat_id: str, chat_findings: list[dict]) -> tuple[list[dict], dict]:
+    """Swarm deep-pass findings that add something beyond the chat findings.
+
+    The swarm (specialist agents, each working with subagents) records its
+    findings in its own store. A line already reported by the pipeline is not
+    reported twice: the pipeline finding wins because it carries a
+    verification state. Remaining swarm findings are merged in with the
+    specialist - and subagent, when one is recorded - named as who found them.
+    """
+    stats = {"swarm_total": 0, "merged": 0, "duplicates": 0, "excluded": 0}
+    try:
+        import store  # noqa: PLC0415
+        with store.conn() as db:
+            rows = [dict(r) for r in db.execute(
+                "SELECT * FROM swarm_findings WHERE chat_id = ? ORDER BY id", (chat_id,))]
+            agent_roles = {int(r[0]): str(r[1] or "") for r in db.execute(
+                "SELECT id, role FROM swarm_agents WHERE chat_id = ?", (chat_id,))}
+    except Exception:  # noqa: BLE001
+        return [], stats
+    stats["swarm_total"] = len(rows)
+    seen_loc: set[tuple[str, str]] = set()
+    for item in chat_findings:
+        path, _, line = str(item.get("endpoint") or "").partition(":")
+        if path:
+            seen_loc.add((path, line))
+    out: list[dict] = []
+    for row in rows:
+        status = str(row.get("status") or "found")
+        if status in {"dismissed", "false-positive"}:
+            stats["excluded"] += 1
+            continue
+        path = str(row.get("path") or "")
+        line = str(row.get("line") or "")
+        if not path or (path, line) in seen_loc:
+            stats["duplicates"] += 1
+            continue
+        seen_loc.add((path, line))
+        if status == "verified":
+            verification = "confirmed"
+            note = "Confirmed by the swarm fix pass: the patched line was re-read and parses cleanly."
+        elif status == "patched":
+            verification = "potential"
+            note = "A patch was applied by the swarm fix pass; it has not been fully re-verified."
+        else:
+            verification = "unverified"
+            note = "Recorded by the swarm deep pass; not re-matched line-by-line by the verification agent."
+        role = agent_roles.get(int(row.get("agent") or 0), "")
+        source = str(row.get("source") or "")
+        sub = source[len("subagent:"):] if source.startswith("subagent:") else ""
+        found_by = "Swarm deep pass"
+        if role:
+            found_by += f" ({role})"
+        if sub:
+            found_by += f" with subagent {sub}"
+        why = str(row.get("why") or "")
+        cwe_match = re.search(r"\[(CWE-\d+)\]", why)
+        if cwe_match:
+            why = why.replace(cwe_match.group(0), "").strip()
+        out.append({
+            "id": f"swarm-{row.get('id')}",
+            "title": row.get("title") or "Swarm finding",
+            "severity": str(row.get("severity") or "info").lower(),
+            "cvss": None,
+            "endpoint": f"{path}:{line}" if line else path,
+            "description": why,
+            "remediation": row.get("fix") or "",
+            "cwe": cwe_match.group(1) if cwe_match else "",
+            "evidence": f"`{row.get('old_text')}`" if row.get("old_text") else "",
+            "agent_name": found_by,
+            "verification": verification,
+            "verification_note": note,
+            "source": "swarm",
+            "false_positive": False,
+        })
+        stats["merged"] += 1
+    return out, stats
+
+
+def _legal_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic legal review of the chat's current source tree."""
+    try:
+        import legal_review  # noqa: PLC0415
+        root = None
+        try:
+            import agents as _agents  # noqa: PLC0415
+            root = _agents.source_dir_for(chat)
+        except Exception:  # noqa: BLE001
+            root = None
+        if root is None:
+            guess = DATA_DIR / "sources" / chat_id
+            root = guess if guess.is_dir() else None
+        return legal_review.review(root)
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+
+
 def build_report(chat_id: str, user_id: str | None = None) -> dict:
     """Build the structured report from recorded results. Deterministic."""
     chat = _read_chat(chat_id)
@@ -225,8 +323,11 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         raise ValueError("unknown chat")
     findings = list(chat.get("findings") or [])
     visible = [f for f in findings if not f.get("false_positive")]
+    swarm_items, swarm_stats = _swarm_findings_merged(chat_id, visible)
+    visible = visible + swarm_items
+    legal = _legal_review_for(chat_id, chat)
     sev = _severity_counts(visible)
-    states = _status_counts(findings)
+    states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}
     agent_rows = _agent_run_rows(chat_id)
     last_run = (chat.get("agent_run") or {})
@@ -265,16 +366,54 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"potential, {states['unverified']} unverified, {states['false-positive']} marked as "
             f"false positive. Each finding below carries its evidence and location.")
 
+    if swarm_stats.get("swarm_total"):
+        if swarm_stats.get("merged"):
+            exec_summary += (
+                f" The swarm deep pass (specialist agents working with subagents) recorded "
+                f"{swarm_stats['swarm_total']} finding(s); {swarm_stats['merged']} at lines the pipeline "
+                f"had not reported were merged into this report, and {swarm_stats['duplicates']} duplicated "
+                f"a pipeline finding at the same line, so they are not double-counted.")
+        else:
+            exec_summary += (
+                f" The swarm deep pass (specialist agents working with subagents) recorded "
+                f"{swarm_stats['swarm_total']} finding(s), all at lines the pipeline had already "
+                f"reported, so none are double-counted here.")
+    legal_summary = legal.get("summary") or {}
+    if legal.get("available") and legal_summary.get("issue"):
+        exec_summary += (
+            f" The legal & compliance review found {legal_summary['issue']} issue(s) to address "
+            f"(see the legal section below); those are product and legal gaps, not security "
+            f"vulnerabilities, and are attributed to the Legal & Compliance agent wherever they appear.")
+
+    try:
+        import agents as _agent_mod  # noqa: PLC0415
+        agent_count = _agent_mod.AGENT_COUNT
+    except Exception:  # noqa: BLE001
+        agent_count = 0
+    pipeline_label = f"The {agent_count}-agent pipeline" if agent_count else "The agent pipeline"
     methodology_steps = [
         f"Rule engine: {rule_count} static rules applied to every text file in scope.",
         f"Lens engine: {lens_count} vulnerability categories (injection, XSS, auth, secrets, "
         "supply chain, cloud config and more) applied to every applicable file.",
-        "The ten-agent pipeline partitioned that work by domain, so each finding is attributed to "
-        "the agent whose checks actually produced it.",
+        (f"{pipeline_label} partitioned that work by domain, so each finding is "
+         "attributed to the agent whose checks actually produced it."),
         "Verification: every recorded finding was re-checked against the current source; the "
         "matched evidence line was re-read from the file to confirm it.",
         "Deduplication: identical findings (same title and location) were merged.",
     ]
+    if swarm_stats.get("swarm_total"):
+        methodology_steps.append(
+            f"Swarm deep pass: specialist agents, each working with subagents, reviewed the source "
+            f"after the pipeline. {swarm_stats['swarm_total']} finding(s) recorded; "
+            f"{swarm_stats['merged']} merged into this report; {swarm_stats['duplicates']} duplicates "
+            f"of pipeline findings at the same line were not double-counted.")
+    if legal.get("available"):
+        ls = legal.get("summary") or {}
+        methodology_steps.append(
+            f"Legal & compliance review over {legal.get('files_examined', 0)} file(s): "
+            f"{ls.get('pass', 0)} pass, {ls.get('issue', 0)} issue(s), "
+            f"{ls.get('needs-review', 0)} needs human review, {ls.get('not-applicable', 0)} not applicable. "
+            f"Static checks over the uploaded source only - not legal advice.")
     if agent_rows:
         ran = [r["agent_id"] for r in agent_rows if r["status"] == "done"]
         skipped = [r["agent_id"] for r in agent_rows if r["status"] == "skipped"]
@@ -345,6 +484,8 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             "seconds": last_run.get("seconds"),
             "agents": last_run.get("agents") or [],
         },
+        "deep_pass": swarm_stats,
+        "legal_review": legal,
         "limitations": limitations,
         "ai": {"used": False, "provider": None, "model": None, "generated_at": None,
                "executive_summary": "", "priorities": [], "finding_notes": {},
@@ -521,6 +662,26 @@ def render_markdown(report: dict) -> str:
             add(f"| {agent.get('name', agent.get('id'))} | {agent.get('status')} | {agent.get('findings', 0)} |")
         add("")
         section += 1
+    legal = report.get("legal_review") or {}
+    if legal.get("available") and legal.get("checks"):
+        section += 1
+        ls = legal.get("summary") or {}
+        add(f"## {section}. Legal & compliance review")
+        add("")
+        add(f"Static checks over {legal.get('files_examined', 0)} uploaded file(s): "
+            f"{ls.get('pass', 0)} pass \u00b7 {ls.get('issue', 0)} issue(s) \u00b7 "
+            f"{ls.get('needs-review', 0)} needs human review \u00b7 {ls.get('not-applicable', 0)} not applicable. "
+            f"Automated review of the source only - not legal advice; confirm legal duties with a qualified adviser.")
+        add("")
+        for chk in legal["checks"]:
+            label = {"pass": "PASS", "issue": "ISSUE", "needs-review": "NEEDS REVIEW",
+                     "not-applicable": "N/A"}.get(chk.get("status", ""), str(chk.get("status", "")))
+            add(f"- **[{label}] {chk.get('title', '')}** \u2014 {chk.get('detail', '')}")
+            if chk.get("remediation"):
+                add(f"  - Fix: {chk['remediation']}")
+            if chk.get("evidence"):
+                add(f"  - Evidence: `{chk['evidence']}`")
+        add("")
     add(f"## {section + 1}. Limitations")
     add("")
     for item in report["limitations"]:

@@ -71,7 +71,7 @@ TEXT_EXT = {
     ".hpp", ".swift", ".scala", ".sql", ".sh", ".bash", ".yml", ".yaml",
     ".json", ".env", ".conf", ".ini", ".toml", ".xml", ".html", ".htm",
     ".ejs", ".hbs", ".pug", ".twig", ".tf", ".dockerfile", ".md", ".txt",
-    ".lock", ".gradle", ".properties", ".pl", ".lua", ".ex", ".exs",
+    ".lock", ".gradle", ".properties", ".pl", ".lua", ".ex", ".exs", ".rules",
 }
 
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
@@ -544,6 +544,140 @@ RULES = [
      re.compile(r"(?i)(?:ShellTool|shell_tool|PALChain|LLMMathChain)"), None,
      "A model that can run arbitrary shell commands can be steered into running them.",
      "Give the agent an allow-list of narrow tools instead of a general shell."),
+    # ====================== dangerous files shipped ======================
+    # These judge the file's name, not its contents: a .env or a private key
+    # inside the upload is a secret already handed to anyone who downloads it.
+    # The extension ("FILENAME",) is a marker handled specially by rule_scan.
+    ("env-file-shipped", "environment file with secrets shipped in the upload", "critical", "CWE-200",
+     re.compile(r"(?i)(?:^|/)\.env(?:\.(?!example$|sample$|template$|test$)[^/]+)?$"), ("FILENAME",),
+     "An environment file in the uploaded source carries live secrets to anyone who can download the project.",
+     "Remove it from the upload, rotate every value it held, and keep it local with a .gitignore entry."),
+    ("private-key-file", "private key file shipped in the upload", "critical", "CWE-321",
+     re.compile(r"(?i)(?:^|/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519|[^/]+\.(?:key|pem))$"), ("FILENAME",),
+     "A private key in the source can be copied by anyone with the download and used to impersonate this server.",
+     "Delete the key from the project, rotate it everywhere it was trusted, and load keys from outside the repo."),
+    ("git-credentials-file", "stored git credentials shipped in the upload", "critical", "CWE-200",
+     re.compile(r"(?i)(?:^|/)\.git-credentials$"), ("FILENAME",),
+     "This file stores repository passwords or tokens in plain text next to the code.",
+     "Remove it, revoke the tokens it held, and switch to a credential helper or short-lived tokens."),
+    ("gcp-key-file", "cloud service-account key shipped in the upload", "critical", "CWE-321",
+     re.compile(r"(?i)(?:^|/)[^/]*(?:service[-_]?account|credentials)[^/]*\.json$"), ("FILENAME",),
+     "A cloud service-account key in the upload grants its full API permissions to whoever downloads it.",
+     "Delete the key file, disable that key in the cloud console, and issue short-lived credentials instead."),
+    ("sql-dump-shipped", "database dump shipped in the upload", "high", "CWE-359",
+     re.compile(r"(?i)(?:^|/)[^/]*(?:dump|backup)[^/]*\.sql(?:\.gz)?$"), ("FILENAME",),
+     "A SQL dump usually contains real user rows - emails, hashes and personal data - in plain text.",
+     "Remove dumps from the project, keep backups in private storage, and purge any copies already shared."),
+    # ====================== secrets in the browser ======================
+    ("client-env-secret", "secret placed in a browser-exposed environment variable", "high", "CWE-798",
+     re.compile(r"\b(?:NEXT_PUBLIC_|REACT_APP_|VITE_|EXPO_PUBLIC_|GATSBY_)[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|PASSWD|TOKEN|API_KEY|SERVICE_ROLE)[A-Z0-9_]*"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html", ".htm"),
+     "Variables with these prefixes are inlined into the JavaScript bundle every visitor downloads, so the secret is public.",
+     "Keep secrets server-side only; expose nothing but public identifiers to the browser."),
+    ("service-role-client", "Supabase service-role key used in client code", "critical", "CWE-798",
+     re.compile(r"(?i)service[_-]?role"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html", ".htm"),
+     "The service-role key bypasses row-level security entirely; in browser code anyone can read the key and own the database.",
+     "Use the anon key with proper policies in the browser, and keep service_role only on your server."),
+    ("localstorage-token", "auth token stored in localStorage", "high", "CWE-922",
+     re.compile(r"(?i)localStorage\.setItem\(\s*['\"][^'\"]*(?:token|auth|session|password|secret|api[_-]?key)[^'\"]*['\"]"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html", ".htm"),
+     "Any script on the page - including a single XSS bug or a rogue third-party script - can read this token and steal the session.",
+     "Keep session tokens in an HttpOnly, Secure, SameSite cookie the browser sends automatically."),
+    ("sessionstorage-token", "auth token stored in sessionStorage", "medium", "CWE-922",
+     re.compile(r"(?i)sessionStorage\.setItem\(\s*['\"][^'\"]*(?:token|auth|session|password|secret|api[_-]?key)[^'\"]*['\"]"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html", ".htm"),
+     "sessionStorage is readable by every script on the page for as long as the tab lives.",
+     "Prefer an HttpOnly cookie; if storage is unavoidable, keep only short-lived, low-privilege tokens there."),
+    ("asyncstorage-token", "auth token stored in AsyncStorage on mobile", "high", "CWE-922",
+     re.compile(r"(?i)AsyncStorage\.setItem\(\s*['\"][^'\"]*(?:token|auth|session|password|secret)[^'\"]*['\"]"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "AsyncStorage is plain unencrypted storage on the device; a rooted phone or a backup extract gives the token away.",
+     "Store mobile tokens in the platform keychain/keystore (expo-secure-store, StrongBox) instead."),
+    # ====================== cookies and sessions ======================
+    ("flask-cookie-insecure", "cookie set without the Secure flag", "high", "CWE-614",
+     re.compile(r"set_cookie\((?![^)]*\bsecure\s*=\s*True)"), (".py",),
+     "Without Secure, the browser will happily send this cookie over plain HTTP, where anyone on the network path can read it.",
+     "Pass secure=True (and httponly=True, samesite='Lax') on every sensitive cookie."),
+    ("express-cookie-insecure", "cookie set with Secure disabled", "high", "CWE-614",
+     re.compile(r"\.cookie\([^;]{0,400}?secure\s*:\s*false"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "secure:false explicitly allows this cookie over plain HTTP.",
+     "Set secure:true in production so the cookie only travels over HTTPS."),
+    ("express-session-secret", "hard-coded session secret in express-session", "high", "CWE-798",
+     re.compile(r"session\(\s*\{[^}]{0,400}?secret\s*:\s*['\"][^'\"]{4,}['\"]"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "Anyone who reads this source can forge signed session cookies for any user.",
+     "Load the session secret from the environment and rotate it regularly."),
+    # ====================== open backends ======================
+    ("firebase-rules-open", "Firebase rules allow everyone to read and write", "critical", "CWE-862",
+     re.compile(r"(?i)allow\s+(?:read|write|read\s*,\s*write)\s*:\s*if\s+true"), (".rules",),
+     "With rules like this the database or storage bucket is world-readable and world-writable - no account needed.",
+     "Require authentication and ownership checks, e.g. allow read, write: if request.auth != null && request.auth.uid == resource.data.ownerId."),
+    ("static-serve-root", "web root served as static files", "high", "CWE-22",
+     re.compile(r"(?:express\.static\(\s*(?:__dirname|['\"]\.['\"]|['\"]/['\"])|StaticFiles\([^)]*directory\s*=\s*['\"]\.['\"]|\.static\(\s*__dirname)"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py"),
+     "Serving the project root exposes source code, .env files and configs to anyone who asks for them.",
+     "Serve one dedicated public directory only, and keep everything else outside the web root."),
+    ("fastapi-docs-open", "API docs published without protection", "low", "CWE-200",
+     re.compile(r"FastAPI\((?![^)]*docs_url\s*=\s*None)"), (".py",),
+     "Anyone can open /docs and learn every route, parameter and model - a free map for an attacker.",
+     "Disable docs in production (docs_url=None, redoc_url=None, openapi_url=None) or put them behind auth."),
+    # ====================== trusting the client ======================
+    ("xff-header-trust", "X-Forwarded-For header trusted for identity decisions", "medium", "CWE-348",
+     re.compile(r"(?i)(?:req|request)\.headers(?:\.get)?\(\s*['\"]x-forwarded-for['\"]|headers\[\s*['\"]x-forwarded-for['\"]\]|\bX_FORWARDED_FOR\b"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".php", ".rb", ".go"),
+     "Any client can send a fake X-Forwarded-For; trusting it lets attackers spoof their IP for rate limits, logs and allow-lists.",
+     "Believe forwarding headers only from your own proxy, and strip them at the edge otherwise."),
+    ("price-from-request", "price or amount taken from the request", "high", "CWE-807",
+     re.compile(r"(?i)\b(?:amount|price|total|fee)\b\s*[:=]\s*(?:req\.(?:body|query|params)|request\.(?:json|form|args|values|data)|body\[|data\[)"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".php"),
+     "The client sets what they pay: change one field and a paid plan costs a cent, or a refund becomes a payout.",
+     "Read prices from your own catalogue on the server and ignore any amount the client sends."),
+    ("stored-card-column", "card number or CVV column in the data model", "high", "CWE-359",
+     re.compile(r"(?i)\b(?:card_?number|credit_?card|cvv|cvc)\b[^;\n]{0,40}?\b(?:varchar|text|integer|bigint|char\s*\(|models\.(?:CharField|IntegerField)|Column\s*\()"),
+     (".sql", ".py", ".js", ".ts", ".tsx", ".jsx", ".rb", ".php", ".java"),
+     "Storing card numbers puts the whole database breach on you - and CVV storage is banned by card rules outright.",
+     "Never store PAN/CVV; tokenise through a PCI provider and keep only their token."),
+    # ====================== code and command execution ======================
+    ("ai-output-exec", "AI model output executed as code", "critical", "CWE-94",
+     re.compile(r"(?:\beval\s*\(|\bexec\s*\(|new\s+Function\s*\(|\bFunction\s*\()[^)]{0,160}?(?:response|completion|output|generated|answer|output_text|message\.content|\.content\b|choices\[)"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py"),
+     "Model output can be steered by anyone who writes into the prompt; executing it turns prompt injection into remote code execution.",
+     "Treat model output as untrusted text: render it escaped, never evaluate or run it."),
+    ("spawn-shell-true", "child process run through a shell", "high", "CWE-78",
+     re.compile(r"shell\s*:\s*true\b"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "With shell:true the command string is interpreted by a shell, so metacharacters in any input become command injection.",
+     "Pass an argv array with shell off, and allow-list the executable and its fixed arguments."),
+    ("webview-js-interface", "native bridge exposed to web content", "high", "CWE-749",
+     re.compile(r"addJavascriptInterface\s*\("), (".java", ".kt"),
+     "Every page the WebView loads can call this bridge; one malicious page reaches native app privileges.",
+     "Only add the bridge to pages you fully control, and validate every call's origin and arguments."),
+    ("webview-wildcard-origin", "WebView allows every navigation origin", "high", "CWE-295",
+     re.compile(r"originWhitelist\s*=\s*\{?\s*(?:\[?\s*['\"]\*['\"]|\{[^}]*['\"]\*['\"])"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "originWhitelist ['*'] lets the WebView load and trust any site, including attacker pages that abuse the bridge.",
+     "List the exact origins the WebView may open, nothing wider."),
+    # ====================== transport and CORS ======================
+    ("cors-reflect-origin", "CORS reflects any requesting origin", "medium", "CWE-942",
+     re.compile(r"cors\(\s*\{[^}]{0,300}?origin\s*:\s*true"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"),
+     "origin:true mirrors the caller's Origin back as trusted - combined with credentials, any site can call your API as the user.",
+     "Echo only an explicit allow-list of origins, and never reflect unknown ones."),
+    ("cleartext-http-request", "server or app calls a plain HTTP URL", "medium", "CWE-319",
+     re.compile(r"(?i)(?:fetch|axios(?:\.\w+)?|requests\.(?:get|post|put|patch|request)|urlopen|https?\.request|baseURL|baseUrl|apiUrl|API_URL)\s*[:=(]?\s*['\"]http://(?!localhost|127\.0\.0\.1|\[::1\])"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".py", ".php", ".html", ".htm"),
+     "Plain HTTP can be read and rewritten by anyone on the network path between this app and that URL.",
+     "Use HTTPS everywhere, and pin APIs to TLS endpoints you control."),
+    # ====================== data exposure ======================
+    ("s3-public-acl", "S3 object granted public-read", "high", "CWE-359",
+     re.compile(r"(?i)\bacl\b\s*[:=]\s*['\"]public-read['\"]"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".rb", ".php", ".java", ".go"),
+     "public-read makes the object downloadable by anyone who knows or guesses its URL - uploads are rarely meant to be world-readable.",
+     "Use private buckets with short-lived signed URLs for anything not meant for the public."),
+    ("secret-in-log", "credential written to a log line", "medium", "CWE-532",
+     re.compile(r"(?i)(?:console\.(?:log|error|warn|info)|logger\.\w+|print\s*\(|log\.)[^;\n]{0,200}?(?:\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|client_secret)\b|\btoken\s*[:=])"),
+     (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".rb", ".php", ".java", ".go", ".cs"),
+     "Log lines end up in log drains, error trackers and support tickets - secrets written there are quietly copied everywhere.",
+     "Log identifiers, not credentials; scrub secret-looking fields before anything reaches a logger."),
+    ("traceback-to-client", "full traceback built where it can reach a caller", "low", "CWE-209",
+     re.compile(r"(?:traceback\.format_exc\s*\(|format_exc\s*\(\)|sys\.exc_info\s*\()"), (".py",),
+     "Tracebacks leak file paths, line numbers and library internals that map the server for an attacker.",
+     "Log tracebacks server-side only; return a generic error with a reference id to the caller."),
 ]
 
 
@@ -566,6 +700,19 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
 
 
+def _dangerous_filename(rel_posix: str) -> bool:
+    """True when one of the FILENAME_MARKER rules matches this relative path.
+
+    Those rules judge the name itself (a shipped .env, a private key file, a
+    SQL dump). Files they match stay in scope even when their extension is
+    not a text extension, so the violation is always visible to the scan.
+    """
+    for _rule_id, _title, _sev, _cwe, pattern, exts, _why, _fix in RULES:
+        if exts == ("FILENAME",) and pattern.search(rel_posix):
+            return True
+    return False
+
+
 def source_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
@@ -586,7 +733,7 @@ def source_files(root: Path) -> list[Path]:
             continue
         if path.suffix.lower() not in TEXT_EXT and path.name not in {
             "Dockerfile", "Makefile", ".env", "Procfile",
-        }:
+        } and not _dangerous_filename("/".join(rel_parts)):
             continue
         try:
             size = path.stat().st_size
@@ -702,14 +849,35 @@ def rule_scan(files: list[Path], root: Path) -> list[dict]:
         if len(found) >= MAX_FINDINGS:
             log("  the finding limit is reached, so the rule scan stops here")
             break
+        rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
         text = read_text(path)
+        lines = text.splitlines()
+        for rule_id, title, severity, cwe, pattern, exts, why, fix in RULES:
+            if exts != ("FILENAME",) or not pattern.search(rel):
+                continue
+            found.append(
+                finding(
+                    title,
+                    severity,
+                    description=why,
+                    remediation=fix,
+                    cwe=cwe,
+                    file=rel,
+                    line=1,
+                    snippet=rel,
+                    analysis=f"Rule `{rule_id}` matched the file name `{rel}`.",
+                    evidence=f"`{rel}`",
+                    fix_rule=rule_id,
+                    cvss={"critical": 9.1, "high": 7.5, "medium": 5.3, "low": 3.1}.get(severity),
+                )
+            )
         if not text:
             continue
-        rel = Path(path).name if root.is_file() else path.relative_to(root).as_posix()
-        lines = text.splitlines()
         if len(text) > 220_000:
             log(f"  {rel} is large ({len(text) // 1024} KB), so the whole file is read")
         for rule_id, title, severity, cwe, pattern, exts, why, fix in RULES:
+            if exts == ("FILENAME",):
+                continue
             if exts and path.suffix.lower() not in exts:
                 continue
             hits = 0

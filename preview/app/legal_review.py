@@ -1,0 +1,460 @@
+"""Legal-readiness review over an uploaded source tree.
+
+This module makes deterministic, evidence-backed observations about how an
+application presents its legal obligations in code and content: whether a
+privacy policy and terms exist and are linked where users sign up, whether
+trackers wait for consent, whether users can delete their account and data,
+whether payment terms state renewal/cancellation, whether marketing mail
+carries an opt-out, whether a contact route exists, whether card or identity
+documents are being stored, whether personal data lands in logs, and similar.
+
+Every check reports one of four honest states:
+
+- ``pass``            the upload contains the evidence the check looks for
+- ``issue``           evidence of a gap was found in the source
+- ``not-applicable``  the feature the check needs is not in this upload
+- ``needs-review``    a human must confirm; static analysis cannot decide
+
+Nothing here is legal advice. Presence of a page or a code path is reported
+as found; absence is reported with the number of files searched. Wording is
+deliberately generic so the same checks apply in any jurisdiction - where a
+rule depends on where users live, the check says so and asks for review.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import local_engine
+
+# --------------------------------------------------------------------------
+# small helpers
+
+
+def _collect(root: Path) -> dict[str, str]:
+    """Read the in-scope text files plus policy-style pages by name.
+
+    ``local_engine.source_files`` already honours skip-dirs and size caps.
+    Pages such as ``privacy.mdx`` are added by name because legal pages are
+    often written in formats the code scanner does not treat as code.
+    """
+    texts: dict[str, str] = {}
+    try:
+        files = local_engine.source_files(root)
+    except Exception:  # noqa: BLE001
+        files = []
+    for path in files:
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            rel = path.name
+        texts[rel] = local_engine.read_text(path)
+    extra_exts = {".mdx", ".md", ".txt", ".html", ".htm", ".json", ".rst"}
+    for path in root.rglob("*"):
+        if len(texts) >= 6000:
+            break
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            parts = path.relative_to(root).parts
+        except ValueError:
+            continue
+        if any(part in local_engine.SKIP_DIRS for part in parts):
+            continue
+        name = path.name.lower()
+        if path.suffix.lower() not in extra_exts:
+            continue
+        if any(k in name for k in ("privacy", "terms", "refund", "legal", "gdpr", "cookie")):
+            rel = "/".join(parts)
+            if rel not in texts:
+                texts[rel] = local_engine.read_text(path)
+    return texts
+
+
+def _hit(pattern: str, texts: dict[str, str], flags: int = re.IGNORECASE) -> tuple[str, int, str] | None:
+    rx = re.compile(pattern, flags)
+    for rel in sorted(texts):
+        text = texts[rel]
+        m = rx.search(text)
+        if m:
+            line_no = text.count("\n", 0, m.start()) + 1
+            lines = text.splitlines()
+            snippet = lines[line_no - 1].strip()[:180] if line_no <= len(lines) else ""
+            return rel, line_no, snippet
+    return None
+
+
+def _any(pattern: str, texts: dict[str, str], flags: int = re.IGNORECASE) -> bool:
+    return _hit(pattern, texts, flags) is not None
+
+
+def _check(cid: str, title: str, status: str, severity: str, detail: str,
+           remediation: str = "", evidence: str = "") -> dict:
+    return {
+        "id": cid,
+        "title": title,
+        "status": status,
+        "severity": severity if status == "issue" else "info",
+        "detail": detail,
+        "remediation": remediation,
+        "evidence": evidence,
+    }
+
+
+def _ev(hit: tuple[str, int, str] | None) -> str:
+    return f"{hit[0]}:{hit[1]}" if hit else ""
+
+
+# --------------------------------------------------------------------------
+# signal patterns
+
+_UI_EXTS = (".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte")
+_TRACKER = (r"(googletagmanager\.com|\bgtag\b|fbq\s*\(|connect\.facebook\.net|"
+             r"static\.hotjar\.com|hotjar|mixpanel|segment\.com|segment\.io|"
+             r"fullstory|clarity\.ms|smartlook|logrocket)")
+_REPLAY = r"(hotjar|fullstory|smartlook|logrocket|clarity\.ms)"
+_CONSENT = (r"(cookie[^;\n]{0,30}(banner|consent|accept|preference)|consent[^;\n]{0,30}"
+            r"(banner|mode|default|manager)|analytics_storage\s*['\"]?\s*[:=]\s*['\"]?denied|"
+            r"accept\s+all|CookieConsent|cookie-consent|cookieconsent|onetrust|cookiebot|iubenda|termly)")
+_ACCOUNTS = (r"(sign-?up|signup|createAccount|create-account|createUser|create_user|"
+             r"CREATE TABLE\s+[`\"]?users|class\s+User\s*(?:\(|:)|userModel|passport\.|"
+             r"next-auth|clerk|firebase\.auth|supabase\.auth|getServerSession|"
+             r"req\.session|request\.session|bcrypt|argon2)")
+_DELETE_ACCOUNT = (r"(deleteAccount|delete-account|deleteUser|deleteUserAccount|removeAccount|"
+                   r"closeAccount|eraseAccount|deleteMyData|delete-my-data|"
+                   r"account[^;\n]{0,30}deletion|DELETE\s+FROM\s+[`\"]?users|"
+                   r"delete\s+from\s+users|right to erasure|data\s+erasure|"
+                   r"/delete-account|delete_account)")
+_EXPORT_DATA = (r"(exportMyData|export-my-data|exportData|downloadMyData|download-my-data|"
+                r"export[^;\n]{0,25}(my data|your data|user data|account data)|"
+                r"download[^;\n]{0,25}(my data|your data|account data)|data portability)")
+_AGE = (r"(date of birth|dateOfBirth|birthdate|date_of_birth|\bDOB\b|age\s*(gate|verif|confirm|check)|"
+        r"parental consent|verifiable parental|ageGate|years old|must be at least\s+\d+|"
+        r"under\s+(13|16|18)|born on)")
+_MAIL = (r"(nodemailer|sendMail|sendmail|smtplib|\bSMTP\b|sendgrid|mailgun|postmark|resend|"
+         r"mailersend|ses\.send|transport\.send|send_email|sendEmail|send_message.*mail)")
+_UNSUBSCRIBE = r"(unsubscribe|opt-?out|List-Unsubscribe|remove me from|stop receiving)"
+_PAYMENTS = (r"(stripe|razorpay|paddle|paypal|paymentIntent|PaymentIntent|createCheckout|"
+             r"checkout\s*session|billing\.|charge\.create|razorpay\.|/checkout|/pay\b)")
+_BILLING_WORDS = (r"(cancel[^;\n]{0,40}(subscription|plan|membership|renew|auto)|auto-?renew|"
+                  r"refund|money-?back|recurring[^;\n]{0,25}(charge|billing|payment)|"
+                  r"renews\s+(automatically|monthly|yearly)|cancel anytime)")
+_REFUND = r"refund"
+_CONTACT = (r"(mailto:[A-Za-z0-9._%+-]+@|/(contact|support)\b|contact page|grievance officer|"
+            r"\bimprint\b|[A-Za-z0-9._%+-]+@(support|hello|contact|help|team|legal|privacy|grievance)\.)")
+_CARD_STORE = (r"(?i)\b(card_?number|credit_?card|cvv|cvc)\b[^;\n]{0,40}?\b"
+               r"(varchar|text|integer|bigint|char\s*\(|models\.(?:CharField|IntegerField)|Column\s*\()")
+_ID_DOC = (r"(?i)(passport|aadhaar|aadhar|driving[ -]?licen[cs]e|driver'?s[ -]?license|"
+           r"national[ -]?id|government[ -]?id|identity[ -]?document)[^;\n]{0,60}"
+           r"(upload|store|save|persist|file|image|document|attach)")
+_ID_DOC_REV = (r"(?i)(upload|store|save)[^;\n]{0,60}(passport|aadhaar|aadhar|"
+               r"driving[ -]?licen[cs]e|driver'?s[ -]?license|national[ -]?id|identity[ -]?document)")
+_RETENTION = (r"(retention|retained for|kept for|auto-?delete|data[^;\n]{0,25}(deleted|removed) after|"
+              r"purge[^;\n]{0,25}(old|expired|data|records)|\bTTL\b|time[- ]to[- ]live|"
+              r"delete[^;\n]{0,25}after\s+\d+\s*(day|month|year))")
+_SECURITY_CONTACT = (r"(security@|security contact|responsible disclosure|"
+                     r"report[^;\n]{0,30}vulnerabilit|well-known/security\.txt)")
+_AI_PROVIDER = (r"(openai|anthropic|claude|gemini|litellm|cohere|mistral|generativeai|"
+                r"@ai-sdk|chat\.completions|messages\.create|boto3\.client\(\s*['\"]bedrock)")
+_LOG_CALL = re.compile(r"(console\.(?:log|error|warn|info)|logger\.\w+|print\s*\(|log\.(?:info|debug|warning|error))")
+_PII_IN_LOG = re.compile(r"(?i)\b(email|e-mail|phone|mobile|password|passwd|\botp\b|req\.body|request\.body|req\.json|request\.json)\b")
+
+
+# --------------------------------------------------------------------------
+# the review
+
+
+def review(root: str | Path | None) -> dict:
+    """Run every legal-readiness check over the source tree at ``root``.
+
+    Returns ``{"available": bool, "files_examined": int, "summary": {...},
+    "checks": [...]}``. Deterministic: same source, same result.
+    """
+    zeros = {"pass": 0, "issue": 0, "not-applicable": 0, "needs-review": 0}
+    if root is None:
+        return {"available": False, "files_examined": 0, "summary": dict(zeros), "checks": [],
+                "note": "No source tree is attached to this scan."}
+    root = Path(root)
+    if not root.is_dir():
+        return {"available": False, "files_examined": 0, "summary": dict(zeros), "checks": [],
+                "note": "The uploaded source is not available for a legal review."}
+    texts = _collect(root)
+    n_files = len(texts)
+    rels = list(texts)
+    checks: list[dict] = []
+
+    def page_file(words: tuple[str, ...]) -> str | None:
+        for rel in sorted(rels):
+            name = rel.rsplit("/", 1)[-1].lower()
+            folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            if any(w in name for w in words) or any(w in folder for w in words):
+                return rel
+        return None
+
+    def linked(word: str) -> tuple[str, int, str] | None:
+        # A link in markup/code, or a file-convention route (pages/, app/).
+        hit = _hit(r"href\s*=\s*\{?\s*['\"][^'\"]*" + word + r"|to\s*=\s*\{?\s*['\"][^'\"]*" + word +
+                   r"|\]\([^)]*" + word + r"|['\"]/" + word + r"['\"]", texts)
+        if hit:
+            return hit
+        for rel in rels:
+            low = rel.lower()
+            if (low.startswith(("pages/", "app/", "src/pages/", "src/app/")) and word in low):
+                return rel, 1, rel
+        return None
+
+    has_ui = any(rel.lower().endswith(_UI_EXTS) for rel in rels) or _any(r"<html[\s>]", texts)
+
+    accounts_hit = _hit(_ACCOUNTS, texts)
+    account_file = next((r for r in rels if re.search(
+        r"(?i)(auth|signup|sign-up|register|login|account|users?)", r)), None)
+    has_accounts = bool(accounts_hit or account_file)
+
+    # 1-2. privacy policy and terms: present, and linked where users act ----
+    for cid, word, label in (("privacy-policy-linked", "privacy", "Privacy policy"),
+                             ("terms-linked", "terms", "Terms of service")):
+        page = page_file((word,)) if word == "privacy" else page_file(("terms", "tos"))
+        route_hit = linked(word)
+        if not has_ui and not page and not route_hit and not has_accounts:
+            checks.append(_check(cid, f"{label} is linked for users", "not-applicable", "info",
+                                 "No user interface was found in this upload, so there is nowhere a "
+                                 "policy link would be shown.",
+                                 f"If the product has an interface, publish a {label.lower()} page and link it from the footer and the sign-up screen."))
+        elif page and route_hit:
+            checks.append(_check(cid, f"{label} is linked for users", "pass", "info",
+                                 f"{label} found at {page} and linked from {route_hit[0]}:{route_hit[1]}.",
+                                 "", f"{page}"))
+        elif page:
+            checks.append(_check(cid, f"{label} is linked for users", "issue", "medium",
+                                 f"A {label.lower()} page exists ({page}) but no link to it was found in the uploaded source.",
+                                 f"Link the {label.lower()} from the footer, the sign-up/sign-in screens and checkout, where users can read it before agreeing.",
+                                 f"{page}"))
+        else:
+            checks.append(_check(cid, f"{label} is linked for users", "issue", "medium",
+                                 f"No {label.lower()} page or route found in {n_files} examined file(s).",
+                                 f"Publish a {label.lower()} page, serve it at a stable URL, and link it from the footer and sign-up screens."))
+
+    # 3. tracking waits for consent ------------------------------------------
+    tracker_hit = _hit(_TRACKER, texts)
+    consent_hit = _hit(_CONSENT, texts)
+    replay_hit = _hit(_REPLAY, texts)
+    if not tracker_hit:
+        checks.append(_check("consent-before-tracking", "Tracking waits for user consent", "not-applicable", "info",
+                             "No analytics or advertising tracker was found in the uploaded source.",
+                             ""))
+    elif consent_hit:
+        checks.append(_check("consent-before-tracking", "Tracking waits for user consent", "pass", "info",
+                             f"Tracker found at {tracker_hit[0]}:{tracker_hit[1]} and consent handling found at {consent_hit[0]}:{consent_hit[1]}.",
+                             "Confirm the consent banner actually blocks the tracker until the user agrees - presence of code is not proof of blocking.",
+                             _ev(consent_hit)))
+    else:
+        checks.append(_check("consent-before-tracking", "Tracking waits for user consent", "issue", "medium",
+                             f"A tracker loads at {tracker_hit[0]}:{tracker_hit[1]} with no consent gating found anywhere in the upload.",
+                             "Load analytics/advertising scripts only after the user consents (default-denied consent mode), and re-check region rules for where consent is required.",
+                             _ev(tracker_hit)))
+
+    # 4-6. account lifecycle ---------------------------------------------------
+    if not has_accounts:
+        for cid, title, why in (
+                ("account-deletion", "Users can delete their account and data", "no sign-up or user-account code"),
+                ("data-export-review", "Users can export their data", "no sign-up or user-account code"),
+                ("age-verification-review", "Age requirements handled for the audience", "no sign-up or user-account code")):
+            checks.append(_check(cid, title, "not-applicable", "info",
+                                 f"Not applicable: {why} was found in this upload."))
+    else:
+        where = _ev(accounts_hit) or (account_file or "")
+        delete_hit = _hit(_DELETE_ACCOUNT, texts)
+        if delete_hit:
+            checks.append(_check("account-deletion", "Users can delete their account and data", "pass", "info",
+                                 f"Account deletion path found at {delete_hit[0]}:{delete_hit[1]} (accounts evident from {where}).",
+                                 "Confirm deletion also removes the user's uploaded files and third-party copies, not just the account row.",
+                                 _ev(delete_hit)))
+        else:
+            checks.append(_check("account-deletion", "Users can delete their account and data", "issue", "high",
+                                 f"Accounts are evident ({where}) but no account-deletion path was found in {n_files} file(s).",
+                                 "Add a delete-account flow that removes the user row plus their stored files and derived data, and test it end to end.",
+                                 where))
+        export_hit = _hit(_EXPORT_DATA, texts)
+        if export_hit:
+            checks.append(_check("data-export-review", "Users can export their data", "pass", "info",
+                                 f"Data export found at {export_hit[0]}:{export_hit[1]}.",
+                                 "", _ev(export_hit)))
+        else:
+            checks.append(_check("data-export-review", "Users can export their data", "needs-review", "info",
+                                 "Accounts exist but no data-export/download-your-data path was found. Whether one is legally required depends on where your users are.",
+                                 "Decide whether to offer a data export, and record the decision with your privacy policy."))
+        age_hit = _hit(_AGE, texts)
+        if age_hit:
+            checks.append(_check("age-verification-review", "Age requirements handled for the audience", "pass", "info",
+                                 f"Age-related handling found at {age_hit[0]}:{age_hit[1]}.",
+                                 "Confirm the mechanism matches your youngest audience and the rules where they live.",
+                                 _ev(age_hit)))
+        else:
+            checks.append(_check("age-verification-review", "Age requirements handled for the audience", "needs-review", "info",
+                                 "Accounts exist but no date-of-birth, age-gate or parental-consent signal was found. Requirements (for example verifiable parental consent for children in some jurisdictions) depend entirely on your audience.",
+                                 "Confirm the minimum age for your product, and if children can use it, add a compliant age check and parental-consent flow."))
+
+    # 7. marketing mail opt-out ------------------------------------------------
+    mail_hit = _hit(_MAIL, texts)
+    if not mail_hit:
+        checks.append(_check("marketing-optout", "Marketing email carries an opt-out", "not-applicable", "info",
+                             "No email-sending code was found in this upload."))
+    else:
+        unsub_hit = _hit(_UNSUBSCRIBE, texts)
+        if unsub_hit:
+            checks.append(_check("marketing-optout", "Marketing email carries an opt-out", "pass", "info",
+                                 f"Mail sending found at {mail_hit[0]}:{mail_hit[1]} and an unsubscribe/opt-out mechanism at {unsub_hit[0]}:{unsub_hit[1]}.",
+                                 "", _ev(unsub_hit)))
+        else:
+            checks.append(_check("marketing-optout", "Marketing email carries an opt-out", "issue", "medium",
+                                 f"Mail sending found at {mail_hit[0]}:{mail_hit[1]} but no unsubscribe or opt-out mechanism anywhere in the upload.",
+                                 "Add a working unsubscribe link and postal/sender identification to every marketing message, and honour opt-outs promptly.",
+                                 _ev(mail_hit)))
+
+    # 8-9. payments: billing clarity and refund/tax review ----------------------
+    pay_hit = _hit(_PAYMENTS, texts)
+    if not pay_hit:
+        checks.append(_check("billing-terms-visible", "Renewal, cancellation and refunds stated near payment", "not-applicable", "info",
+                             "No payment or checkout code was found in this upload."))
+        checks.append(_check("refund-tax-review", "Refund policy and tax invoicing decided", "not-applicable", "info",
+                             "No payment or checkout code was found in this upload."))
+    else:
+        bill_hit = _hit(_BILLING_WORDS, texts)
+        if bill_hit:
+            checks.append(_check("billing-terms-visible", "Renewal, cancellation and refunds stated near payment", "pass", "info",
+                                 f"Payment code at {pay_hit[0]}:{pay_hit[1]}; billing terms wording (renewal/cancel/refund) found at {bill_hit[0]}:{bill_hit[1]}.",
+                                 "Confirm the wording sits beside the pay button too, not only in a distant terms page.",
+                                 _ev(bill_hit)))
+        else:
+            checks.append(_check("billing-terms-visible", "Renewal, cancellation and refunds stated near payment", "issue", "medium",
+                                 f"Payment code found at {pay_hit[0]}:{pay_hit[1]} but no renewal, cancellation or refund wording anywhere in {n_files} file(s).",
+                                 "State the price, when it renews, how to cancel before the next charge, and the refund policy on the checkout screen itself.",
+                                 _ev(pay_hit)))
+        refund_hit = _hit(_REFUND, texts)
+        if refund_hit:
+            checks.append(_check("refund-tax-review", "Refund policy and tax invoicing decided", "pass", "info",
+                                 f"Refund wording found at {refund_hit[0]}:{refund_hit[1]}. Tax invoicing (for example GST invoices for sales in India) cannot be verified from source alone.",
+                                 "Confirm invoices are issued correctly for every country you sell into.",
+                                 _ev(refund_hit)))
+        else:
+            checks.append(_check("refund-tax-review", "Refund policy and tax invoicing decided", "needs-review", "info",
+                                 f"Payment code found at {pay_hit[0]}:{pay_hit[1]} but no refund policy wording. Whether refunds are required, and how tax invoices must be issued, depends on your jurisdiction and product.",
+                                 "Decide and publish a refund policy, and confirm your invoicing/tax documents for the countries you sell into."))
+
+    # 10. contact route ---------------------------------------------------------
+    contact_hit = _hit(_CONTACT, texts)
+    if not has_ui and not has_accounts:
+        checks.append(_check("contact-route", "Users can reach you (contact route)", "not-applicable", "info",
+                             "No user interface or accounts in this upload, so there is no user-facing place a contact route would sit."))
+    elif contact_hit:
+        checks.append(_check("contact-route", "Users can reach you (contact route)", "pass", "info",
+                             f"Contact route found at {contact_hit[0]}:{contact_hit[1]}.",
+                             "", _ev(contact_hit)))
+    else:
+        checks.append(_check("contact-route", "Users can reach you (contact route)", "issue", "low",
+                             f"A user-facing app with no contact page, support address or grievance route found in {n_files} file(s).",
+                             "Publish a contact page (and, where required locally, a named grievance contact) and link it in the footer."))
+
+    # 11. card numbers / identity documents stored ------------------------------
+    card_hit = _hit(_CARD_STORE, texts) or _hit(_ID_DOC, texts) or _hit(_ID_DOC_REV, texts)
+    if card_hit:
+        checks.append(_check("sensitive-data-storage", "Card numbers and ID documents are not stored", "issue", "high",
+                             f"Storage of card data or identity documents appears at {card_hit[0]}:{card_hit[1]}: {card_hit[2][:120]}",
+                             "Do not store card numbers/CVV or scans of ID documents. Use a payment provider's hosted fields/tokenisation, and delete anything already collected that you do not strictly need.",
+                             _ev(card_hit)))
+    else:
+        checks.append(_check("sensitive-data-storage", "Card numbers and ID documents are not stored", "pass", "info",
+                             "No card-storage columns or identity-document upload/storage patterns were found in the examined files.",
+                             ""))
+
+    # 12. personal data in logs ---------------------------------------------------
+    pii_evidence = ""
+    pii_detail = ""
+    saw_log = False
+    for rel in sorted(texts):
+        for line_no, line in enumerate(texts[rel].splitlines(), 1):
+            if _LOG_CALL.search(line):
+                saw_log = True
+                if _PII_IN_LOG.search(line):
+                    pii_evidence = f"{rel}:{line_no}"
+                    pii_detail = line.strip()[:160]
+                    break
+        if pii_evidence:
+            break
+    if pii_evidence:
+        checks.append(_check("pii-in-logs", "Personal data kept out of logs", "issue", "medium",
+                             f"A log line appears to write personal data at {pii_evidence}: {pii_detail}",
+                             "Log record ids instead of emails, phone numbers, passwords or whole request bodies; scrub sensitive fields before logging.",
+                             pii_evidence))
+    elif saw_log:
+        checks.append(_check("pii-in-logs", "Personal data kept out of logs", "pass", "info",
+                             "Log calls were found, but none of the examined lines carried email/phone/password or whole-request dumps.",
+                             ""))
+    else:
+        checks.append(_check("pii-in-logs", "Personal data kept out of logs", "not-applicable", "info",
+                             "No logging calls were found in the examined files."))
+
+    # 13. retention writing -------------------------------------------------------
+    retention_hit = _hit(_RETENTION, texts)
+    if retention_hit:
+        checks.append(_check("retention-review", "Data retention is written down", "pass", "info",
+                             f"Retention/deletion wording found at {retention_hit[0]}:{retention_hit[1]}.",
+                             "", _ev(retention_hit)))
+    elif has_accounts or page_file(("privacy",)):
+        checks.append(_check("retention-review", "Data retention is written down", "needs-review", "info",
+                             "Accounts or a privacy page exist, but no retention period, auto-deletion or purge behaviour was found in the upload.",
+                             "Write down how long each kind of personal data is kept and enforce it with scheduled deletion."))
+    else:
+        checks.append(_check("retention-review", "Data retention is written down", "not-applicable", "info",
+                             "No accounts or privacy page in this upload, so no retention statement is expected here."))
+
+    # 14. security contact ---------------------------------------------------------
+    sec_file = next((r for r in rels if r.lower().endswith("security.txt")), None)
+    sec_hit = _hit(_SECURITY_CONTACT, texts)
+    if sec_file or sec_hit:
+        where = sec_file or _ev(sec_hit)
+        checks.append(_check("security-contact", "Security researchers can reach you", "pass", "info",
+                             f"Security contact found ({where}).",
+                             "", where if sec_file else _ev(sec_hit)))
+    elif n_files:
+        checks.append(_check("security-contact", "Security researchers can reach you", "issue", "low",
+                             "No .well-known/security.txt and no security contact address found in the upload.",
+                             "Publish /.well-known/security.txt with a monitored security contact address so researchers can report flaws privately.",
+                             ""))
+    else:
+        checks.append(_check("security-contact", "Security researchers can reach you", "not-applicable", "info",
+                             "No files were examined."))
+
+    # 15. session replay masking ----------------------------------------------------
+    if not replay_hit:
+        checks.append(_check("session-replay-masking", "Session replay masks sensitive fields", "not-applicable", "info",
+                             "No session-replay tool (Hotjar, FullStory, Smartlook, LogRocket, Clarity) was found."))
+    else:
+        mask_hit = _hit(r"(?i)mask", texts)
+        if mask_hit:
+            checks.append(_check("session-replay-masking", "Session replay masks sensitive fields", "pass", "info",
+                                 f"Session replay loads at {replay_hit[0]}:{replay_hit[1]} and masking options appear at {mask_hit[0]}:{mask_hit[1]}.",
+                                 "Verify passwords, payment fields and private messages are actually masked in recordings.",
+                                 _ev(mask_hit)))
+        else:
+            checks.append(_check("session-replay-masking", "Session replay masks sensitive fields", "issue", "medium",
+                                 f"Session replay loads at {replay_hit[0]}:{replay_hit[1]} but no masking options were found anywhere in the upload.",
+                                 "Turn on input/form masking for password, payment and personal fields before recording real users.",
+                                 _ev(replay_hit)))
+
+    # 16. personal data sent to AI providers ------------------------------------------
+    ai_hit = _hit(_AI_PROVIDER, texts)
+    if not ai_hit:
+        checks.append(_check("ai-data-sharing-review", "Personal data sent to AI models is minimised", "not-applicable", "info",
+                             "No AI-model provider calls were found in this upload."))
+    else:
+        checks.append(_check("ai-data-sharing-review", "Personal data sent to AI models is minimised", "needs-review", "info",
+                             f"AI provider usage found at {ai_hit[0]}:{ai_hit[1]}. Static analysis cannot see the provider's retention settings or what fields your prompts carry at runtime.",
+                             "Send only the personal data the feature needs, strip identifiers where possible, and confirm the provider's data-retention/logging terms match your privacy policy.",
+                             _ev(ai_hit)))
+
+    summary = dict(zeros)
+    for item in checks:
+        summary[item["status"]] = summary.get(item["status"], 0) + 1
+    return {"available": True, "files_examined": n_files, "summary": summary, "checks": checks}

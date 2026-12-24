@@ -2963,17 +2963,28 @@ def main() -> int:
     id_by_index: dict[int, int] = {}
     now = time.time()
     with store._LOCK, store.conn() as db:  # noqa: SLF001
-        db.execute("DELETE FROM swarm_agents WHERE chat_id = ?", (args.chat,))
         # The whole roster is registered: every one of the specialists (and
         # through them every subagent) gets its own real row in the database.
+        # Rows from earlier passes keep their ids (matched by roster position
+        # n) so findings recorded by those passes never lose their agent when
+        # a later pass re-registers the roster.
+        existing_ids = {int(r[0]): int(r[1]) for r in db.execute(
+            "SELECT n, id FROM swarm_agents WHERE chat_id = ?", (args.chat,))}
         for n, who in enumerate(AGENT_ROSTER, start=1):
             status = "starting" if n <= size else "ready"
-            cur = db.execute(
-                "INSERT INTO swarm_agents(chat_id, n, status, started_at, heartbeat, role)"
-                " VALUES(?,?,?,?,?,?)",
-                (args.chat, n, status, now, now if n <= size else 0.0, who["name"]),
-            )
-            row_id = int(cur.lastrowid)
+            if n in existing_ids:
+                row_id = existing_ids[n]
+                db.execute(
+                    "UPDATE swarm_agents SET status = ?, heartbeat = ?, role = ? WHERE id = ?",
+                    (status, now if n <= size else 0.0, who["name"], row_id),
+                )
+            else:
+                cur = db.execute(
+                    "INSERT INTO swarm_agents(chat_id, n, status, started_at, heartbeat, role)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (args.chat, n, status, now, now if n <= size else 0.0, who["name"]),
+                )
+                row_id = int(cur.lastrowid)
             id_by_index[n] = row_id
             AGENT_ROLE_BY_ID[row_id] = who
     build_category_agents(id_by_index)

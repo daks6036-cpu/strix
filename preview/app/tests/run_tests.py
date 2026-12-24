@@ -5,7 +5,7 @@ What it covers (master prompt, phase 10):
   - registration, login, logout, session expiration
   - dashboard data + navigation endpoints
   - new assessments: chat creation, uploads (zip + unsafe files), auto-scan
-  - agent execution: the ten-agent pipeline, per-agent rows, logs
+  - agent execution: the agent pipeline, per-agent rows, logs
   - structured report generation, false-positive marking
   - API-key configuration: save, test, status, invalid key, rate limit,
     garbage output, removal, never leaked to the browser or the report
@@ -370,12 +370,12 @@ def run_all() -> None:
     check("health endpoint ok", status == 200 and isinstance(health, dict), str(health)[:80])
     status, stats = anon.get("/api/stats")
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 10 and stats.get("lenses") == 30 and stats.get("rules") == 108,
+          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 30 and stats.get("rules") == 136,
           str(stats))
     status, agents = anon.get("/api/agents")
-    check("agent roster has exactly ten real agents",
-          status == 200 and len(agents.get("agents", [])) == 10
-          and {a["id"] for a in agents["agents"]} >= {"orchestrator", "verification", "report-generation"},
+    check("agent roster has exactly eleven real agents",
+          status == 200 and len(agents.get("agents", [])) == 11
+          and {a["id"] for a in agents["agents"]} >= {"orchestrator", "legal-compliance", "verification", "report-generation"},
           str(agents)[:120])
 
     # ---- registration / login / logout -----------------------------------
@@ -471,7 +471,7 @@ def run_all() -> None:
     time.sleep(1.0)
     status, roster = alice.get(f"/api/agents?chat_id={alice_chat}")
     rows = roster.get("agents") or []
-    check("ten agent rows exist", len(rows) == 10, str(len(rows)))
+    check("eleven agent rows exist", len(rows) == 11, str(len(rows)))
     done_agents = [a for a in rows if int(a.get("runs_total") or 0) >= 1]
     check("agents actually executed", len(done_agents) >= 8, str([(a.get("id"), a.get("state"), a.get("runs_total")) for a in rows])[:220])
     with_last = [a for a in rows if a.get("last_run")]
@@ -481,7 +481,7 @@ def run_all() -> None:
     db = sqlite3.connect(DATA_DIR / "smartoai.db")
     runrows = db.execute("SELECT COUNT(*) FROM agent_runs WHERE chat_id = ?", (alice_chat,)).fetchone()[0]
     db.close()
-    check("agent_runs rows persisted in the database", runrows >= 10, f"{runrows} rows")
+    check("agent_runs rows persisted in the database", runrows >= 11, f"{runrows} rows")
 
     # ---- structured report + false positives --------------------------------
     section("report engine")
@@ -505,6 +505,231 @@ def run_all() -> None:
     check("marked finding listed as false positive", first_finding in fp_ids, str(fp_ids))
     status, r = alice.post("/api/report/finding", {"chat_id": alice_chat, "finding_id": first_finding, "false_positive": False, "note": ""})
     check("false-positive mark can be removed", status == 200, f"{status} {r}")
+
+    # ---- agents + subagents together, new detections, legal review ----------
+    section("agents + subagents together, new detections, legal review")
+    carol = Actor("carol")
+    anon.post("/api/auth/register", {"name": "Carol Tester", "email": "carol@test.local", "password": "s3cure-pass-C!", "age": 41})
+    status, r = carol.post("/api/auth/login", {"email": "carol@test.local", "password": "s3cure-pass-C!"})
+    check("register + login carol (isolated actor for this section)", status == 200 and r.get("ok"), f"{status} {r}")
+    status, chat2 = carol.post("/api/chats", {"title": "Together check"})
+    together_chat = chat_id_of(chat2)
+    together_files = {
+        "index.html": "<html><head><script src='https://www.googletagmanager.com/gtag/js?id=G-1'></script></head>"
+                      "<body><h1>Shop</h1><form action='/signup'><input name='email'></form></body></html>",
+        "src/app.js": (
+            "app.post('/signup', async (req, res) => { await db.users.insert({ email: req.body.email }); });\n"
+            "localStorage.setItem('auth_token', tok);\n"
+            "const stripe = require('stripe')(key);\n"
+            "mailer.sendMail({ to: user.email, subject: 'Welcome' });\n"
+            "console.log('signup', req.body.email);\n"
+        ),
+        "firestore.rules": "service cloud.firestore { match /databases/{d}/documents { match /{x=**} { allow read, write: if true; } } }",
+        ".env.production": "DATABASE_URL=postgres://u:p@db.internal:5432/prod\n",
+    }
+    status, res = carol.upload(together_chat, "together.zip", make_zip(together_files))
+    check("together fixture uploaded", status == 200 and bool(together_chat), f"{status} {str(res)[:120]}")
+    deadline = time.time() + 180
+    full2 = None
+    while time.time() < deadline:
+        _, full2 = carol.get(f"/api/chats/{together_chat}")
+        ar = (full2 or {}).get("agent_run") or {}
+        rn = ((full2 or {}).get("run") or {}).get("status")
+        if ar.get("status") == "completed" and rn not in {"running", "queued"}:
+            break
+        time.sleep(1.0)
+    check("scan + eleven-agent pipeline completed together",
+          ((full2 or {}).get("agent_run") or {}).get("status") == "completed",
+          str(((full2 or {}).get("agent_run") or {}).get("status")))
+    titles = {(f.get("title") or "") for f in ((full2 or {}).get("findings") or [])}
+    check("new filename rule fires (.env shipped in upload)",
+          "environment file with secrets shipped in the upload" in titles, str(sorted(titles))[:300])
+    check("firebase open-rules rule fires",
+          "Firebase rules allow everyone to read and write" in titles, str(sorted(titles))[:300])
+    check("localStorage token rule fires",
+          "auth token stored in localStorage" in titles, str(sorted(titles))[:300])
+    legal_findings = [f for f in ((full2 or {}).get("findings") or []) if f.get("source") == "legal"]
+    check("legal findings recorded with legal source", len(legal_findings) >= 3,
+          str([(f.get("title"), f.get("source")) for f in legal_findings])[:300])
+    check("legal findings name the unlinked privacy policy",
+          any("Privacy policy is linked" in (f.get("title") or "") for f in legal_findings),
+          str([f.get("title") for f in legal_findings])[:300])
+    check("legal findings attributed to Legal & Compliance agent",
+          bool(legal_findings) and all((f.get("agent_name") or "") == "Legal & Compliance Review" for f in legal_findings),
+          str([f.get("agent_name") for f in legal_findings])[:160])
+    check("legal findings marked potential for human confirmation",
+          bool(legal_findings) and all(f.get("verification") == "potential" for f in legal_findings),
+          str([f.get("verification") for f in legal_findings])[:160])
+    _, roster2 = carol.get(f"/api/agents?chat_id={together_chat}")
+    legal_row = next((a for a in (roster2.get("agents") or []) if a.get("id") == "legal-compliance"), None)
+    check("legal agent actually executed in the pipeline",
+          bool(legal_row) and int(legal_row.get("runs_total") or 0) >= 1, str(legal_row)[:200])
+
+    def swarm_state_now():
+        _, st = carol.get(f"/api/swarm?chat={together_chat}")
+        return st if isinstance(st, dict) else {}
+
+    def wait_swarm_done(limit=180.0):
+        dl = time.time() + limit
+        st = {}
+        while time.time() < dl:
+            st = swarm_state_now()
+            if ((st.get("run") or {}).get("status") == "done"):
+                return st
+            time.sleep(2.0)
+        return st
+
+    carol.post("/api/swarm/start", {"chat_id": together_chat, "size": 2})
+    st = wait_swarm_done()
+    run = st.get("run") or {}
+    tasks = st.get("tasks") or {}
+    check("swarm deep pass completes (specialists working with subagents)",
+          run.get("status") == "done" and int(tasks.get("done") or 0) >= 1 and int(tasks.get("error") or 0) == 0,
+          f"run={run.get('status')} tasks={tasks}")
+    check("full swarm roster registered alongside the pass", len(st.get("agents") or []) >= 478,
+          str(len(st.get("agents") or [])))
+    check("swarm produced real findings", len(st.get("findings") or []) >= 1,
+          str(len(st.get("findings") or [])))
+    first_started = run.get("started_at")
+    ids_before = {a.get("n"): a.get("id") for a in (st.get("agents") or [])}
+    # Autopilot must defer after a finished pass instead of launching a
+    # redundant one that overwrites the manual pass's run record.
+    deadline = time.time() + 40
+    deferred = False
+    while time.time() < deadline:
+        st_now = swarm_state_now()
+        ap = st_now.get("autopilot") or {}
+        if (st_now.get("run") or {}).get("started_at") != first_started:
+            break
+        ls = str(ap.get("last_status") or "")
+        if "previous pass just finished" in ls or "waiting for the next pass" in ls:
+            deferred = True
+            break
+        time.sleep(2.0)
+    st_now = swarm_state_now()
+    check("autopilot defers instead of duplicating a just-finished pass",
+          deferred and (st_now.get("run") or {}).get("started_at") == first_started,
+          f"deferred={deferred} last_status={(st_now.get('autopilot') or {}).get('last_status')}")
+    carol.post("/api/swarm/start", {"chat_id": together_chat, "size": 2})
+    st2 = wait_swarm_done()
+    ids_after = {a.get("n"): a.get("id") for a in (st2.get("agents") or [])}
+    check("a later swarm pass preserves agent ids (findings keep their agent)",
+          bool(ids_before) and ids_before == ids_after,
+          f"before={len(ids_before)} after={len(ids_after)}")
+
+    status, rep_resp = carol.get(f"/api/report/{together_chat}")
+    rep3 = rep_resp.get("report") if isinstance(rep_resp, dict) and "report" in rep_resp else rep_resp
+    legal_rep = (rep3 or {}).get("legal_review") or {}
+    check("report carries the legal review section",
+          legal_rep.get("available") is True and len(legal_rep.get("checks") or []) >= 16
+          and int((legal_rep.get("summary") or {}).get("issue") or 0) >= 3,
+          str(legal_rep.get("summary"))[:160])
+    dp = (rep3 or {}).get("deep_pass") or {}
+    check("report accounts for every swarm finding (merged, duplicate or excluded)",
+          int(dp.get("swarm_total") or 0) >= 1
+          and dp.get("swarm_total") == dp.get("merged", 0) + dp.get("duplicates", 0) + dp.get("excluded", 0),
+          str(dp)[:200])
+    swarm_locs = {f.get("location") for f in ((rep3 or {}).get("findings") or [])
+                  if str(f.get("found_by") or "").startswith("Swarm deep pass") and f.get("location")}
+    pipe_locs = {f.get("location") for f in ((rep3 or {}).get("findings") or [])
+                 if not str(f.get("found_by") or "").startswith("Swarm deep pass") and f.get("location")}
+    check("no line is reported by both the pipeline and the swarm",
+          not (swarm_locs & pipe_locs), f"overlap={sorted(swarm_locs & pipe_locs)[:3]}")
+    # Prove the merge path itself: mark the pipeline copy of one shared line
+    # as a false positive; the swarm's finding for that line must then merge
+    # into the report under the swarm's name.
+    stx = swarm_state_now()
+    swarm_keys = {(f.get("path"), str(f.get("line"))) for f in (stx.get("findings") or [])}
+    _, chat_now = carol.get(f"/api/chats/{together_chat}")
+    shared_loc = None
+    for f in (chat_now.get("findings") or []):
+        pth, _, ln = str(f.get("endpoint") or "").partition(":")
+        if (pth, ln) in swarm_keys and f.get("source") != "legal":
+            shared_loc = (pth, ln)
+            break
+    target_fids = []
+    if shared_loc:
+        for f in (chat_now.get("findings") or []):
+            pth, _, ln = str(f.get("endpoint") or "").partition(":")
+            if (pth, ln) == shared_loc and f.get("source") != "legal":
+                target_fids.append(f.get("id"))
+    check("a swarm finding shares a line with pipeline findings", bool(target_fids),
+          f"shared={shared_loc} swarm_keys={sorted(swarm_keys)[:4]}")
+    if target_fids:
+        for fid in target_fids:
+            carol.post("/api/report/finding",
+                       {"chat_id": together_chat, "finding_id": fid, "false_positive": True, "note": "merge proof"})
+        _, rep_resp = carol.get(f"/api/report/{together_chat}")
+        rep3 = rep_resp.get("report") if isinstance(rep_resp, dict) and "report" in rep_resp else rep_resp
+        dp2 = (rep3 or {}).get("deep_pass") or {}
+        check("swarm finding merges in once the pipeline copy is a false positive",
+              int(dp2.get("merged") or 0) >= 1, str(dp2)[:200])
+        check("merged finding names the swarm specialists/subagents",
+              any(str(f.get("found_by") or "").startswith("Swarm deep pass")
+                  for f in ((rep3 or {}).get("findings") or [])),
+              str([f.get("found_by") for f in ((rep3 or {}).get("findings") or [])])[:240])
+        for fid in target_fids:
+            carol.post("/api/report/finding",
+                       {"chat_id": together_chat, "finding_id": fid, "false_positive": False, "note": ""})
+    status, md3 = carol.get(f"/api/report/{together_chat}/md")
+    check("markdown report has a legal section marked not-legal-advice",
+          status == 200 and "Legal & compliance review" in str(md3) and "not legal advice" in str(md3),
+          str(md3)[:100])
+    status, dash = carol.get("/api/dashboard")
+    check("dashboard keeps legal findings separate from the security score",
+          int(dash.get("legal_open") or 0) >= 1 and "legal" in (dash.get("by_source") or {})
+          and dash.get("score") is not None,
+          str({k: dash.get(k) for k in ("score", "total", "legal_open", "security_total")})[:200])
+
+    # Direct module checks (pinpoint the engines behind the API results).
+    sys.path.insert(0, str(APP_DIR))
+    import legal_review as _lr  # noqa: PLC0415
+    import local_engine as _le  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "index.html").write_text("<html><body><a href='/signup'>Sign up</a></body></html>", encoding="utf-8")
+        by_id = {c["id"]: c for c in _lr.review(root)["checks"]}
+        check("legal review flags a missing privacy policy on a UI app",
+              by_id["privacy-policy-linked"]["status"] == "issue",
+              str(by_id.get("privacy-policy-linked"))[:200])
+        (root / "privacy.md").write_text("# Privacy\nContact: support@example.com\n", encoding="utf-8")
+        (root / "terms.md").write_text("# Terms\n", encoding="utf-8")
+        (root / "index.html").write_text(
+            "<html><body><a href='/privacy'>Privacy</a> <a href='/terms'>Terms</a> "
+            "<a href='/contact'>Contact</a></body></html>", encoding="utf-8")
+        by2 = {c["id"]: c for c in _lr.review(root)["checks"]}
+        check("legal review passes linked privacy policy and terms",
+              by2["privacy-policy-linked"]["status"] == "pass" and by2["terms-linked"]["status"] == "pass",
+              str({k: by2[k]["status"] for k in ("privacy-policy-linked", "terms-linked")}))
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "a.js").write_text(
+            "app.use(session({ secret: 'abc12345' }));\nchild_process.spawn('x', [], { shell: true });\n",
+            encoding="utf-8")
+        hits = {f.get("fix_rule") for f in _le.rule_scan(_le.source_files(root), root)}
+        check("new rules fire directly (session secret, shell:true)",
+              {"express-session-secret", "spawn-shell-true"} <= hits, str(hits)[:200])
+
+    # The reference material behind the legal criteria must not be exposed:
+    # nothing in the shipped app may name or contain it, and no PDF ships.
+    needles = ["mayan" + "kshah", "Security" + "-Audit-mayank", "Pre-Launch" + "-Security"]
+    leaked = []
+    for cand in APP_DIR.rglob("*"):
+        if cand.is_dir() or "tests" in cand.parts:
+            continue
+        if cand.suffix.lower() == ".pdf":
+            leaked.append(str(cand))
+            continue
+        if cand.suffix.lower() not in {".py", ".js", ".html", ".css", ".md", ".svg", ".json"}:
+            continue
+        try:
+            body = cand.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if any(n in body for n in needles):
+            leaked.append(str(cand))
+    check("no reference audit document is shipped or named anywhere in the app",
+          not leaked, str(leaked)[:220])
 
     # ---- supabase backend -----------------------------------------------------
     section("supabase backend (real PostgREST endpoint)")

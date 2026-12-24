@@ -134,6 +134,25 @@ def _save_settings(user_id: str, cfg: dict) -> None:
     store.settings_set(user_id, settings)
 
 
+def _merge_writeback(user_id: str, started_cfg: dict, **updates) -> None:
+    """Persist last-test/last-sync bookkeeping without resurrecting config.
+
+    A sync or test reads the configuration, talks to the project, then writes
+    bookkeeping back. If the user disconnected (or saved a different project)
+    in between, writing the stale snapshot back would silently undo the
+    disconnect and bring the URL and key back. So: write only when the stored
+    configuration is still the one this operation started with.
+    """
+    current = _settings(user_id)
+    if not (current.get("url") and current.get("api_key")):
+        return
+    if started_cfg and (current.get("url") != started_cfg.get("url")
+                        or current.get("api_key") != started_cfg.get("api_key")):
+        return
+    current.update(updates)
+    _save_settings(user_id, current)
+
+
 def configured(user_id: str | None) -> bool:
     cfg = _settings(user_id)
     return bool(cfg.get("url") and cfg.get("api_key"))
@@ -321,9 +340,8 @@ def test_connection(user_id: str) -> dict:
         detail = f"Connected to {project_host(cfg.get('url'))}. All four tables are reachable with this key."
     result = {"ok": ok, "detail": _scrub(detail, key), "tables": tables, "at": time.time()}
     try:
-        fresh = dict(_settings(user_id))
-        fresh["last_test"] = {"ok": ok, "detail": result["detail"], "tables": tables, "at": result["at"]}
-        _save_settings(user_id, fresh)
+        _merge_writeback(user_id, cfg,
+                         last_test={"ok": ok, "detail": result["detail"], "tables": tables, "at": result["at"]})
     except Exception:  # noqa: BLE001
         pass
     return result
@@ -473,7 +491,7 @@ def sync_account(user_id: str) -> dict:
         status, payload = _upsert(cfg, table, rows, conflict)
         if status not in {200, 201, 204}:
             detail = _scrub(_table_error_detail(table, status, payload), key)
-            _remember_sync(user_id, False, detail, counts)
+            _remember_sync(user_id, cfg, False, detail, counts)
             return {"ok": False, "error": detail, "synced": counts}
         counts[label] = len(rows)
     activity = _activity_rows(user_id)
@@ -483,22 +501,21 @@ def sync_account(user_id: str) -> dict:
                             prefer="resolution=ignore-duplicates,return=minimal") if activity else (200, [])
     if status not in {200, 201, 204}:
         detail = _scrub(_table_error_detail("smartoai_activity", status, payload), key)
-        _remember_sync(user_id, False, detail, counts)
+        _remember_sync(user_id, cfg, False, detail, counts)
         return {"ok": False, "error": detail, "synced": counts}
     counts["activity"] = len(activity)
     detail = (f"Synced {counts['assessments']} assessment(s), {counts['findings']} finding(s), "
               f"{counts['reports']} report(s) and {counts['activity']} activity row(s) to "
               f"{project_host(cfg.get('url'))}.")
-    _remember_sync(user_id, True, detail, counts)
+    _remember_sync(user_id, cfg, True, detail, counts)
     return {"ok": True, "detail": detail, "synced": counts}
 
 
-def _remember_sync(user_id: str, ok: bool, detail: str, counts: dict) -> None:
+def _remember_sync(user_id: str, started_cfg: dict, ok: bool, detail: str, counts: dict) -> None:
     try:
-        cfg = dict(_settings(user_id))
-        cfg["last_sync"] = time.time()
-        cfg["last_result"] = {"ok": ok, "detail": detail, "synced": counts}
-        _save_settings(user_id, cfg)
+        _merge_writeback(user_id, started_cfg,
+                         last_sync=time.time(),
+                         last_result={"ok": ok, "detail": detail, "synced": counts})
     except Exception:  # noqa: BLE001
         pass
 
@@ -522,9 +539,9 @@ def sync_chat_quiet(user_id: str, chat_id: str) -> None:
         ):
             status, payload = _upsert(cfg, table, rows, conflict)
             if status not in {200, 201, 204}:
-                _remember_sync(user_id, False, _scrub(_table_error_detail(table, status, payload), key), {})
+                _remember_sync(user_id, cfg, False, _scrub(_table_error_detail(table, status, payload), key), {})
                 return
-        _remember_sync(user_id, True, f"Auto-synced assessment {chat_id}.", {})
+        _remember_sync(user_id, cfg, True, f"Auto-synced assessment {chat_id}.", {})
     except Exception:  # noqa: BLE001
         pass
 

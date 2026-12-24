@@ -1,4 +1,4 @@
-"""Smartoai agent hierarchy - ten agents that genuinely execute.
+"""Smartoai agent hierarchy - eleven agents that genuinely execute.
 
 Every agent below is a real unit of work inside one pipeline. Nothing here
 is decorative: each agent has a defined responsibility, takes a defined
@@ -7,20 +7,21 @@ base, writes execution logs, and has an explicit completion criterion. When
 an agent cannot run (for example no source is uploaded) it reports itself as
 inactive with the reason, instead of pretending to work.
 
-The ten agents:
+The eleven agents:
 
 1.  Orchestrator              plans the run, schedules the rest, tracks progress
 2.  Application Reconnaissance inventories files, languages, frameworks, entry points
-3.  Static Analysis           rule sweep (108 rules) + core lenses on every text file
+3.  Static Analysis           rule sweep + core lenses on every text file
 4.  Authentication Security   auth, session, JWT, privilege, CSRF, rate-limit lenses
 5.  API Security              GraphQL, mass-assignment, WebSocket, redirect lenses
 6.  Dependency Analysis       supply-chain + cloud-config lenses + manifest audit
 7.  Frontend Security         XSS, client-exposure, CORS/header lenses
 8.  Backend Security          injection, traversal, SSRF, upload, XXE, logic lenses
-9.  Verification              re-checks every finding against the current source
-10. Report Generation         builds the structured report from verified results
+9.  Legal & Compliance        privacy/terms links, consent, deletion, billing, contact checks
+10. Verification              re-checks every finding against the current source
+11. Report Generation         builds the structured report from verified results
 
-The detection tools are the existing engines of this app: the 108-rule set in
+The detection tools are the existing engines of this app: the static rule set in
 ``local_engine`` and the 30-category lens engine in ``vuln_lenses``. The
 agents partition that work by domain, so every category has exactly one owner
 and every finding is attributed to the agent that actually produced it.
@@ -80,10 +81,10 @@ AGENTS: list[dict] = [
     {
         "id": "static-analysis",
         "name": "Static Analysis",
-        "role": "Runs the 108-rule engine and the core code lenses over every text file in scope.",
+        "role": "Runs the static rule engine and the core code lenses over every text file in scope.",
         "input": "Text files from the source tree.",
         "output": "Findings with file, line, matched snippet and rule or lens attribution.",
-        "tools": ["local_engine.RULES (108 rules)", "vuln_lenses core categories"],
+        "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories"],
         "runs_when": "At least one text file is in scope.",
         "done_when": "Every text file was scanned by the rule set and the core lenses, or the finding cap stopped the pass and that is noted in the log.",
         "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging"],
@@ -143,6 +144,17 @@ AGENTS: list[dict] = [
         "done_when": "Every backend file was reviewed by all ten backend categories.",
         "categories": ["injection-sql", "nosql", "injection-command", "template-injection",
                        "path-traversal", "ssrf", "file-upload", "xxe", "business-logic", "email-injection"],
+    },
+    {
+        "id": "legal-compliance",
+        "name": "Legal & Compliance Review",
+        "role": "Checks how the product meets its legal obligations in the uploaded source: linked privacy policy and terms, consent before tracking, account deletion and data export, marketing opt-outs, billing clarity, contact routes, retention writing, a security contact, and whether card numbers or ID documents are stored.",
+        "input": "The uploaded source tree, including pages and interface copy.",
+        "output": "Pass / issue / not-applicable / needs-review for each legal check with file evidence; issues become findings attributed to this agent.",
+        "tools": ["legal_review.review (static legal checks over the source)"],
+        "runs_when": "A source tree exists in this chat.",
+        "done_when": "Every legal check ran over the examined files and reported its honest state, with issues recorded as findings.",
+        "categories": [],
     },
     {
         "id": "verification",
@@ -353,7 +365,7 @@ def _engine_finding_to_chat(item: dict, agent: dict, number: int) -> dict:
         "technical_analysis": item.get("technical_analysis") or item.get("analysis") or "",
         "verification": "unverified",
         "verification_note": "Not verified yet.",
-        "source": "agent",
+        "source": item.get("_source") or "agent",
         "run_at": _iso(),
     }
     return out
@@ -563,7 +575,7 @@ def _run_domain_agent(ctx: AgentContext, root: Path, agent: dict) -> tuple[list[
 
 
 def _run_static_rules(ctx: AgentContext, root: Path) -> tuple[list[dict], dict]:
-    """The 108-rule engine over every text file."""
+    """The static rule engine over every text file."""
     import local_engine  # noqa: PLC0415
     files = _files_in_scope(root)
     found = local_engine.rule_scan(files, root)
@@ -697,6 +709,13 @@ def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dic
             continue
         seen[key] = item
         kept.append(item)
+        if str(item.get("source") or "") == "legal":
+            item["verification"] = "potential"
+            item["verification_note"] = ("Legal check: based on the presence or absence of documents and "
+                                         "code paths in the upload rather than one line to re-match. "
+                                         "A human should confirm it before acting.")
+            potential += 1
+            continue
         endpoint = str(item.get("endpoint") or "")
         file_part = endpoint.split(":", 1)[0] if endpoint else ""
         line_part = endpoint.split(":", 1)[1] if ":" in endpoint else ""
@@ -779,8 +798,8 @@ def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None) -> dict:
 # ------------------------------------------------------------------ pipeline
 
 PIPELINE_ORDER = ["orchestrator", "recon", "static-analysis", "auth-security", "api-security",
-                  "dependency-analysis", "frontend-security", "backend-security", "verification",
-                  "report-generation"]
+                  "dependency-analysis", "frontend-security", "backend-security", "legal-compliance",
+                  "verification", "report-generation"]
 
 
 def _live_init(chat_id: str, run_id: str) -> None:
@@ -925,6 +944,55 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 ctx.finish("error", {"error": str(exc)})
             results[agent_id] = ctx.output_summary
 
+        # ---- legal & compliance review
+        ctx = AgentContext(chat_id, AGENT_BY_ID["legal-compliance"], run_id)
+        ctx.start(f"chat={chat_id}")
+        try:
+            import legal_review  # noqa: PLC0415
+            legal_agent = AGENT_BY_ID["legal-compliance"]
+            if root is None:
+                ctx.inactive("no source tree is attached to this chat")
+                results["legal-compliance"] = {"available": False}
+            else:
+                legal_out = legal_review.review(root)
+                items: list[dict] = []
+                for chk in legal_out.get("checks") or []:
+                    if chk.get("status") != "issue":
+                        continue
+                    ev = str(chk.get("evidence") or "")
+                    file_part, _, line_part = ev.partition(":")
+                    snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
+                    items.append({
+                        "title": chk.get("title") or "Legal issue",
+                        "severity": chk.get("severity") or "medium",
+                        "description": chk.get("detail") or "",
+                        "remediation": chk.get("remediation") or "",
+                        "cwe": "",
+                        "category": "legal",
+                        "_source": "legal",
+                        "confidence": "high",
+                        "evidence": f"`{snippet}`" if snippet else "",
+                        "analysis": f"Legal & compliance check `{chk.get('id')}`.",
+                        "code_locations": ([{"file": file_part,
+                                             "start_line": int(line_part) if line_part.isdigit() else 1,
+                                             "snippet": ""}] if file_part else []),
+                    })
+                added, attributed = _merge_findings(chat_id, legal_agent, items)
+                total_added += added
+                summ = legal_out.get("summary") or {}
+                ctx.line(f"Legal review examined {legal_out.get('files_examined', 0)} file(s): "
+                         f"{summ.get('pass', 0)} pass, {summ.get('issue', 0)} issue(s), "
+                         f"{summ.get('needs-review', 0)} needs review, "
+                         f"{summ.get('not-applicable', 0)} not applicable. "
+                         f"{added} legal finding(s) recorded, {attributed} already present.")
+                lstats = {"files_examined": legal_out.get("files_examined", 0),
+                          "summary": summ, "new_findings": added, "attributed": attributed}
+                ctx.finish("done", lstats, findings=added)
+                results["legal-compliance"] = lstats
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Legal review failed: {exc}")
+            ctx.finish("error", {"error": str(exc)})
+
         # ---- verification
         ctx = AgentContext(chat_id, AGENT_BY_ID["verification"], run_id)
         ctx.start(f"chat={chat_id}")
@@ -1031,7 +1099,7 @@ def _owned_chat_ids(user_id: str | None) -> list[str]:
 
 
 def agent_overview(user_id: str | None, chat_id: str | None = None) -> dict:
-    """The ten agents with their definitions and real execution history for
+    """The pipeline agents with their definitions and real execution history for
     this account (never another account's runs)."""
     import store  # noqa: PLC0415
     owned = set(_owned_chat_ids(user_id))

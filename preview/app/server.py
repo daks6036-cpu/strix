@@ -268,7 +268,7 @@ def active_route(user_id: str | None = None) -> tuple[str, str, str | None, str 
 
 def needs_key(user_id: str | None = None) -> bool:
     """A key is optional now: the swarm runs keyless deep analysis and the
-    local engine runs 108 rules with no provider at all. This stays False so
+    local engine runs its full static rule set with no provider at all. This stays False so
     the app never blocks anyone behind a key form. Add a key in Settings only
     if you want the AI review on top of the rules."""
     return False
@@ -1795,6 +1795,7 @@ def _dashboard(user_id: str | None) -> dict:
         "score": None, "total": 0, "open": 0, "fixed": 0, "verified": 0,
         "by_severity": {}, "by_status": {}, "by_source": {}, "by_agent": {},
         "by_verification": {}, "top_files": [], "scans": 0, "chats": len(ids),
+        "security_total": 0, "legal_open": 0,
         "fix_rate": None, "task_done": 0, "agents": 0, "cloud": cloud.status(),
         "mcp": _mcp_ready(user_id),
     }
@@ -1810,12 +1811,21 @@ def _dashboard(user_id: str | None) -> dict:
     files: dict[str, int] = {}
     open_weight = 0
     total = fixed = verified = 0
+    sec_total = 0
+    legal_open = 0
     seen: set = set()
 
     def note(severity: str, status: str, source: str, agent: str, verification: str,
              path: str, open_: bool) -> None:
-        nonlocal total, fixed, verified, open_weight
+        nonlocal total, fixed, verified, open_weight, sec_total, legal_open
         total += 1
+        if source == "legal":
+            # Legal findings are real findings, but the security score measures
+            # security risk; legal gaps are reported separately (legal_open).
+            if open_:
+                legal_open += 1
+        else:
+            sec_total += 1
         by_sev[severity] = by_sev.get(severity, 0) + 1
         by_status[status] = by_status.get(status, 0) + 1
         by_source[source] = by_source.get(source, 0) + 1
@@ -1825,7 +1835,7 @@ def _dashboard(user_id: str | None) -> dict:
             by_verification[verification] = by_verification.get(verification, 0) + 1
         if path:
             files[path] = files.get(path, 0) + 1
-        if open_:
+        if open_ and source != "legal":
             open_weight += weights.get(severity, 2)
         else:
             fixed += 1
@@ -1853,7 +1863,9 @@ def _dashboard(user_id: str | None) -> dict:
                  str(item.get("agent_name") or ""),
                  str(item.get("verification") or ""), path,
                  open_=(status == "open"))
-            seen.add((cid, str(item.get("title") or ""), endpoint))
+            _ep_path, _, _ep_line = endpoint.partition(":")
+            if _ep_path:
+                seen.add((cid, _ep_path, _ep_line))
 
     # 2) swarm findings that are not the same record as a chat finding
     task_done = 0
@@ -1872,20 +1884,23 @@ def _dashboard(user_id: str | None) -> dict:
                 ids).fetchone()[0]
             swarm_agents = db.execute(
                 f"SELECT COUNT(*) FROM swarm_agents WHERE chat_id IN ({marks})", ids).fetchone()[0]
+            role_by_id = {int(r[0]): str(r[1] or "") for r in db.execute(
+                f"SELECT id, role FROM swarm_agents WHERE chat_id IN ({marks})", ids)}
         for row in rows:
-            key = (row["chat_id"], str(row["title"] or ""), str(row["path"] or ""))
+            key = (row["chat_id"], str(row["path"] or ""), str(row["line"] or ""))
             if key in seen:
                 continue
             sev = str(row["severity"] or "info").lower()
             status = str(row["status"] or "found")
             open_ = status not in {"patched", "verified", "dismissed", "false-positive"}
             note(sev, "open" if open_ else status, str(row["source"] or "swarm"),
-                 str(row["agent"] or ""), "", str(row["path"] or ""), open_)
+                 role_by_id.get(int(row["agent"] or 0), "") or str(row["agent"] or ""),
+                 "", str(row["path"] or ""), open_)
     except Exception:  # noqa: BLE001
         pass
 
     top = sorted(files.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
-    score = None if total == 0 else max(0, min(100, 100 - open_weight))
+    score = None if sec_total == 0 else max(0, min(100, 100 - open_weight))
     try:
         import agents as agent_pipeline  # noqa: PLC0415
         agent_count = agent_pipeline.AGENT_COUNT
@@ -1893,6 +1908,7 @@ def _dashboard(user_id: str | None) -> dict:
         agent_count = swarm_agents
     return {
         "score": score, "total": total, "open": total - fixed, "fixed": fixed,
+        "security_total": sec_total, "legal_open": legal_open,
         "verified": verified, "by_severity": by_sev, "by_status": by_status,
         "by_source": by_source, "by_agent": by_agent,
         "by_verification": by_verification,
@@ -2078,6 +2094,27 @@ def check_email_signup(body: dict) -> tuple[dict | None, str]:
 
 def autopilot_alive() -> bool:
     return any(t.name == AUTOPILOT_THREAD_NAME and t.is_alive() for t in threading.enumerate())
+
+
+def _last_swarm_finish(chat_id: str) -> float | None:
+    """When this chat's latest swarm pass finished (epoch seconds), or None."""
+    try:
+        store.init()
+        with store.conn() as db:
+            row = db.execute(
+                "SELECT stopped_at, started_at FROM swarm_runs WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    if not row:
+        return None
+    for value in (row["stopped_at"], row["started_at"]):
+        try:
+            if value:
+                return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def _swarm_alive(chat_id: str) -> bool:
@@ -2323,6 +2360,23 @@ def autopilot_loop() -> None:
                 if due:
                     if alive:
                         store.autopilot_mark(chat_id, "running", now + 300)
+                        continue
+                    # Do not repeat work that just happened: while the upload
+                    # scan/pipeline is running, wait for it; and if a swarm
+                    # pass finished moments ago (for example one the user
+                    # started by hand), keep the schedule instead of launching
+                    # a redundant pass that overwrites its run record.
+                    chat_doc = load_chat(chat_id) or {}
+                    if ((chat_doc.get("run") or {}).get("status") == "running"):
+                        store.autopilot_mark(chat_id, "waiting for the current scan to finish", now + 60)
+                        continue
+                    last_finish = _last_swarm_finish(chat_id)
+                    if last_finish and now - last_finish < 600:
+                        store.autopilot_mark(
+                            chat_id,
+                            "previous pass just finished; next at the scheduled interval",
+                            last_finish + interval * 60,
+                        )
                         continue
                     if not (SOURCES_DIR / chat_id).is_dir():
                         store.autopilot_mark(chat_id, "waiting for source", now + max(60, interval * 30))
@@ -3541,8 +3595,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/stats":
                 payload = dict(store.stats())
-                # True counts only: the ten agents that really execute, the
-                # thirty detection lenses and the 108 static rules.
+                # True counts only, computed live from the engines that run:
+                # the pipeline agents, the detection lenses and the static rules.
                 payload["agents"] = agent_pipeline.AGENT_COUNT
                 payload["lenses"] = agent_pipeline._lens_count()
                 payload["rules"] = agent_pipeline._rule_count()
@@ -3993,7 +4047,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         self._raw_body = self._read_raw_body(MAX_JSON_BODY)
-        if not self._rate_ok(120):
+        # Its own bucket: sharing "http:all" with GET/POST would let ordinary
+        # page polling (limit 1800/min) lock out deletions after 120 requests.
+        if not self._rate_ok(120, 60, "delete"):
             self._json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Too many requests. Try again in a minute."})
             return
         if not self._same_origin():
