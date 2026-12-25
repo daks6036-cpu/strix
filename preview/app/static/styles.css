@@ -974,3 +974,20 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 
 /* meter numbers: steady width while counting up */
 .meter-num { font-variant-numeric: tabular-nums; }
+
+/* card hover lift — uses the independent translate property so it composes
+   with the rise-in entrance animation instead of fighting it */
+.card { transition: translate 0.25s ease, box-shadow 0.25s ease; }
+.card:hover { translate: 0 -2px; box-shadow: var(--shadow-2); }
+
+/* animated accent line sweeping across the quality meters card */
+#dash-meters-card { position: relative; overflow: hidden; }
+#dash-meters-card::before {
+  content: ""; position: absolute; inset: 0 auto auto 0; height: 2px; width: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 220% 100%;
+  animation: meter-glide 5s linear infinite;
+  pointer-events: none;
+}
+@keyframes meter-glide { to { background-position: -220% 0; } }
+.stat-value { font-variant-numeric: tabular-nums; }

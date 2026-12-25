@@ -1,7 +1,7 @@
 /* Apply the saved theme before first paint. Default: Midnight Cyber. */
 (function () {
   var KEY = "smartoai.theme";
-  var KNOWN = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight"];
+  var KNOWN = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight", "solar", "ultraviolet"];
   var id = "cyber";
   try {
     var saved = localStorage.getItem(KEY);

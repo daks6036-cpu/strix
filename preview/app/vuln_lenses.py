@@ -4,7 +4,7 @@ Every agent in the roster has a lens (its speciality) and every subagent has
 a focus. This module turns those words into real work:
 
 - ``classify_lens(text)`` maps a lens or focus sentence to the security
-  categories it covers, so every one of the 478 agents and 487 subagents gets
+  categories it covers, so every one of the 591 agents and 584 subagents gets
   real checks to run instead of the same generic pass.
 - ``categories_for_file(path, text)`` picks the categories that apply to a
   file from its language and content.
@@ -903,6 +903,160 @@ CATEGORIES: dict[str, dict] = {
                "Extract the expected field and cast it to a string before querying."),
         ],
     },
+    "llm-ai": {
+        "title": "AI / LLM application risks",
+        "exts": {"cs", "go", "java", "js", "jsx", "mjs", "php", "py", "rb", "ts", "tsx"},
+        "checks": [
+            _c(r"(?i)(exec|eval|Function\s*\(|subprocess|os\.system|shell_exec)[^\n]{0,80}(response|reply|answer|completion|ai_?output|model_?output|llm_?output|generated)",
+               "Model output executed as code or a shell command", "high", "CWE-94",
+               "Text produced by a language model is passed to code execution. Whoever can steer "
+               "the prompt (the user, or poisoned retrieved documents) controls the command that runs.",
+               "Never execute model output. Parse it against a strict schema, allow-list the "
+               "actions it may request, and confirm anything destructive with the user."),
+            _c(r"(?i)(innerHTML|dangerouslySetInnerHTML|document\.write|\.html\s*\()[^\n]{0,80}(response|completion|ai_?output|model_?output|llm)",
+               "Model output rendered as HTML", "high", "CWE-79",
+               "The model's answer is inserted into the page as markup. A prompt-injected answer "
+               "becomes stored script in every visitor's browser.",
+               "Render model output as plain text, or sanitise it with a strict HTML allow-list "
+               "before insertion."),
+            _c(r"(?i)(tool_?call|function_?call|run_tool|execute_tool|call_tool)[^\n]{0,120}(\+|f[\"']|\$\{)",
+               "Prompt text concatenated into a tool call", "medium", "CWE-74",
+               "User or model text is glued into the arguments of a tool (shell, database, API) "
+               "by string building, so separators in the text change what the tool does.",
+               "Pass arguments as structured values, never by string concatenation, and validate "
+               "every argument against the tool's schema before running it."),
+            _c(r"sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}",
+               "AI provider API key hardcoded in source", "critical", "CWE-798",
+               "An OpenAI or Anthropic key sits in the code. Anyone with the repository can spend "
+               "your billing quota and impersonate your application to the provider.",
+               "Revoke the key at the provider, load the replacement from the environment on the "
+               "server only, and never ship it in a client bundle."),
+            _c(r"(?i)while\s*\(?\s*(true|True|1)\s*\)?[^\n]{0,160}(agent|llm|completion|chat)",
+               "Unbounded agent loop around model calls", "medium", "CWE-400",
+               "An agent loop keeps calling the model until it decides to stop. A crafted prompt "
+               "can run it forever and turn your API bill into a denial of service.",
+               "Cap iterations, tokens and wall-clock time per request, and refuse work beyond the cap."),
+            _c(r"(?i)system_?prompt[^\n]{0,80}(res\.|return|jsonify|throw|raise|console\.|print\()",
+               "System prompt sent to the client or an error path", "low", "CWE-200",
+               "The system prompt (your instructions, tools and secrets) reaches a response or an "
+               "error message, handing attackers a map of how to steer the model.",
+               "Keep the system prompt server-side only; return errors without prompt content."),
+        ],
+    },
+    "prototype-pollution": {
+        "title": "Prototype pollution and unsafe deep merges",
+        "exts": {"cjs", "htm", "html", "js", "jsx", "mjs", "ts", "tsx"},
+        "checks": [
+            _c(r"\[\s*['\"]__proto__['\"]\s*\]\s*=",
+               "Direct __proto__ assignment", "high", "CWE-1321",
+               "Writing to __proto__ changes the object's prototype for every object in the process, "
+               "which lets an attacker reprograms behaviour or bypass checks everywhere.",
+               "Reject __proto__, constructor and prototype keys in user-supplied objects before merging."),
+            _c(r"(?i)(merge|deepmerge|extend|defaultsDeep|setWith|assign)[^\n]{0,60}(req\.body|req\.params|req\.query|body|input|user_?data|JSON\.parse)",
+               "Deep merge of untrusted input", "high", "CWE-1321",
+               "User-controlled JSON is deep-merged into application objects. Crafted keys such as "
+               "__proto__ pollute every object and can turn off security checks.",
+               "Validate and pick allowed fields explicitly before merging; never merge raw request bodies."),
+            _c(r"constructor\s*\[\s*['\"]prototype['\"]\s*\]\s*=",
+               "Write through constructor.prototype", "high", "CWE-1321",
+               "Assigning through constructor.prototype is the classic prototype-pollution payload "
+               "shape; it rewrites defaults for all objects.",
+               "Block constructor.prototype paths in untrusted keys and freeze prototypes where possible."),
+            _c(r"Object\.assign\s*\([^,]+,[^\n]{0,80}(JSON\.parse|req\.body|params|query)",
+               "Object.assign over parsed user JSON", "medium", "CWE-1321",
+               "Object.assign copies attacker-chosen keys (including __proto__) onto a shared target.",
+               "Copy only an explicit allow-list of fields from parsed input."),
+        ],
+    },
+    "mobile": {
+        "title": "Mobile app (Android / iOS) risks",
+        "exts": {"java", "kt", "kts", "m", "mm", "plist", "swift", "xml"},
+        "checks": [
+            _c(r"addJavascriptInterface\s*\(",
+               "Android WebView JavaScript bridge exposed", "high", "CWE-925",
+               "A Java object is given to web page script. Any page loaded in the WebView (or injected "
+               "into it) can call these methods with the app's privileges.",
+               "Remove the bridge where possible; if needed, pin the loaded origins, annotate with "
+               "@JavascriptInterface and re-check every call."),
+            _c(r"setJavaScriptEnabled\s*\(\s*true\s*\)",
+               "WebView JavaScript enabled", "medium", "CWE-79",
+               "Script is enabled inside the WebView, so any XSS or hostile page becomes native-app code execution paths.",
+               "Load only trusted origins, enable JS only when required, and never bridge it to native APIs."),
+            _c(r"android:usesCleartextTraffic\s*=\s*[\"']true[\"']|NSAllowsArbitraryLoads",
+               "Cleartext HTTP allowed app-wide", "medium", "CWE-319",
+               "The app permits unencrypted HTTP, so tokens and personal data can be read or changed "
+               "by anyone on the network path.",
+               "Require HTTPS everywhere and pin certificates for API hosts."),
+            _c(r"android:exported\s*=\s*[\"']true[\"']",
+               "Component exported to other apps", "medium", "CWE-862",
+               "An exported activity, service or receiver can be started by any other app on the device, "
+               "bypassing your in-app permission checks.",
+               "Export only what other apps truly need, and enforce signature-level permissions on the rest."),
+            _c(r"(?i)userContentController[^\n]{0,80}add\s*\(",
+               "WKWebView message handler reachable from web content", "medium", "CWE-79",
+               "A native message handler installed in the WebView trusts messages from web content, so "
+               "a hostile page can drive native behaviour.",
+               "Validate the origin and payload of every message before acting on it."),
+        ],
+    },
+    "desktop-apps": {
+        "title": "Desktop app (Electron / Tauri) risks",
+        "exts": {"cjs", "htm", "html", "js", "jsx", "mjs", "ts", "tsx"},
+        "checks": [
+            _c(r"nodeIntegration\s*:\s*true",
+               "Renderer has full Node integration", "high", "CWE-668",
+               "Page script gets Node access, so any XSS in the window is full operating-system code execution.",
+               "Keep nodeIntegration off and expose only narrow, validated APIs through a preload script."),
+            _c(r"contextIsolation\s*:\s*false",
+               "Context isolation disabled", "medium", "CWE-668",
+               "Without context isolation, preload code and page code share one world and page script can reach privileged APIs.",
+               "Enable context isolation and pass a small explicit bridge to the renderer."),
+            _c(r"shell\.openExternal\s*\([^\n]{0,80}(url|link|href|input|target)",
+               "User-supplied URL opened by the OS", "high", "CWE-601",
+               "A URL from the page or a link is handed to the operating system handler, which can launch "
+               "other applications or custom protocols with attacker-chosen arguments.",
+               "Parse the URL, allow-list https/http schemes and hosts, and confirm before opening."),
+            _c(r"(?i)(webSecurity|enableRemoteModule)\s*:\s*false|disablewebsecurity|--disable-web-security",
+               "Web security features disabled", "high", "CWE-319",
+               "The renderer runs with web security off, removing same-origin protections between your UI and the network.",
+               "Re-enable web security; fix the underlying CORS or loading problem instead."),
+            _c(r"ipcMain\.(on|handle)\s*\(",
+               "IPC handler exposed to the renderer", "low", "CWE-862",
+               "Every ipcMain handler is reachable from renderer script. Each one must treat its arguments "
+               "as hostile and validate them before acting.",
+               "Validate sender and arguments in every handler; never pass renderer input to shell, fs or eval."),
+        ],
+    },
+    "game-engines": {
+        "title": "Game engine (Unity / Unreal / Godot) risks",
+        "exts": {"cpp", "cs", "gd", "gdscript", "h", "hpp", "js"},
+        "checks": [
+            _c(r"Assembly\.Load(?:FromFile|From)?\s*\(",
+               "Managed assembly loaded at runtime", "high", "CWE-426",
+               "Code is loaded from a file or byte array at runtime. If that file can come from a mod, a "
+               "download or a save, loading it is code execution.",
+               "Load only signed, expected assemblies from trusted locations and verify signatures."),
+            _c(r"AssetBundle\.LoadFromFile\s*\(",
+               "Asset bundle loaded from disk path", "medium", "CWE-502",
+               "Serialized asset bundles are parsed from a path. A crafted bundle from a mod or download "
+               "reaches the deserializer with full trust.",
+               "Load bundles only from trusted sources and prefer memory-safe, schema-checked formats."),
+            _c(r"\bOS\.execute\s*\(",
+               "OS command executed from script", "medium", "CWE-78",
+               "GDScript runs an operating-system command. Any script or mod that reaches this line controls the machine.",
+               "Never pass user or mod input to OS.execute; allow-list exact commands if it is unavoidable."),
+            _c(r"(?i)\b(cheat|cheats|god_?mode|noclip|fly_?mode)\b[^\n]{0,30}[:=]\s*(true|1|enabled)",
+               "Cheat / debug capability enabled", "medium", "CWE-489",
+               "A cheat or debug flag is switched on in shipped code, giving any player who finds it "
+               "unlimited powers in your game and economy.",
+               "Compile cheat paths out of release builds and gate them behind server-side checks."),
+            _c(r"(?i)(setcurrency|setcoins|addcurrency|addcoins|setscore)\s*\([^\n]{0,60}(player|client|local|input|value\s*\))",
+               "Economy value set from the client", "high", "CWE-472",
+               "Balances, currency or scores are set from values the client supplies. A modified client "
+               "simply tells the truth it wants (free currency, fake leaderboards).",
+               "Compute and verify economy values on the server; treat client numbers as display only."),
+        ],
+    },
 }
 
 # ------------------------------------------------------------- file-level
@@ -1055,6 +1209,11 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)mass assignment|schema", "mass-assignment"),
     (r"(?i)parser|xml", "xxe"),
     (r"(?i)ai[- ]?(generated|written|code)|code quality|placeholder|unfinished|slop|boilerplate|demo code|generated code", "ai-slop"),
+    (r"(?i)llm|language model|prompt injection|model output|retrieval|rag pipeline", "llm-ai"),
+    (r"(?i)prototype pollution|__proto__|deep merge|constructor\.prototype", "prototype-pollution"),
+    (r"(?i)android|ios|iphone|webview|wkwebview|mobile app", "mobile"),
+    (r"(?i)electron|tauri|desktop|preload|ipcMain|nodeintegration", "desktop-apps"),
+    (r"(?i)unity|unreal|godot|game engine|asset bundle|mod dll", "game-engines"),
 ]
 
 _ALL_KEYS = list(CATEGORIES.keys())

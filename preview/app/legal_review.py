@@ -444,6 +444,215 @@ def review(root: str | Path | None) -> dict:
                              "No accounts or privacy page in this upload, so no retention statement is expected here."))
 
     # 14. security contact ---------------------------------------------------------
+    # 15b. documentation depth: the clauses users and regulators look for ----
+    privacy_page = page_file(("privacy",))
+    terms_page = page_file(("terms", "tos"))
+    privacy_text = texts.get(privacy_page, "") if privacy_page else ""
+    terms_text = texts.get(terms_page, "") if terms_page else ""
+
+    if privacy_page:
+        dated = re.search(r"(?i)(last (updated|revised)|effective (date|from)|updated on|version \d)[^\n]{0,60}?\d{4}", privacy_text)
+        if dated:
+            checks.append(_check("privacy-last-updated", "Privacy policy shows a last-updated date", "pass", "info",
+                                 f"The privacy policy at {privacy_page} carries a date/version marker.",
+                                 "", privacy_page))
+        else:
+            checks.append(_check("privacy-last-updated", "Privacy policy shows a last-updated date", "needs-review", "info",
+                                 "The privacy policy has no visible last-updated/effective date, so users cannot tell which version they agreed to.",
+                                 "Add a 'Last updated' date to the privacy policy and bump it whenever the policy changes.",
+                                 privacy_page))
+    elif has_accounts or has_ui:
+        checks.append(_check("privacy-last-updated", "Privacy policy shows a last-updated date", "needs-review", "info",
+                             "No privacy policy page was found, so its currency cannot be checked.",
+                             "Publish the privacy policy with a visible last-updated date."))
+    else:
+        checks.append(_check("privacy-last-updated", "Privacy policy shows a last-updated date", "not-applicable", "info",
+                             "No privacy policy or user-facing surface was found in this upload."))
+
+    sub_hit = _hit(r"(?i)(sub-?processors?|third[- ]party (services|providers|vendors)|data processors?|service providers? (we use|list))", texts)
+    if sub_hit:
+        checks.append(_check("subprocessors-listed", "Third-party processors/subprocessors are named", "pass", "info",
+                             f"Processor/subprocessor disclosure found at {_ev(sub_hit)}.", "", _ev(sub_hit)))
+    elif has_accounts or tracker_hit:
+        checks.append(_check("subprocessors-listed", "Third-party processors/subprocessors are named", "needs-review", "info",
+                             "Accounts or tracking are present but nowhere names the third-party services that process user data (hosting, analytics, email, payments).",
+                             "List your subprocessors in the privacy policy (name + purpose) and keep the list current."))
+    else:
+        checks.append(_check("subprocessors-listed", "Third-party processors/subprocessors are named", "not-applicable", "info",
+                             "No accounts or tracking were found, so no processor list is expected in this upload."))
+
+    if privacy_page:
+        named = re.search(r"(?i)(privacy@|data protection officer|\bDPO\b|grievance|privacy contact|contact[^\n]{0,40}privacy)", privacy_text)
+        if named:
+            checks.append(_check("privacy-contact-named", "A privacy/data contact is named", "pass", "info",
+                                 f"A privacy contact is named in {privacy_page}.", "", privacy_page))
+        else:
+            checks.append(_check("privacy-contact-named", "A privacy/data contact is named", "needs-review", "info",
+                                 "The privacy policy names no contact for data questions or rights requests.",
+                                 "Add a privacy contact (e.g. privacy@ address or a named DPO) to the privacy policy.",
+                                 privacy_page))
+    elif has_accounts:
+        checks.append(_check("privacy-contact-named", "A privacy/data contact is named", "needs-review", "info",
+                             "No privacy policy was found to name a data contact.",
+                             "Name a privacy contact in the privacy policy."))
+    else:
+        checks.append(_check("privacy-contact-named", "A privacy/data contact is named", "not-applicable", "info",
+                             "No privacy policy or accounts were found in this upload."))
+
+    dpa_hit = _hit(r"(?i)(data processing agreement|\bDPA\b|processor agreement|data processing addendum)", texts)
+    b2b_hit = _hit(r"(?i)(workspace|organisation|organization|team plan|enterprise plan|for businesses|business customers)", texts)
+    if dpa_hit:
+        checks.append(_check("dpa-available", "Data processing agreement mentioned (B2B)", "pass", "info",
+                             f"A DPA/data-processing agreement is mentioned at {_ev(dpa_hit)}.", "", _ev(dpa_hit)))
+    elif b2b_hit:
+        checks.append(_check("dpa-available", "Data processing agreement mentioned (B2B)", "needs-review", "info",
+                             "The product looks business-facing (workspaces/teams/organisations) but no DPA is mentioned anywhere.",
+                             "Offer a data processing agreement for business customers and link it where admins sign up."))
+    else:
+        checks.append(_check("dpa-available", "Data processing agreement mentioned (B2B)", "not-applicable", "info",
+                             "No business/workspace signals were found, so a DPA is not expected in this upload."))
+
+    dns_hit = _hit(r"(?i)(do not sell|opt out of (the )?sale|your privacy choices|sale or sharing of (my|your) (personal|personal information))", texts)
+    if dns_hit:
+        checks.append(_check("do-not-sell-link", "'Do not sell' / privacy choices route present", "pass", "info",
+                             f"A do-not-sell/privacy-choices route is present at {_ev(dns_hit)}.", "", _ev(dns_hit)))
+    elif tracker_hit:
+        checks.append(_check("do-not-sell-link", "'Do not sell' / privacy choices route present", "needs-review", "info",
+                             "Trackers are present but no 'do not sell or share' / privacy-choices route was found - several US state laws require one when personal data is sold or shared for advertising.",
+                             "Add a 'Your Privacy Choices' / 'Do Not Sell or Share' link that actually opts users out."))
+    else:
+        checks.append(_check("do-not-sell-link", "'Do not sell' / privacy choices route present", "not-applicable", "info",
+                             "No trackers were found, so a do-not-sell route is not expected in this upload."))
+
+    child_hit = _hit(r"(?i)(children'?s privacy|\bCOPPA\b|not directed at children|directed at children)", texts)
+    if child_hit:
+        checks.append(_check("children-privacy", "Children's privacy handled explicitly", "pass", "info",
+                             f"Children's privacy is addressed at {_ev(child_hit)}.", "", _ev(child_hit)))
+    elif has_accounts:
+        checks.append(_check("children-privacy", "Children's privacy handled explicitly", "needs-review", "info",
+                             "Accounts exist but nothing states whether children may use the service or how under-age users are handled.",
+                             "State the minimum age in the terms and delete accounts discovered to be under-age."))
+    else:
+        checks.append(_check("children-privacy", "Children's privacy handled explicitly", "not-applicable", "info",
+                             "No accounts were found, so a children's-privacy position is not expected in this upload."))
+
+    a11y_hit = _hit(r"(?i)(accessibility statement|accessibility policy|\bWCAG\b|section 508|conformance level)", texts)
+    if a11y_hit:
+        checks.append(_check("accessibility-statement", "Accessibility statement present", "pass", "info",
+                             f"An accessibility statement/conformance claim is present at {_ev(a11y_hit)}.", "", _ev(a11y_hit)))
+    elif has_ui:
+        checks.append(_check("accessibility-statement", "Accessibility statement present", "needs-review", "info",
+                             "A public interface exists but no accessibility statement was found; many jurisdictions require one for public services.",
+                             "Publish an accessibility statement (target standard, known limitations, feedback contact) and fix the gaps it admits."))
+    else:
+        checks.append(_check("accessibility-statement", "Accessibility statement present", "not-applicable", "info",
+                             "No user interface was found in this upload."))
+
+    pay_hit = _hit(_PAYMENTS, texts)
+    renew_hit = _hit(r"(?i)(auto-?renew|renews (automatically|until cancelled|until you cancel)|cancel[^\n]{0,40}(anytime|at any time|before)|recurring (charge|billing|payment))", texts)
+    if not pay_hit:
+        checks.append(_check("auto-renewal-disclosure", "Auto-renewal/charging disclosed before purchase", "not-applicable", "info",
+                             "No payment code was found, so no renewal disclosure is expected in this upload."))
+    elif renew_hit:
+        checks.append(_check("auto-renewal-disclosure", "Auto-renewal/charging disclosed before purchase", "pass", "info",
+                             f"Renewal/cancellation terms are mentioned at {_ev(renew_hit)}.", "", _ev(renew_hit)))
+    else:
+        checks.append(_check("auto-renewal-disclosure", "Auto-renewal/charging disclosed before purchase", "needs-review", "info",
+                             "Payments are wired up but nothing near them discloses auto-renewal or how to cancel - a common source of chargebacks and regulator complaints.",
+                             "Disclose renewal, price changes and cancellation next to the buy/subscribe button, and repeat them in the confirmation email."))
+
+    trial_hit = _hit(r"(?i)(free trial|trial period|start[^\n]{0,25}trial)", texts)
+    if not trial_hit:
+        checks.append(_check("trial-terms-disclosed", "Free-trial conversion terms disclosed", "not-applicable", "info",
+                             "No free trial was found in this upload."))
+    else:
+        conv_hit = _hit(r"(?i)(trial[^\n]{0,90}(converts|will be charged|card (is )?required|no charge|ends unless|expire)|after (the |your )?trial|converts to (a )?(paid|premium))", texts)
+        if conv_hit:
+            checks.append(_check("trial-terms-disclosed", "Free-trial conversion terms disclosed", "pass", "info",
+                                 f"Trial conversion terms are stated at {_ev(conv_hit)}.", "", _ev(conv_hit)))
+        else:
+            checks.append(_check("trial-terms-disclosed", "Free-trial conversion terms disclosed", "needs-review", "info",
+                                 "A free trial exists but nothing states whether it converts to a paid plan, needs a card, or simply ends.",
+                                 "State what happens when the trial ends - auto-convert, card charge, or expiry - next to the trial signup."))
+
+    if terms_page:
+        warr = re.search(r"(?i)(warrant|liability|as[- ]is|disclaim|\"as available\")", terms_text)
+        if warr:
+            checks.append(_check("warranty-liability-clause", "Warranty/liability position stated in terms", "pass", "info",
+                                 f"Warranty/liability language found in {terms_page}.", "", terms_page))
+        else:
+            checks.append(_check("warranty-liability-clause", "Warranty/liability position stated in terms", "needs-review", "info",
+                                 "The terms are silent on warranties and liability limits, leaving the default legal rules to fill the gap.",
+                                 "State the warranty position and liability limits in the terms (have counsel review the wording).",
+                                 terms_page))
+    elif has_accounts:
+        checks.append(_check("warranty-liability-clause", "Warranty/liability position stated in terms", "needs-review", "info",
+                             "No terms page was found to state a warranty/liability position.",
+                             "Publish terms that state the warranty and liability position."))
+    else:
+        checks.append(_check("warranty-liability-clause", "Warranty/liability position stated in terms", "not-applicable", "info",
+                             "No terms page or accounts were found in this upload."))
+
+    if terms_page:
+        gov = re.search(r"(?i)(governed by|governing law|jurisdiction|courts of)", terms_text)
+        if gov:
+            checks.append(_check("governing-law-stated", "Governing law / jurisdiction stated", "pass", "info",
+                                 f"Governing law/jurisdiction stated in {terms_page}.", "", terms_page))
+        else:
+            checks.append(_check("governing-law-stated", "Governing law / jurisdiction stated", "needs-review", "info",
+                                 "The terms name no governing law or jurisdiction - disputes then start with a which-court fight.",
+                                 "Add a governing-law and venue clause to the terms.",
+                                 terms_page))
+    elif has_accounts:
+        checks.append(_check("governing-law-stated", "Governing law / jurisdiction stated", "needs-review", "info",
+                             "No terms page states a governing law.",
+                             "Publish terms naming the governing law and jurisdiction."))
+    else:
+        checks.append(_check("governing-law-stated", "Governing law / jurisdiction stated", "not-applicable", "info",
+                             "No terms page or accounts were found in this upload."))
+
+    ugc_hit = _hit(r"(?i)(upload your|post (a|your) (comment|photo|video|review|message)|user[- ]generated content|community guidelines|share your (work|content|photos?))", texts)
+    if not ugc_hit:
+        checks.append(_check("ugc-content-terms", "User-content licence/moderation terms present", "not-applicable", "info",
+                             "No user-content features (posts/uploads/comments) were found in this upload."))
+    elif terms_page and re.search(r"(?i)(licen[cs]e|ownership|you retain|grant (us|a|the)|content you (post|upload|submit))", terms_text):
+        checks.append(_check("ugc-content-terms", "User-content licence/moderation terms present", "pass", "info",
+                             f"Content licence/ownership terms found in {terms_page}.", "", terms_page))
+    else:
+        checks.append(_check("ugc-content-terms", "User-content licence/moderation terms present", "needs-review", "info",
+                             "Users can publish content but the terms never say who owns it, what licence you get, or that you may moderate/remove it.",
+                             "Add a user-content clause: ownership stays with the user, the licence you need to host/display it, and your right to remove unlawful content."))
+
+    if terms_page:
+        term = re.search(r"(?i)(terminat|suspend)[^\n]{0,80}(account|access|service)", terms_text)
+        if term:
+            checks.append(_check("termination-terms", "Account termination/suspension terms stated", "pass", "info",
+                                 f"Termination/suspension terms found in {terms_page}.", "", terms_page))
+        else:
+            checks.append(_check("termination-terms", "Account termination/suspension terms stated", "needs-review", "info",
+                                 "The terms never say when you may suspend or terminate an account, or what happens to data afterwards.",
+                                 "State termination/suspension grounds and the data consequences in the terms.",
+                                 terms_page))
+    elif has_accounts:
+        checks.append(_check("termination-terms", "Account termination/suspension terms stated", "needs-review", "info",
+                             "No terms page states termination/suspension rights.",
+                             "Publish terms covering account termination and post-termination data handling."))
+    else:
+        checks.append(_check("termination-terms", "Account termination/suspension terms stated", "not-applicable", "info",
+                             "No terms page or accounts were found in this upload."))
+
+    breach_hit = _hit(r"(?i)(data breach|breach notification|notify[^\n]{0,50}(regulator|authority|supervisory|72 ?hours)|72 ?hours?.{0,40}breach)", texts)
+    if breach_hit:
+        checks.append(_check("breach-notification-stated", "Breach-notification commitment stated", "pass", "info",
+                             f"A breach-notification commitment is stated at {_ev(breach_hit)}.", "", _ev(breach_hit)))
+    elif has_accounts:
+        checks.append(_check("breach-notification-stated", "Breach-notification commitment stated", "needs-review", "info",
+                             "User accounts exist but nothing states how you will notify users/regulators after a data breach (often a 72-hour duty).",
+                             "State your breach-notification commitment and timeline in the privacy policy - and be able to meet it technically."))
+    else:
+        checks.append(_check("breach-notification-stated", "Breach-notification commitment stated", "not-applicable", "info",
+                             "No accounts were found, so no breach-notification statement is expected in this upload."))
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

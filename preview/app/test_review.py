@@ -142,7 +142,9 @@ def _count(rxs, text) -> int:
 def _perf_signals(rel, text, suffix, lines):
     out = []
     counts = {"loop-io": 0, "unbounded": 0, "sync-block": 0, "polling": 0,
-              "nested-loop": 0, "regex-bomb": 0, "whole-read": 0}
+              "nested-loop": 0, "regex-bomb": 0, "whole-read": 0,
+              "loop-serialize": 0, "loop-regex-compile": 0, "loop-concat": 0,
+              "busy-wait": 0}
 
     def add(stype, sev, title, detail, fix, idx, cost, cap):
         counts[stype] += 1
@@ -168,6 +170,31 @@ def _perf_signals(rel, text, suffix, lines):
                     "Nested iteration grows quadratically - fine for 10 items, a hang waiting for 10,000. Worth a second look.",
                     "If the inner loop searches the same collection, build a lookup dict/set first.",
                     i, 5, 1)
+            if not _is_test_rel(rel):
+                ser_rx = re.compile(r"\bJSON\.(?:parse|stringify)\s*\(|\bjson\.(?:loads|dumps)\s*\(")
+                if any(ser_rx.search(w) for w in window):
+                    _hi = next(j for j in range(i + 1, min(i + 5, len(lines))) if ser_rx.search(lines[j]))
+                    add("loop-serialize", "low",
+                        "JSON serialisation inside a loop",
+                        "Parsing/stringifying every item re-does the same CPU work per row; batch it or parse once outside the loop.",
+                        "Move JSON.parse/stringify outside the loop, or process the whole batch in one call.",
+                        _hi, 5, 2)
+                re_rx = re.compile(r"new\s+RegExp\s*\(|\bre\.compile\s*\(")
+                if any(re_rx.search(w) for w in window):
+                    _hj = next(j for j in range(i + 1, min(i + 5, len(lines))) if re_rx.search(lines[j]))
+                    add("loop-regex-compile", "low",
+                        "Regex compiled inside a loop",
+                        "Compiling the same pattern on every iteration burns CPU and can dominate hot paths.",
+                        "Compile the pattern once, outside the loop.",
+                        _hj, 6, 2)
+                cat_rx = re.compile(r"\b[A-Za-z_$][\w$]*?(?i:str|text|html|out|acc|result|buffer|content|markup|body)[\w$]*\s*\+=")
+                if any(cat_rx.search(w) for w in window):
+                    _hk = next(j for j in range(i + 1, min(i + 5, len(lines))) if cat_rx.search(lines[j]))
+                    add("loop-concat", "info",
+                        "String building by repeated concatenation in a loop",
+                        "Repeated += on strings copies the accumulated text each time - quadratic behaviour on long outputs.",
+                        "Collect parts in a list and join once, or use a template/builder.",
+                        _hk, 3, 2)
         for rx, title in _UNBOUNDED_RX:
             if rx.search(line) and "LIMIT" not in line.upper() and "limit" not in line:
                 add("unbounded", "low", title,
@@ -194,6 +221,20 @@ def _perf_signals(rel, text, suffix, lines):
                 "Fixed-interval polling hammers the server and drains batteries/clients even when nothing changes.",
                 "Prefer push (websockets/SSE), or poll with backoff and jitter only when the tab/view is active.",
                 i, 5, 2)
+        if re.search(r"\bwhile\s*\(\s*(?:true|1)\s*\)", stripped) or re.match(r"while\s+(?:True|1)\s*:\s*$", stripped):
+            _body = [w.strip() for w in lines[i + 1:i + 4] if w.strip()]
+            _busy = not _body or _body[0] in ("pass", "continue") or not any(
+                re.search(r"\b(?:sleep|await|fetch|query|execute|read|write|send|recv|poll|select)\b", w) for w in _body)
+            if _busy and not _is_test_rel(rel):
+                add("busy-wait", "low", "Busy-wait loop with no sleep or I/O",
+                    "A while(true) with nothing to wait on spins a CPU core at 100% doing nothing.",
+                    "Block on an event/queue/timer with backoff instead of spinning.",
+                    i, 8, 1)
+        if suffix in _JS_EXTS and re.search(r"\.(?:arrayBuffer|blob)\s*\(", line):
+            add("whole-read", "low", "Whole response buffered into memory",
+                "arrayBuffer()/blob() loads the entire response before you touch any of it; large payloads blow up memory.",
+                "Stream the response body and process it in chunks.",
+                i, 6, 2)
         for rx in _REGEX_BOMB_RX:
             if rx.search(line):
                 add("regex-bomb", "low", "Regex with nested quantifiers",
@@ -215,13 +256,19 @@ def _health(root: Path, names: set[str], has_manifest: bool, code_files: int, la
             present.append(label)
         else:
             missing.append((label, points))
-    item(bool(names & _LOCKFILES), "lockfile (reproducible installs)", 25)
+    item(bool(names & _LOCKFILES), "lockfile (reproducible installs)", 20)
     item(any(".github/workflows" in n or n in {".gitlab-ci.yml", "jenkinsfile",
                                                 "azure-pipelines.yml", ".circleci/config.yml"} for n in names),
-         "CI pipeline configuration", 25)
-    item(any(n.startswith("readme") for n in names), "README with setup/run instructions", 20)
-    item(bool(names & _ENV_EXAMPLES), ".env.example documenting required variables", 15)
-    item(".gitignore" in names, ".gitignore keeping secrets/junk out of the repo", 15)
+         "CI pipeline configuration", 20)
+    item(any(n.startswith("readme") for n in names), "README with setup/run instructions", 15)
+    item(bool(names & _ENV_EXAMPLES), ".env.example documenting required variables", 10)
+    item(".gitignore" in names, ".gitignore keeping secrets/junk out of the repo", 10)
+    item(any(n in {".github/dependabot.yml", "dependabot.yml", ".dependabot/config.yml", ".github/renovate.json", "renovate.json", ".pre-commit-config.yaml"} for n in names),
+         "update automation (Dependabot/Renovate/pre-commit)", 10)
+    item(any(n.startswith(("changelog", "changes", "history", "contributing")) for n in names),
+         "CHANGELOG or CONTRIBUTING notes", 10)
+    item(any(n == "dockerfile" or n.startswith("dockerfile.") or n in {".nvmrc", ".python-version", ".tool-versions"} for n in names),
+         "pinned runtime (Dockerfile/.nvmrc/.python-version)", 5)
     signals = []
     if has_manifest and not (names & _LOCKFILES):
         signals.append(_sig("missing-lockfile", "low",
@@ -234,6 +281,12 @@ def _health(root: Path, names: set[str], has_manifest: bool, code_files: int, la
                             "No CI configuration found",
                             "Nothing automatically builds or tests this project on change, so breakage is found by users first.",
                             "Add a small CI workflow that installs from the lockfile and runs the test suite.",
+                            largest_rel, 1, "", 0))
+    if has_manifest and not any(n in {".github/dependabot.yml", "dependabot.yml", ".dependabot/config.yml", ".github/renovate.json", "renovate.json", ".pre-commit-config.yaml"} for n in names):
+        signals.append(_sig("missing-update-automation", "info",
+                            "No dependency-update automation found",
+                            "Without Dependabot/Renovate or a pre-commit hook, dependency bumps and basic hygiene checks rely on someone remembering.",
+                            "Add Dependabot/Renovate for dependency PRs and a small pre-commit config for formatting/lint/secrets.",
                             largest_rel, 1, "", 0))
     return min(100, score), present, signals
 
@@ -252,6 +305,7 @@ def review(root: str | Path | None) -> dict:
     test_files = 0
     total_lines = 0
     cases = asserts = skipped = trivial = 0
+    sleeps = networks = snapshots = body_mentions = 0
     perf_signals: list[dict] = []
     largest_rel, largest_lines, largest_first = "", 0, ""
     _files, names = _collect(root)
@@ -277,6 +331,10 @@ def review(root: str | Path | None) -> dict:
             asserts += _count(_ASSERT_RX, text)
             skipped += len(_SKIP_RX.findall(text))
             trivial += len(_TRIVIAL_RX.findall(text))
+            sleeps += len(re.findall(r"\btime\.sleep\s*\(|\bsleep\s*\(\s*\d|\bsetTimeout\s*\(", text))
+            networks += len(re.findall(r"\brequests\.(?:get|post|put|delete|request)\s*\(|\bfetch\s*\(|\baxios\.|\burlopen\s*\(", text))
+            snapshots += len(re.findall(r"toMatch(?:Inline)?Snapshot|assertMatchSnapshot|matchSnapshot", text))
+            body_mentions += len(re.findall(r"\.body\b|response\.json|\.json\(\)|textContent", text))
         else:
             code_files += 1
             perf_signals.extend(_perf_signals(rel, text, suffix, lines))
@@ -326,12 +384,39 @@ def review(root: str | Path | None) -> dict:
                                 "Replace placeholder assertions with checks of real behaviour.",
                                 largest_rel, 1, "", 0))
 
+        if sleeps >= 2:
+            signals.append(_sig("sleep-in-tests", "low",
+                                f"{sleeps} sleep/wait call(s) inside tests",
+                                "Tests that sleep are slow and flaky - they wait fixed times instead of waiting for a condition, then fail randomly under load.",
+                                "Poll for the expected condition with a timeout, or use fake timers/clocks.",
+                                largest_rel, 1, "", 0))
+        if networks >= 2:
+            signals.append(_sig("network-in-tests", "low",
+                                f"{networks} real-network call(s) inside tests",
+                                "Tests calling live URLs depend on the network and third parties; they flake in CI and teach nothing about your own logic.",
+                                "Mock the transport layer; reserve live calls for a tiny smoke suite.",
+                                largest_rel, 1, "", 0))
+        if cases >= 4 and snapshots >= max(2, int(cases * 0.6)):
+            signals.append(_sig("snapshot-heavy-tests", "low",
+                                "Most assertions are snapshots",
+                                "Snapshot tests mostly record whatever the code did today - they catch accidents, not wrong behaviour, and invite blind --update fixes.",
+                                "Replace key snapshots with explicit assertions on the values that matter.",
+                                largest_rel, 1, "", 0))
+        if cases >= 3 and asserts > 0 and body_mentions == 0:
+            signals.append(_sig("status-only-assertions", "info",
+                                "Tests never assert on response bodies/values",
+                                "Assertions only check that things ran (status/truthiness) without verifying returned data - whole classes of bugs sail through green.",
+                                "Assert on payloads and side effects, not just status codes.",
+                                largest_rel, 1, "", 0))
+
     # ---- performance subscore ----
     if code_files == 0:
         perf_score = None
     else:
         caps = {"loop-io": 36, "unbounded": 24, "sync-block": 20, "polling": 10,
-                "nested-loop": 10, "regex-bomb": 8, "whole-read": 12}
+                "nested-loop": 10, "regex-bomb": 8, "whole-read": 12,
+                "loop-serialize": 10, "loop-regex-compile": 12, "loop-concat": 6,
+                "busy-wait": 8}
         spent: dict[str, int] = {}
         for s in perf_signals:
             spent[s["type"]] = min(caps.get(s["type"], 0), spent.get(s["type"], 0) + s["cost"])

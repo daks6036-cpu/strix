@@ -499,3 +499,112 @@ count-up).
   hand-computed means. Screenshots: `.shots/live5-dashboard.png`,
   `.shots/live5-report.png` — meter bars visible at their animated widths,
   no console errors.
+
+---
+
+## Addendum 5 — Scale-up: 179 rules, 36 lenses, 591-agent swarm, offline local model, key-free downloads (2026-12-25)
+
+### Coverage expansion (each addition fixture-proven to fire, clean fixtures stay silent)
+- **Cybersecurity rules 144 → 179** (`local_engine.RULES`): DOM sinks,
+  prototype pollution, cloud-metadata endpoints, `ws://`, GraphQL
+  introspection, tokens in query strings, SQL f-string/printf/format +
+  ORDER-BY input, XXE, unsafe `yaml.load`, `marshal.loads`, zip/tar slip,
+  debug routes, Swagger exposure, stack traces in responses,
+  X-Forwarded-Host trust, `postMessage` sinks, server-side open redirects,
+  `SameSite=None`, timing-unsafe compares, auth-bypass flags, account
+  enumeration, weak password policy, missing auth rate-limit, insecure gRPC,
+  method override, CORS null-origin, DOM clobbering.
+- **Legal checks 18 → 32** (`legal_review`): privacy last-updated date,
+  named subprocessors, named privacy contact, DPA availability,
+  do-not-sell route, children's privacy, accessibility statement,
+  auto-renewal and trial disclosure, warranty/liability clause,
+  governing law, UGC licence terms, termination terms, breach-notification
+  commitment.
+- **AI-slop signals +10** (`slop_review`): hardcoded-success stubs,
+  example-endpoint URLs in product code, coming-soon pages, simulated-async
+  placeholders, AI-disclaimer phrases, dead functions (export-aware,
+  framework-handler-aware), duplicate function names, stub floods,
+  generic-name floods, comment-only files. Clean fixture still scores 0.
+- **Test review deepened** (`test_review`): loop-serialise, loop-regex-compile
+  and loop-concat performance detectors, busy-wait detection, whole-file
+  JS reads; sleep/network/snapshot-heavy/status-only-assertion test-quality
+  signals; 100-point health rubric (lockfile, CI, README, `.env.example`,
+  `.gitignore`, update automation, changelog, pinned runtime).
+- **Vulnerability lenses 31 → 36 categories** (`vuln_lenses`): new `llm-ai`,
+  `prototype-pollution`, `mobile`, `desktop-apps` and `game-engines`
+  categories with line-pattern checks, plus lens-keyword mappings so the
+  matching specialists are routed real work. All five new categories were
+  fixture-fired (OpenAI/Anthropic keys, model-output exec, deep-merge
+  pollution, Android WebView bridges, Electron `nodeIntegration`,
+  Unity `Assembly.LoadFromFile`, Godot `OS.execute`, cheat flags).
+
+### Offline local source model (`local_model.py`, NEW)
+A statistical layer that needs no API key, no network and no weights:
+taint spread (request source → assignment/destructure → dangerous sink
+within 15 lines), high-entropy string literals (Shannon entropy over
+character classes, UUID/hex/URL excluded), and duplicated 5-line normalised
+blocks across files. Wired into the Static Analysis agent (findings are
+recorded with `_source: local-model`; security-dimension signals count on
+the Security meter, slop-dimension ones under AI slop) and exposed in the
+report JSON (`local_model` section) and `/api/stats` (`local_model: true`).
+Validated on fixtures: taint + entropy + duplication fire on seeded code
+and stay silent on clean code.
+
+### Swarm scale-up: 478 → 591 agents, 487 → 584 subagents
+Two specialist waves added as real roster entries with keyword-rich lenses
+(Android, iOS, Electron/Tauri, Unity, Unreal/Godot, WebSockets, GraphQL,
+payments/fintech, cloud/IaC, supply-chain/CI, AI/LLM apps, frontend
+frameworks, native/memory safety — 97 techniques × agent + matched
+subagent), plus a 16-agent top-up for the thinnest categories (ai-slop,
+nosql, template-injection, csrf, jwt). Every agent classifies into ≥1 lens
+category and the planner rotates tasks per category, so specialists
+genuinely share keyless deep-analysis work. Verified live: 591 agents
+registered, 198 tasks done, 0 errors, 28 findings on the big fixture.
+
+### Worker-launch path bug found and fixed (live test)
+The big-project live run exposed a real defect: swarm workers are launched
+with `cwd=ROOT` (repo root) while a *relative* `SMARTOAI_DATA_DIR=data`
+resolved against that cwd, so the worker opened a fresh empty DB
+(`no such table: swarm_runs`) and never found the source tree; autopilot
+reported "worker stopped at once". Fixed in `_launch_swarm` by pinning an
+absolute data dir and absolute `--source` path in the worker env/argv, and
+in `swarm_engine.main()` by calling `store.init()` before any early-exit
+state write. The stray wrong-cwd `data/` directory was removed.
+
+### Key-free downloads, completed
+With **no AI provider configured** on the account, all of these return
+HTTP 200: `/api/swarm/report.md`, `/api/swarm/fix-prompt` (now a full
+five-meter work order — meters, legal issues, AI-slop cleanup, test &
+performance items, then security findings ordered critical-first, built
+only from the real report), `/api/swarm/sarif` (28 results on the big
+fixture), `/api/swarm/patches.diff`. `/api/chats/<id>/{report.md,FIXES.md,
+fixes.diff}` remain run-artifact downloads and honestly 404 when no
+connector run exists.
+
+### UI: two new themes + motion
+Solar (warm paper, burnt-orange primary, deep-teal secondary) and
+Ultraviolet (violet-black, lavender primary) bring the theme count to 11,
+each with the full token set. Cards lift 2px on hover via the independent
+`translate` property (composes with the rise-in animation), and the quality
+meters card gained an accent line that glides across on a 5s loop.
+`VIBE_CODER_PROMPT.md` (repo root) is the user-facing master prompt:
+security/legal/slop/test focus lists plus UI, colour-theme and animation
+guidance for handing to a vibe-coder.
+
+### Evidence (executed this run)
+- Full suite: **243 executed, 243 passed, 0 failed** (browser tests
+  included, zero console errors). Two fixtures were enriched — not
+  assertions weakened — after verifying each new deduction was legitimate:
+  the clean-app legal fixture now carries a dated privacy policy, named
+  subprocessors/contact, children's & breach text, governing-law/warranty/
+  termination clauses, cookie & accessibility pages and a LICENSE; the
+  well-tested fixture gained Dependabot config, a changelog and `.nvmrc`,
+  taking health 75 → 100 under the richer rubric.
+- Live big-project run: a 20-file mixed Node/Python shopstack through the
+  real pipeline scored security 0 · legal 48 · AI slop 24 · test 45 ·
+  overall 34 (76 findings incl. 3 local-model, 8 ai-slop, 5 legal,
+  10 test-performance; 6 critical / 24 high). The keyless swarm then
+  completed 198 tasks with 0 errors, and all four swarm downloads returned
+  200 with no AI key configured. Live data cleaned afterwards.
+  Screenshots: `.shots/big-dashboard.png`, `.shots/big-report.png`,
+  `.shots/big-solar.png`, `.shots/big-ultraviolet.png`.

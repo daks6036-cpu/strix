@@ -22,7 +22,7 @@ The eleven agents:
 11. Report Generation         builds the structured report from verified results
 
 The detection tools are the existing engines of this app: the static rule set in
-``local_engine`` and the 30-category lens engine in ``vuln_lenses``. The
+``local_engine`` and the 36-category lens engine in ``vuln_lenses``. The
 agents partition that work by domain, so every category has exactly one owner
 and every finding is attributed to the agent that actually produced it.
 """
@@ -84,7 +84,7 @@ AGENTS: list[dict] = [
         "role": "Runs the static rule engine, the core code lenses and the AI-slop review over every text file in scope.",
         "input": "Text files from the source tree.",
         "output": "Findings with file, line, matched snippet and rule or lens attribution.",
-        "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories", "slop_review (AI-generated-code signals)"],
+        "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories", "slop_review (AI-generated-code signals)", "local_model (offline statistical source model, no API key)"],
         "runs_when": "At least one text file is in scope.",
         "done_when": "Every text file was scanned by the rule set and the core lenses, or the finding cap stopped the pass and that is noted in the log.",
         "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging", "ai-slop"],
@@ -977,11 +977,37 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                              f"({slop_out.get('points')} weighted signal point(s) over "
                              f"{slop_out.get('lines')} lines in {slop_out.get('files_examined')} file(s)); "
                              f"{len(slop_items)} signal finding(s) recorded.")
-                    items = rule_items + lens_items + slop_items
+                    import local_model  # noqa: PLC0415
+                    lm_out = local_model.review(root)
+                    lm_items = []
+                    for s in (lm_out.get("findings") or []):
+                        _dim = s.get("dimension") or "security"
+                        lm_items.append({
+                            "title": s.get("title") or "Local model signal",
+                            "severity": s.get("severity") or "low",
+                            "description": s.get("detail") or "",
+                            "remediation": s.get("remediation") or "",
+                            "cwe": "",
+                            "category": "ai-slop" if _dim == "slop" else "local-model",
+                            "_source": "local-model",
+                            "confidence": "high" if _dim == "security" else "medium",
+                            "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
+                            "analysis": f"Local source model signal `{s.get('type')}` (offline, no API key).",
+                            "code_locations": [{"file": s.get("file") or "",
+                                                "start_line": int(s.get("line") or 1),
+                                                "snippet": s.get("snippet") or ""}],
+                        })
+                    if lm_items:
+                        ctx.line(f"Local source model (offline, no API key): {len(lm_items)} signal(s) "
+                                 f"over {lm_out.get('files_examined')} file(s) - "
+                                 f"{lm_out.get('by_feature')}. Signals recorded as findings.")
+                    items = rule_items + lens_items + slop_items + lm_items
                     stats = {**rule_stats, **lens_stats,
                              "slop_score": slop_out.get("score"),
                              "slop_points": slop_out.get("points"),
-                             "slop_signals": len(slop_items)}
+                             "slop_signals": len(slop_items),
+                             "local_model_findings": len(lm_items),
+                             "local_model_by_feature": lm_out.get("by_feature") or {}}
                 elif agent_id == "dependency-analysis":
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
                     manifest_items = _manifest_findings(root)

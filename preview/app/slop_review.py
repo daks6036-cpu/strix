@@ -87,6 +87,31 @@ _TEXT_SIGNALS = [
      "Empty error handler swallows failures",
      "An empty catch hides every failure it covers - the classic generated-code shortcut that turns bugs into mysteries.",
      "Handle the error: log it with context, fall back visibly, or rethrow."),
+    (r"(?i)(?:res\.(?:json|send)|return\s|respond\w*\s*\()\s*\{[^;\n]{0,90}\b(?:success|ok)\s*:\s*true\b",
+     "hardcoded-success-stub", 4, 2, "low",
+     "Hardcoded success response looks like a stub endpoint",
+     "Returning a fixed { success: true } without doing the work is a common generated placeholder - fine for a health check, a bug everywhere else.",
+     "Implement the endpoint, or delete it until it is real."),
+    (r"(?i)api\.example\.com|your[-_]?api[-_]?(?:url|endpoint|host)|https?://localhost:\d+",
+     "example-endpoint-url", 3, 3, "low",
+     "Example/localhost endpoint baked into shipped code",
+     "Placeholder or developer-machine URLs in product code point users at infrastructure that does not exist (or worse, at the developer's laptop).",
+     "Load endpoint URLs from configuration/environment; ship only production defaults."),
+    (r"(?i)\bcoming soon\b|\bunder construction\b|\blaunching soon\b",
+     "coming-soon-page", 4, 2, "low",
+     "'Coming soon' placeholder shipped to users",
+     "Placeholder pages are generated filler that never got replaced with the real content.",
+     "Ship the real page, or remove the placeholder route."),
+    (r"(?i)(?:setTimeout|setInterval)\s*\([^;\n]{0,90}\b(?:simulate|simulated|fake|pretend)\b|\b(?:simulate|simulated|fake|pretend)\b[^;\n]{0,60}(?:delay|loading|request|response|latency)",
+     "simulated-async", 4, 2, "low",
+     "Simulated delays/fake async behaviour in shipped code",
+     "Timers standing in for real work make the product feel broken exactly where it should be instant (or honest).",
+     "Do the real work asynchronously, or show an honest loading state tied to actual progress."),
+    (r"(?i)i'?m just an ai|as a language model|i cannot (?:assist|comply|fulfill|help with)|i'?m unable to (?:provide|assist|help|comply)",
+     "ai-disclaimer-phrase", 8, 2, "medium",
+     "AI disclaimer/refusal text left in the product",
+     "Assistant refusal or identity text inside the product tells users the copy was pasted from a chat and never edited.",
+     "Rewrite the text for your users; keep assistant artefacts out of shipped copy."),
 ]
 
 _TODO = re.compile(r"\b(?:TODO|FIXME|XXX)\b")
@@ -175,7 +200,7 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
         return text.count("\n", 0, m.start()) + 1 if m else 1
 
     for pattern, stype, per, cap, sev, title, detail, fix in _TEXT_SIGNALS:
-        if stype == "example-identity" and test_path:
+        if stype in {"example-identity", "example-endpoint-url"} and test_path:
             continue
         hits = len(re.findall(pattern, text))
         if hits:
@@ -245,6 +270,83 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                          f"{len(dup_lines)} long line(s) copy-pasted 4+ times in one file",
                          "Repeated copy-pasted blocks are a strong sign of generated filler; each copy is another place for bugs to hide.",
                          "Extract the repeated logic into one function and call it.", lines=lines))
+
+    # ---- structural leftovers: dead, duplicated and stub functions -------
+    defined: list[str] = []
+    for _m in re.finditer(r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\(", text):
+        defined.append(_m.group(1))
+    for _m in re.finditer(r"(?m)^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(", text):
+        defined.append(_m.group(1))
+    for _m in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>", text):
+        defined.append(_m.group(1))
+    if defined:
+        exported_names: set[str] = set()
+        for _m in re.finditer(r"module\.exports\s*=\s*\{([^}]*)\}", text, re.S):
+            exported_names.update(re.findall(r"[A-Za-z_$][\w$]*", _m.group(1)))
+        exported_names.update(re.findall(r"\bexports\.([A-Za-z_$][\w$]*)", text))
+        exported_names.update(re.findall(r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)", text))
+        for _m in re.finditer(r"\bexport\s*\{([^}]*)\}", text, re.S):
+            exported_names.update(re.findall(r"[A-Za-z_$][\w$]*", _m.group(1)))
+        _all_m = re.search(r"__all__\s*=\s*\[([^\]]*)\]", text, re.S)
+        if _all_m:
+            exported_names.update(re.findall(r"['\"]([A-Za-z_]\w*)['\"]", _all_m.group(1)))
+        dead = []
+        for _name in set(defined):
+            if _name in exported_names:
+                continue
+            if len(re.findall(r"\b" + re.escape(_name) + r"\b", text)) <= 1:
+                dead.append(_name)
+        if suffix == ".py":
+            # Decorator-registered handlers (FastAPI/Flask routes, CLI
+            # commands) are entry points: the framework calls them, so a
+            # single textual use is normal, not dead. Framework modules
+            # (views/routes/handlers) are wired cross-file, same story.
+            _decorated = set(re.findall(r"(?m)^(?:\s*@[^\n]*\n\s*)+(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(", text))
+            dead = [n for n in dead if n not in _decorated]
+            if Path(rel).name.lower() in {"views.py", "routes.py", "handlers.py", "controllers.py", "urls.py", "endpoints.py"}:
+                dead = []
+        if len(dead) >= 2:
+            sigs.append(_sig("dead-function-defs", 4, rel, 1, "low",
+                             f"{len(dead)} function(s) defined but never called in this file",
+                             "Dead functions are generated scaffolding: written, never wired in, and quietly rotting - they still have to be reviewed and maintained.",
+                             "Call them or delete them.", lines=lines))
+        _dup_names = [n for n, c in Counter(defined).items() if c >= 2]
+        if _dup_names:
+            _nm = _dup_names[0]
+            sigs.append(_sig("duplicate-function-names", 4, rel,
+                             first_line(re.compile(r"\bfunction\s+" + re.escape(_nm) + r"\b|\bdef\s+" + re.escape(_nm) + r"\b|(?:const|let|var)\s+" + re.escape(_nm) + r"\b")),
+                             "low",
+                             f"Function `{_nm}` is defined more than once in this file",
+                             "Redefined functions mean one definition silently wins; the others are dead weight that misleads the next reader.",
+                             "Remove the duplicate definition and keep a single implementation.", lines=lines))
+
+    stub_bodies = re.findall(r"\bfunction\s*[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{\s*return\s+(?:null|undefined|\[\]|\{\}|true|false|0)\s*;?\s*\}", text)
+    stub_bodies += re.findall(r"(?m)^\s*(?:async\s+)?def\s+[A-Za-z_]\w*\s*\([^)]*\)\s*:\s*\n\s+return\s+(?:None|undefined|\[\]|\{\}|True|False|0)\s*$", text)
+    if len(stub_bodies) >= 3:
+        sigs.append(_sig("stub-function-flood", 5, rel, 1, "low",
+                         f"{len(stub_bodies)} stub function(s) that only return a constant",
+                         "A file full of functions returning fixed values is a generated skeleton wearing a finished costume.",
+                         "Implement the functions, or delete the stubs until the features are real.", lines=lines))
+
+    generic_hits = len(re.findall(r"\b(?:temp|foo|bar|tmp)\b", text))
+    if generic_hits >= 6 and len(lines) >= 20:
+        sigs.append(_sig("generic-name-flood", 3, rel, 1, "low",
+                         "Placeholder-style variable names (temp/foo/bar/tmp) used throughout",
+                         "Throwaway names everywhere are a tell of code that was generated once and never actually read afterwards.",
+                         "Rename variables to say what they hold; future readers (and debuggers) will thank you.", lines=lines))
+
+    code_lines = [ln for ln in lines
+                  if ln.strip() and not ln.lstrip().startswith(("//", "#", "/*", "*", "<!--"))]
+    if len(nonempty) >= 3 and not code_lines:
+        sigs.append(_sig("comment-only-file", 4, rel, 1, "low",
+                         "File contains comments but no code at all",
+                         "A file with only comments is an idea that never became code - or the outline of code nobody wrote.",
+                         "Write the code or delete the file.", lines=lines))
+    elif 0 < len(nonempty) <= 2:
+        sigs.append(_sig("near-empty-file", 2, rel, 1, "info",
+                         "Near-empty source file (1-2 lines)",
+                         "One-line source files are usually leftover scaffolding from generation or experimentation.",
+                         "Fold the content into a real module or delete the file.", lines=lines))
 
     return sigs
 

@@ -33,6 +33,8 @@ const THEMES = [
   { id: "grove",    name: "Grove",            paper: "#edf1e8", ink: "#1e6b43" },
   { id: "ember",    name: "Ember",            paper: "#f6efe6", ink: "#b4430f" },
   { id: "midnight", name: "Midnight",         paper: "#0e141d", ink: "#7dd3fc" },
+  { id: "solar", name: "Solar",           paper: "#fbf4e6", ink: "#b45309" },
+  { id: "ultraviolet", name: "Ultraviolet",   paper: "#0d0a1a", ink: "#a78bfa" },
 ];
 const THEME_KEY = "smartoai.theme";
 
@@ -516,7 +518,7 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 144} rules`],
+    ["Rule engine", true, `${S.counts.rules || 179} rules`],
     ["Lens engine", true, `${S.counts.lenses || 31} categories`],
     [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
     ["Verification", true, "evidence re-check"],
@@ -982,7 +984,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 31} detection lenses and ${counts.rules || 144} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 36} detection lenses and ${counts.rules || 179} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });

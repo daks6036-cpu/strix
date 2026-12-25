@@ -330,6 +330,15 @@ def _slop_review_for(chat_id: str, chat: dict) -> dict:
                 "score": None, "signals": []}
 
 
+def _local_model_for(chat_id: str, chat: dict) -> dict:
+    """Offline statistical model review of the chat's current source tree."""
+    try:
+        import local_model  # noqa: PLC0415
+        return local_model.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "findings": [], "by_feature": {}}
+
+
 def _test_review_for(chat_id: str, chat: dict) -> dict:
     """Deterministic test & performance review of the chat's current source."""
     try:
@@ -353,6 +362,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     legal = _legal_review_for(chat_id, chat)
     slop = _slop_review_for(chat_id, chat)
     testrev = _test_review_for(chat_id, chat)
+    localm = _local_model_for(chat_id, chat)
     sev = _severity_counts(visible)
     states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}
@@ -480,6 +490,12 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"for placeholder text, unwritten implementations, mock data, dead imports, "
             f"empty error handlers and similar generated-code tells. Score "
             f"{slop.get('score')}/100 (higher = more slop), computed from these files only.")
+    if localm.get("available"):
+        methodology_steps.append(
+            f"Local source model (offline statistical layer, no API key) over "
+            f"{localm.get('files_examined', 0)} file(s): {len(localm.get('findings') or [])} signal(s) "
+            f"- taint spread from request input to dangerous sinks, high-entropy string literals "
+            f"and duplicated code blocks. Signals are recorded as findings, never as proof on their own.")
     if testrev.get("available"):
         _subs = testrev.get("subscores") or {}
         methodology_steps.append(
@@ -571,6 +587,10 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         "meters": meters_dict,
         "ai_slop": {"score": slop.get("score"), "points": slop.get("points"),
                     "files_examined": slop.get("files_examined"), "lines": slop.get("lines")},
+        "local_model": {"available": localm.get("available"), "model": localm.get("model") or "local-source-model (offline, no API key)",
+                          "files_examined": localm.get("files_examined"),
+                          "findings": localm.get("findings") or [],
+                          "by_feature": localm.get("by_feature") or {}},
         "test_review": {"score": testrev.get("score"), "subscores": testrev.get("subscores"),
                         "test_cases": testrev.get("test_cases"),
                         "test_files": testrev.get("test_files"),

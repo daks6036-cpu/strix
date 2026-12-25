@@ -370,7 +370,7 @@ def run_all() -> None:
     check("health endpoint ok", status == 200 and isinstance(health, dict), str(health)[:80])
     status, stats = anon.get("/api/stats")
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 31 and stats.get("rules") == 144,
+          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 36 and stats.get("rules") == 179 and stats.get("local_model") is True and int(stats.get("swarm_agents") or 0) >= 591 and int(stats.get("swarm_subagents") or 0) >= 584,
           str(stats))
     status, agents = anon.get("/api/agents")
     check("agent roster has exactly eleven real agents",
@@ -877,12 +877,23 @@ def run_all() -> None:
         "src/Footer.jsx": (
             "export default function Footer() {\n  return (<footer>\n"
             "    <a href=\"/privacy\">Privacy Policy</a> <a href=\"/terms\">Terms</a>\n"
+            "    <a href=\"/cookies\">Cookie Policy</a> <a href=\"/accessibility\">Accessibility statement</a>\n"
             "    <a href=\"/contact\">Contact</a> <a href=\"mailto:support@mycompany.com\">support@mycompany.com</a>\n"
             "  </footer>);\n}\n"
         ),
-        "pages/privacy.md": "# Privacy Policy\nWe retain account data for 90 days, then it is auto-deleted. "
-                            "Security contact: security@mycompany.com\n",
-        "pages/terms.md": "# Terms of Service\nYou must be at least 18 years old, or have parental consent.\n",
+        "pages/privacy.md": "# Privacy Policy\nLast updated: 2026-01-15\n"
+                            "We retain account data for 90 days, then it is auto-deleted. "
+                            "Security contact: security@mycompany.com\n"
+                            "Privacy contact: privacy@mycompany.com\n"
+                            "Our subprocessors and service providers (hosting, email delivery) process data on our instructions.\n"
+                            "Our service is not directed at children under 16, and we delete accounts found to be under-age.\n"
+                            "If we confirm a personal data breach, we will notify affected users within 72 hours.\n",
+        "pages/terms.md": "# Terms of Service\nYou must be at least 18 years old, or have parental consent.\n"
+                          "These terms are governed by the laws of India, and the courts of New Delhi have exclusive jurisdiction.\n"
+                          "The service is provided as is, without warranty. Our liability is limited to the amount you paid in the last 12 months.\n"
+                          "We may suspend or terminate accounts that misuse the service or breach these terms.\n",
+        "pages/cookies.md": "# Cookie Policy\nWe set a session cookie (sid) strictly required to sign you in.\n",
+        "LICENSE": "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n",
     }
     status, res = carol.upload(b_id, "clean.zip", make_zip(clean_files))
     check("clean fixture uploaded", status == 200 and bool(b_id), f"{status} {str(res)[:100]}")
@@ -941,8 +952,11 @@ def run_all() -> None:
         (root / "package-lock.json").write_text("{}\n", encoding="utf-8")
         (root / ".gitignore").write_text("node_modules/\n.env\n", encoding="utf-8")
         (root / ".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
+        (root / "CHANGELOG.md").write_text("# Changelog\n\n## 1.0.0\n- Initial release\n", encoding="utf-8")
+        (root / ".nvmrc").write_text("20\n", encoding="utf-8")
         wf = root / ".github" / "workflows"; wf.mkdir(parents=True)
         (wf / "ci.yml").write_text("name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pytest\n", encoding="utf-8")
+        (root / ".github" / "dependabot.yml").write_text("version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n", encoding="utf-8")
         good_t = _testrev.review(root)
         check("test review: well-tested project scores high with every subscore measured",
               good_t["available"] and good_t["score"] is not None and good_t["score"] >= 70

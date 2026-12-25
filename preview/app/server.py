@@ -1263,11 +1263,13 @@ def swarm_report_text(chat_id: str) -> str:
 
 
 def swarm_fix_prompt_text(chat_id: str) -> str:
-    """One professional prompt that fixes every finding at once.
+    """One professional prompt that fixes everything at once.
 
     This is the deliverable after a pass: give it to any coding agent or use
-    it as a work order, and it carries every finding, its proof and its fix,
-    with the order of work spelled out.
+    it as a work order. It carries the five quality meters, the legal &
+    compliance issues, the AI-slop signals, the test & performance signals
+    and every security finding with its proof and fix, in the order of work.
+    Built only from the real report for this chat - nothing is invented.
     """
     state = store.swarm_state(chat_id)
     findings = list(state.get("findings") or [])
@@ -1282,20 +1284,45 @@ def swarm_fix_prompt_text(chat_id: str) -> str:
             "why": item.get("description") or "",
             "fix": item.get("remediation") or "",
             "status": item.get("fix_status") or "found",
+            "category": item.get("category") or "",
         })
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     findings.sort(key=lambda f: order.get(str(f.get("severity") or "info").lower(), 4))
+    # Legal, AI-slop and test items get their own sections below; the security
+    # list keeps everything else so nothing is asked for twice.
+    _own_section = {"legal", "ai-slop", "test-performance"}
+    sec_findings = [f for f in findings
+                    if str(f.get("category") or "") not in _own_section]
     counts: dict[str, int] = {}
-    for f in findings:
+    for f in sec_findings:
         sev = str(f.get("severity") or "info").lower()
         counts[sev] = counts.get(sev, 0) + 1
     summary = ", ".join(f"{n} {sev}" for sev, n in sorted(counts.items(), key=lambda kv: order.get(kv[0], 4)))
+
+    # ---- five-meter context from the deterministic report (real data only)
+    report: dict = {}
+    try:
+        import report as _report_mod  # noqa: PLC0415
+        report = _report_mod.build_report(chat_id) or {}
+    except Exception:  # noqa: BLE001
+        report = {}
+    meters = report.get("meters") or {}
+    legal = report.get("legal_review") or {}
+    slop = report.get("ai_slop") or {}
+    testrev = report.get("test_review") or {}
+
+    def _mv(key: str) -> str:
+        v = meters.get(key)
+        return str(v) if v is not None else "not measured"
+
     lines = [
-        "# Master fix prompt — apply every security fix below",
+        "# Master fix prompt \u2014 make this codebase safer, cleaner and better tested",
         "",
-        "You are a senior application security engineer and a senior software engineer combined.",
-        "Your job is to fix every finding below in this codebase. Work one finding at a time,",
-        "in the order given (critical first). For each finding:",
+        "You are a senior application security engineer, a senior software engineer and a",
+        "careful reviewer combined. Your job is to work through everything below in this",
+        "codebase, in the order given: security findings first (critical first), then the",
+        "legal & compliance issues, the AI-generated-code cleanup, and the test &",
+        "performance improvements. For every item:",
         "",
         "1. Open the file at the exact line and confirm the problem is really there.",
         "2. Apply the smallest correct fix that closes the hole without changing behaviour",
@@ -1303,15 +1330,101 @@ def swarm_fix_prompt_text(chat_id: str) -> str:
         "   improve it when the codebase has a better pattern already in use.",
         "3. Keep the code style of the surrounding file (naming, imports, error handling).",
         "4. After the fix, re-read the changed function and check no other line in it",
-        "   has the same problem; fix those too when they match the finding.",
+        "   has the same problem; fix those too when they match the item.",
         "5. Never introduce a new dependency without saying so explicitly.",
+        "6. For legal items, add or correct the document text; do not invent company",
+        "   details - leave clearly-marked placeholders where a human must decide.",
+        "7. For test items, add or strengthen real tests; never weaken an assertion to",
+        "   make a test pass, and never fake a result.",
         "",
-        f"Findings to fix: {len(findings)} ({summary or 'none'}).",
+        "## Where this codebase stands (five quality meters, /100)",
+        "",
+        f"- Security: {_mv('security')} \u2014 {len(sec_findings)} open security finding(s) ({summary or 'none'}).",
+        f"- Legal & compliance: {_mv('legal')}.",
+        f"- AI slop: {_mv('ai_slop')} (lower is cleaner; higher = worse).",
+        f"- Test & performance: {_mv('test')}.",
+        f"- **Overall: {_mv('overall')}**",
+        "",
+    ]
+
+    # ---- legal issues
+    legal_checks = [c for c in (legal.get("checks") or [])
+                    if c.get("status") in {"issue", "needs-review"}]
+    if not legal_checks:
+        for item in (chat.get("findings") or []) if chat else []:
+            if str(item.get("category") or "") == "legal":
+                legal_checks.append({
+                    "title": item.get("title") or "Legal check",
+                    "status": "issue",
+                    "detail": item.get("description") or "",
+                    "remediation": item.get("remediation") or "",
+                    "evidence": ((item.get("code_locations") or [{}])[0].get("file") or ""),
+                })
+    if legal_checks:
+        lines += [f"## Legal & compliance issues to resolve ({len(legal_checks)})", ""]
+        for idx, chk in enumerate(legal_checks, start=1):
+            label = "ISSUE" if chk.get("status") == "issue" else "NEEDS HUMAN REVIEW"
+            lines += [f"### Legal {idx}: [{label}] {chk.get('title', '')}", ""]
+            if chk.get("detail"):
+                lines += [f"- Problem: {str(chk['detail']).strip()}"]
+            if chk.get("remediation"):
+                lines += [f"- Fix: {str(chk['remediation']).strip()}"]
+            if chk.get("evidence"):
+                lines += [f"- Evidence: `{chk['evidence']}`"]
+            lines += [""]
+
+    # ---- AI slop signals from the pipeline findings tagged ai-slop/local-model
+    slop_items = [f for f in findings if str(f.get("category") or "") == "ai-slop"]
+    if slop_items:
+        lines += [f"## Cleanup: AI-generated-code signals ({len(slop_items)})", ""]
+        for idx, f in enumerate(slop_items, start=1):
+            sev = str(f.get("severity") or "info").upper()
+            lines += [
+                f"### Cleanup {idx}: [{sev}] {f.get('title')}",
+                "",
+                f"- File: `{f.get('path')}` line {f.get('line')}",
+                f"- Problem: {str(f.get('why') or '').strip()}",
+            ]
+            fix = str(f.get("fix") or "").strip()
+            if fix:
+                lines += ["- Suggested fix:", ""]
+                lines += ["    " + ln for ln in fix.splitlines()]
+            lines += [""]
+
+    # ---- test & performance signals from the report
+    test_signals = testrev.get("signals") or []
+    if testrev.get("score") is not None or test_signals:
+        subs = testrev.get("subscores") or {}
+        lines += [
+            f"## Test & performance improvements (Test meter: {testrev.get('score')}/100; "
+            f"tests {subs.get('tests')}, performance {subs.get('performance')}, "
+            f"health {subs.get('health')})",
+            "",
+        ]
+        for idx, sig in enumerate(test_signals, start=1):
+            title = sig.get("title") or sig.get("type") or "Test signal"
+            where = sig.get("file") or "project"
+            line_no = sig.get("line") or 0
+            lines += [f"### Test {idx}: {title}", ""]
+            lines += [f"- Where: `{where}` line {line_no}"]
+            if sig.get("detail"):
+                lines += [f"- Problem: {str(sig['detail']).strip()}"]
+            if sig.get("remediation"):
+                lines += [f"- Fix: {str(sig['remediation']).strip()}"]
+            if sig.get("evidence"):
+                lines += [f"- Evidence: `{sig['evidence']}`"]
+            lines += [""]
+
+    # ---- security findings (the core list)
+    lines += [
+        "---",
+        "",
+        f"Security findings to fix: {len(sec_findings)} ({summary or 'none'}).",
         "",
         "---",
         "",
     ]
-    for index, f in enumerate(findings, start=1):
+    for index, f in enumerate(sec_findings, start=1):
         sev = str(f.get("severity") or "info").upper()
         lines += [
             f"## Fix {index}: [{sev}] {f.get('title')}",
@@ -1331,12 +1444,13 @@ def swarm_fix_prompt_text(chat_id: str) -> str:
     lines += [
         "---",
         "",
-        "When every fix is applied, run the test suite and the linter, then produce a short",
-        "summary listing each finding and the exact change that closed it. If any finding",
-        "cannot be fixed safely, explain why and propose the design change it needs.",
+        "When every item is applied, run the test suite and the linter, then produce a short",
+        "summary listing each item and the exact change that closed it. If any item cannot be",
+        "fixed safely, explain why and propose the design change it needs. Re-run your",
+        "scanner afterwards: the security, legal, AI-slop and test meters should all move\n"
+        "toward 100 (AI slop toward 0) with no new findings introduced.\n",
     ]
-    return "\n".join(lines)
-
+    return "\n".join(str(ln) for ln in lines)
 
 def swarm_patches_text(chat_id: str) -> str:
     """A unified diff between the uploaded source and the patched working copy."""
@@ -2338,10 +2452,15 @@ def _launch_swarm(chat_id: str, size: int = 0, connector_id: str = "",
         # local users cannot read it from the process list.
         env["SMARTOAI_SWARM_KEY"] = api_key
         env["VIGIL_SWARM_KEY"] = api_key
+    # The worker runs with cwd=ROOT, so every path it receives must be
+    # absolute: a relative SMARTOAI_DATA_DIR (e.g. "data") would otherwise
+    # resolve against the repo root and the worker would open an empty
+    # database and never find the source tree.
+    env["SMARTOAI_DATA_DIR"] = str(runtime_data_dir(APP_DIR).resolve())
     cmd = [
         python, str(SWARM_ENGINE),
         "--chat", chat["id"],
-        "--source", str(source),
+        "--source", str(source.resolve()),
         "--size", str(chosen),
         "--model", model_id,
         "--base", api_base or "",
@@ -3644,6 +3763,14 @@ class Handler(BaseHTTPRequestHandler):
                 payload["lenses"] = agent_pipeline._lens_count()
                 payload["rules"] = agent_pipeline._rule_count()
                 payload["specialists"] = agent_pipeline.AGENT_COUNT
+                payload["local_model"] = True
+                try:
+                    import swarm_engine as _swarm_mod  # noqa: PLC0415
+                    payload["swarm_agents"] = len(_swarm_mod.AGENT_ROSTER)
+                    payload["swarm_subagents"] = len(_swarm_mod.SUBAGENTS)
+                except Exception:  # noqa: BLE001
+                    payload["swarm_agents"] = 0
+                    payload["swarm_subagents"] = 0
                 self._json(HTTPStatus.OK, payload)
                 return
             if path == "/api/agents":
