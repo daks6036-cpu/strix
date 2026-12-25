@@ -369,8 +369,17 @@ def run_all() -> None:
     status, health = anon.get("/healthz")
     check("health endpoint ok", status == 200 and isinstance(health, dict), str(health)[:80])
     status, stats = anon.get("/api/stats")
+    sys.path.insert(0, str(APP_DIR))
+    import local_engine as _le_stats  # noqa: PLC0415
+    import vuln_lenses as _vl_stats  # noqa: PLC0415
+    import swarm_engine as _se_stats  # noqa: PLC0415
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 36 and stats.get("rules") == 179 and stats.get("local_model") is True and int(stats.get("swarm_agents") or 0) >= 591 and int(stats.get("swarm_subagents") or 0) >= 584,
+          status == 200 and stats.get("agents") == 11
+          and stats.get("lenses") == len(_vl_stats.CATEGORIES)
+          and stats.get("rules") == len(_le_stats.RULES)
+          and stats.get("local_model") is True
+          and int(stats.get("swarm_agents") or 0) == len(_se_stats.AGENT_ROSTER)
+          and int(stats.get("swarm_subagents") or 0) == len(_se_stats.SUBAGENTS),
           str(stats))
     status, agents = anon.get("/api/agents")
     check("agent roster has exactly eleven real agents",
@@ -877,7 +886,7 @@ def run_all() -> None:
         "src/Footer.jsx": (
             "export default function Footer() {\n  return (<footer>\n"
             "    <a href=\"/privacy\">Privacy Policy</a> <a href=\"/terms\">Terms</a>\n"
-            "    <a href=\"/cookies\">Cookie Policy</a> <a href=\"/accessibility\">Accessibility statement</a>\n"
+            "    <a href=\"/cookies\">Cookie Policy</a> <a href=\"/accessibility\">Accessibility statement (WCAG 2.1 AA)</a>\n"
             "    <a href=\"/contact\">Contact</a> <a href=\"mailto:support@mycompany.com\">support@mycompany.com</a>\n"
             "  </footer>);\n}\n"
         ),
@@ -887,11 +896,16 @@ def run_all() -> None:
                             "Privacy contact: privacy@mycompany.com\n"
                             "Our subprocessors and service providers (hosting, email delivery) process data on our instructions.\n"
                             "Our service is not directed at children under 16, and we delete accounts found to be under-age.\n"
-                            "If we confirm a personal data breach, we will notify affected users within 72 hours.\n",
+                            "If we confirm a personal data breach, we will notify affected users within 72 hours.\n"
+                            "Data may be transferred outside your country to our servers under standard contractual clauses.\n"
+                            "Complaints: contact our grievance officer or your data protection authority.\n"
+                            "Registered office: 14 Linking Road, Bandra West, Mumbai.\n",
         "pages/terms.md": "# Terms of Service\nYou must be at least 18 years old, or have parental consent.\n"
                           "These terms are governed by the laws of India, and the courts of New Delhi have exclusive jurisdiction.\n"
                           "The service is provided as is, without warranty. Our liability is limited to the amount you paid in the last 12 months.\n"
-                          "We may suspend or terminate accounts that misuse the service or breach these terms.\n",
+                          "We may suspend or terminate accounts that misuse the service or breach these terms.\n"
+                          "By creating an account you accept these terms.\n"
+                          "We will notify you of material changes to these terms before they take effect.\n",
         "pages/cookies.md": "# Cookie Policy\nWe set a session cookie (sid) strictly required to sign you in.\n",
         "LICENSE": "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n",
     }

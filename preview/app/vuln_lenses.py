@@ -1057,6 +1057,110 @@ CATEGORIES: dict[str, dict] = {
                "Compute and verify economy values on the server; treat client numbers as display only."),
         ],
     },
+    "smart-contracts": {
+        "title": "Smart contract (Solidity / EVM) risks",
+        "exts": {"sol"},
+        "checks": [
+            _c(r"tx\.origin\s*==",
+               "Authorization decided by tx.origin", "high", "CWE-862",
+               "tx.origin is the transaction initiator, not the calling contract. A phishing contract "
+               "the owner calls will satisfy tx.origin == owner and drain the vault.",
+               "Authorise with msg.sender plus role checks; never use tx.origin for access control."),
+            _c(r"\.delegatecall\s*\(\s*[a-zA-Z_][\w.]*",
+               "delegatecall target is a variable", "high", "CWE-829",
+               "delegatecall executes foreign code with this contract's storage and balance. A variable "
+               "target lets whoever sets it rewrite balances and ownership.",
+               "Pin delegatecall targets to immutable audited implementations behind a timelock/multisig."),
+            _c(r"\bselfdestruct\s*\(",
+               "selfdestruct present in contract", "medium", "CWE-477",
+               "selfdestruct destroys the contract and force-sends its ether. If this function is reachable "
+               "by the wrong caller, the contract and its funds are gone.",
+               "Gate destruction behind multisig + timelock, or remove selfdestruct entirely."),
+            _c(r"(?:blockhash|block\.timestamp|block\.number)[^\n]{0,80}(?:%|random|rand|winner|shuffle|pick)",
+               "Block values used as randomness", "medium", "CWE-337",
+               "Block hashes and timestamps are public and miner-influenceable, so lotteries, raffles and "
+               "game outcomes built on them can be rigged by whoever orders transactions.",
+               "Use a verifiable randomness oracle (VRF) for anything that decides value."),
+            _c(r"approve\s*\([^,]+,\s*(?:type\(uint256\)\.max|2\s*\*\s*\*\s*256|MAX_UINT)",
+               "Unlimited token approval granted", "medium", "CWE-770",
+               "Approving type(uint256).max hands the spender permanent, unlimited access to this "
+               "contract's tokens - one compromised spender drains everything, forever.",
+               "Approve only the exact amount needed, and reset allowances when no longer required."),
+            _c(r"unchecked\s*\{",
+               "unchecked arithmetic block", "low", "CWE-191",
+               "unchecked{} disables overflow/underflow checks. Fine for gas, but any accounting inside "
+               "must be proven overflow-safe or balances wrap silently.",
+               "Keep unchecked blocks to provably-safe loops; add explicit bounds checks elsewhere."),
+        ],
+    },
+    "browser-extensions": {
+        "title": "Browser extension (manifest) risks",
+        "exts": {"json", "js", "ts", "jsx", "html"},
+        "checks": [
+            _c(r"<all_urls>|\*://\*/\*",
+               "Extension requests every-site host permission", "medium", "CWE-359",
+               "All-URLs host permission lets this extension read and modify every page the user visits - "
+               "the permission store reviewers and attackers both focus on first.",
+               "Request only the origins you need; prefer activeTab for on-demand access."),
+            _c(r"externally_connectable",
+               "Extension accepts messages from websites", "low", "CWE-862",
+               "externally_connectable opens a channel from any website (unless matches is pinned) into "
+               "extension pages with privileged APIs.",
+               "Pin matches to your own domains and validate every incoming message."),
+            _c(r"webRequestBlocking",
+               "Blocking webRequest interception permission", "low", "CWE-691",
+               "Blocking webRequest can rewrite any response the browser receives; stores scrutinise it "
+               "because the same power undoes HTTPS protections on behalf of pages.",
+               "Use declarativeNetRequest for blocking/redirect rules instead."),
+            _c(r"matches[^\n]{0,80}(?:<all_urls>|\*://\*/\*)",
+               "Content script injected into every page", "medium", "CWE-359",
+               "A content script matching <all_urls> runs on banking, email and every sensitive origin, "
+               "where any bug becomes credential theft.",
+               "Restrict matches to the sites the feature truly needs."),
+            _c(r"nativeMessaging",
+               "Extension bridges to a native host program", "low", "CWE-862",
+               "nativeMessaging lets web-originated code drive a local executable through the extension - "
+               "the bridge code must treat all input as hostile.",
+               "Validate native-host messages strictly and keep the native binary's surface minimal."),
+            _c(r"unsafe-eval",
+               "unsafe-eval in extension Content Security Policy", "low", "CWE-95",
+               "unsafe-eval re-enables eval/Function in extension pages, removing the CSP protection MV3 relies on.",
+               "Remove unsafe-eval; refactor to compiled templates without dynamic code."),
+        ],
+    },
+    "cms-apps": {
+        "title": "CMS application (WordPress etc.) risks",
+        "exts": {"php"},
+        "checks": [
+            _c(r"wp_ajax_nopriv_",
+               "WordPress AJAX handler open to logged-out users", "high", "CWE-862",
+               "wp_ajax_nopriv_ exposes the handler to unauthenticated visitors. Anything it trusts "
+               "(IDs, prices, file paths) is attacker-controlled by default.",
+               "Require login (wp_ajax_) or add capability checks + nonces and strict input validation."),
+            _c(r"admin_post_nopriv_",
+               "WordPress admin-post handler open to logged-out users", "high", "CWE-862",
+               "admin_post_nopriv_ accepts unauthenticated POSTs - writes, deletes and uploads become "
+               "public endpoints without nonce and capability checks.",
+               "Verify wp_verify_nonce and current_user_can() before doing anything stateful."),
+            _c(r"eval\s*\(\s*base64_decode",
+               "eval() of base64-decoded PHP (dropper shape)", "high", "CWE-95",
+               "base64 into eval is the webshell/dropper signature: the executed code is invisible at review time.",
+               "Remove it; if a template truly needs code, store it as reviewed PHP files."),
+            _c(r"create_function\s*\(",
+               "create_function() builds code from strings", "high", "CWE-94",
+               "create_function is eval with a nicer name - its arguments become executed PHP.",
+               "Replace with an anonymous function or a named callable."),
+            _c(r"(?:include|require|eval|unserialize)\s*\(?\s*\$_REQUEST",
+               "Request input flows into include/eval/unserialize", "high", "CWE-98",
+               "Feeding $_REQUEST into include/eval/unserialize hands file inclusion, code execution or "
+               "object injection to anyone who can send a request.",
+               "Never pass request data to these sinks; allow-list file/action names instead."),
+            _c(r"unserialize\s*\(\s*base64_decode",
+               "unserialize() of base64 request data", "high", "CWE-502",
+               "unserialize() on decoded request bytes triggers PHP object injection through gadget chains in any loaded class.",
+               "Switch the payload to JSON; unserialize only data you produced and integrity-protected."),
+        ],
+    },
 }
 
 # ------------------------------------------------------------- file-level
@@ -1214,6 +1318,12 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)android|ios|iphone|webview|wkwebview|mobile app", "mobile"),
     (r"(?i)electron|tauri|desktop|preload|ipcMain|nodeintegration", "desktop-apps"),
     (r"(?i)unity|unreal|godot|game engine|asset bundle|mod dll", "game-engines"),
+    (r"(?i)solidity|smart contract|\bweb3\b|\bevm\b|delegatecall|reentrancy", "smart-contracts"),
+    (r"(?i)browser extension|chrome extension|content script|extension permission|manifest\.json", "browser-extensions"),
+    (r"(?i)wordpress|drupal|joomla|woocommerce|wp-ajax|cms plugin", "cms-apps"),
+    (r"(?i)saml|oauth|oidc|single sign-on|sso flow", "auth-session"),
+    (r"(?i)\biot\b|embedded device|firmware|mqtt|rtos|telemetry device", "secrets"),
+    (r"(?i)firmware update|ota update|signed update|device provisioning", "supply-chain"),
 ]
 
 _ALL_KEYS = list(CATEGORIES.keys())

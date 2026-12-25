@@ -896,7 +896,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes msg-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes modal-in { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: perspective(1000px) rotateX(10deg) translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes dd-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 @keyframes toast-out { from { opacity: 1; } to { opacity: 0; transform: translateX(16px); } }
@@ -907,9 +907,9 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 @keyframes indet { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
 @keyframes agent-run { 0%, 100% { transform: none; } 50% { transform: translateY(-2px); } }
 @keyframes grid-drift { from { background-position: 0 0, 0 0; } to { background-position: 28px 28px, 28px 28px; } }
-@keyframes rise-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes rise-in { from { opacity: 0; transform: perspective(1000px) rotateX(8deg) translateY(18px); } to { opacity: 1; transform: none; } }
 
-.rise { animation: rise-in var(--t-slow) both; }
+.rise { animation: rise-in var(--t-slow) backwards; }
 .rise-1 { animation-delay: 40ms; } .rise-2 { animation-delay: 90ms; }
 .rise-3 { animation-delay: 140ms; } .rise-4 { animation-delay: 190ms; }
 .rise-5 { animation-delay: 240ms; } .rise-6 { animation-delay: 290ms; }
@@ -924,6 +924,8 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  [data-tilt] { transform: none !important; }
+  .view.active.section-in { animation: none !important; }
 }
 
 /* ------------------------------------------------------------- responsive */
@@ -991,3 +993,32 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 }
 @keyframes meter-glide { to { background-position: -220% 0; } }
 .stat-value { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------- 3D depth layer */
+/* Pointer-tilt cards (JS sets the transform; transitions keep it smooth),
+   physical button presses, 3D section entrances and dial depth. */
+[data-tilt] {
+  transform-style: preserve-3d; will-change: transform;
+  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1), translate 0.25s ease, box-shadow 0.25s ease;
+}
+[data-tilt].tilt-live { transition: transform 0.09s linear, translate 0.25s ease, box-shadow 0.25s ease; }
+.tilt-glare { position: relative; }
+.tilt-glare::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(460px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.15), transparent 46%);
+  opacity: 0; transition: opacity 0.3s ease; pointer-events: none; z-index: 1;
+}
+.tilt-glare.tilt-live::after { opacity: 1; }
+
+.btn { transform-style: preserve-3d; }
+.btn:active { transform: translateY(1px); box-shadow: var(--shadow-1); }
+.btn-primary:active { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+
+@keyframes section-in {
+  from { opacity: 0; transform: perspective(1200px) rotateX(6deg) translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+.view.active.section-in { animation: section-in 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+
+.dial { transform-style: preserve-3d; }
+.dial-in { transform: translateZ(16px); }

@@ -362,8 +362,8 @@ input { font: inherit; color: var(--ink); }
 @keyframes modal-in { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @keyframes blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
-@keyframes rise-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-.rise { animation: rise-in 600ms cubic-bezier(0.22, 0.7, 0.3, 1) both; }
+@keyframes rise-in { from { opacity: 0; transform: perspective(900px) rotateX(9deg) translateY(22px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise-in 600ms cubic-bezier(0.22, 0.7, 0.3, 1) backwards; }
 .rise-1 { animation-delay: 60ms; } .rise-2 { animation-delay: 140ms; }
 .rise-3 { animation-delay: 220ms; } .rise-4 { animation-delay: 300ms; } .rise-5 { animation-delay: 380ms; }
 
@@ -423,4 +423,115 @@ input { font: inherit; color: var(--ink); }
   .hero-actions .btn { width: 100%; justify-content: center; }
   .hero-actions .btn { width: 100%; }
   .foot-in { grid-template-columns: 1fr; }
+}
+
+
+.hero { position: relative; overflow: hidden; }
+.hero-in, .stat-strip { position: relative; z-index: 2; }
+
+#hero-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  z-index: 0; pointer-events: none; opacity: 0.6;
+}
+
+.hero-scene {
+  position: absolute; top: 4%; right: 1%; width: 330px; height: 330px;
+  z-index: 1; pointer-events: none; perspective: 950px;
+}
+.cube {
+  position: absolute; inset: 0; margin: auto; width: 150px; height: 150px;
+  top: 0; bottom: 0; left: 0; right: 0;
+  transform-style: preserve-3d;
+  animation: cube-spin 26s linear infinite;
+}
+.cube .face {
+  position: absolute; inset: 0;
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.055);
+  box-shadow: inset 0 0 26px rgba(var(--accent-rgb), 0.10);
+}
+.cube .f-front  { transform: translateZ(75px); }
+.cube .f-back   { transform: rotateY(180deg) translateZ(75px); }
+.cube .f-right  { transform: rotateY(90deg) translateZ(75px); }
+.cube .f-left   { transform: rotateY(-90deg) translateZ(75px); }
+.cube .f-top    { transform: rotateX(90deg) translateZ(75px); }
+.cube .f-bottom { transform: rotateX(-90deg) translateZ(75px); }
+@keyframes cube-spin {
+  from { transform: rotateX(-18deg) rotateY(0deg); }
+  to   { transform: rotateX(-18deg) rotateY(360deg); }
+}
+.cube .ring {
+  position: absolute; top: 50%; left: 50%;
+  width: 270px; height: 270px; margin: -135px 0 0 -135px;
+  border-radius: 50%;
+  border: 1px dashed rgba(var(--accent-2-rgb), 0.5);
+  transform-style: preserve-3d;
+}
+.cube .ring-1 { animation: ring-spin 18s linear infinite; }
+.cube .ring-2 {
+  width: 210px; height: 210px; margin: -105px 0 0 -105px;
+  border-color: rgba(var(--accent-rgb), 0.45);
+  animation: ring-spin-rev 14s linear infinite;
+}
+@keyframes ring-spin     { from { transform: rotateX(72deg) rotateZ(0deg); } to { transform: rotateX(72deg) rotateZ(360deg); } }
+@keyframes ring-spin-rev { from { transform: rotateX(64deg) rotateZ(360deg); } to { transform: rotateX(64deg) rotateZ(0deg); } }
+
+.chip3d {
+  position: absolute; z-index: 3; pointer-events: none;
+  padding: 7px 13px; border-radius: 999px;
+  background: var(--bar-wash); border: 1px solid var(--line-strong);
+  color: var(--ink-2); font-size: 12px; font-weight: 700; letter-spacing: 0.01em;
+  box-shadow: var(--shadow-2); white-space: nowrap;
+}
+.chip3d.chip-a { top: 6%; right: 23%; animation: chip-float-a 5.2s ease-in-out infinite alternate; }
+.chip3d.chip-b { bottom: 24%; right: 4%; animation: chip-float-b 6.4s ease-in-out infinite alternate; }
+.chip3d.chip-c { top: 37%; right: 1%; animation: chip-float-c 5.8s ease-in-out infinite alternate; }
+@keyframes chip-float-a { from { transform: translateZ(130px) translateY(0); } to { transform: translateZ(130px) translateY(-11px); } }
+@keyframes chip-float-b { from { transform: translateZ(90px) translateY(-6px); } to { transform: translateZ(90px) translateY(6px); } }
+@keyframes chip-float-c { from { transform: translateZ(160px) translateY(4px); } to { transform: translateZ(160px) translateY(-8px); } }
+
+.floor-wrap {
+  position: absolute; left: -25%; right: -25%; bottom: -4%; height: 200px;
+  z-index: 0; pointer-events: none; perspective: 520px; overflow: hidden;
+}
+.grid-floor {
+  position: absolute; left: -10%; right: -10%; bottom: -30%; height: 320px;
+  transform: rotateX(64deg); transform-origin: 50% 100%;
+  background-image:
+    linear-gradient(rgba(var(--accent-rgb), 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.35) 1px, transparent 1px);
+  background-size: 46px 46px;
+  animation: grid-move 1.8s linear infinite;
+  -webkit-mask-image: linear-gradient(to top, black 45%, transparent 92%);
+          mask-image: linear-gradient(to top, black 45%, transparent 92%);
+}
+@keyframes grid-move {
+  from { background-position: 0 0, 0 0; }
+  to   { background-position: 0 46px, 0 46px; }
+}
+
+[data-tilt] { transform-style: preserve-3d; will-change: transform; transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1); }
+[data-tilt].tilt-live { transition: transform 0.09s linear; }
+.tilt-glare { position: relative; }
+.tilt-glare::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(430px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.16), transparent 46%);
+  opacity: 0; transition: opacity 0.3s ease; pointer-events: none;
+}
+.tilt-glare.tilt-live::after { opacity: 1; }
+.how-card { transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  [data-tilt] { transform: none !important; }
+}
+
+@media (max-width: 1080px) {
+  .hero-scene { display: none; }
+  #hero-canvas { opacity: 0.35; }
 }

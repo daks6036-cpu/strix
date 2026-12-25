@@ -131,37 +131,37 @@
                 <button class="btn btn-lg" id="dash-open-assistant">Open the assistant</button>
               </div>
             </div>
-            <div class="score-dial" id="dash-score-wrap" hidden>
+            <div class="score-dial" id="dash-score-wrap" data-tilt="6" hidden>
               <div class="dial" id="dash-dial"><div class="dial-in"><div><b id="dash-score">–</b><small>security score</small></div></div></div>
             </div>
           </div>
 
-          <div class="card rise rise-1" id="dash-meters-card" hidden>
+          <div class="card rise rise-1 tilt-glare" id="dash-meters-card" data-tilt="5" hidden>
             <div class="card-head"><h3>Quality meters</h3><span class="side-note">computed from your scans</span></div>
             <div class="sev-bars" id="dash-meters"></div>
             <p class="card-sub" style="margin-top:var(--sp-2)">Higher is better for Security, Legal, Test and Overall. AI slop is the exception — lower is cleaner (0 = no slop signals; 100 = mostly generated filler). Overall = security 40% · legal 20% · test 20% · cleanliness (100 − AI slop) 20%, renormalised over whichever meters your scans measured. Legal, AI-slop and Test averages cover the apps that have been pipeline-scanned.</p>
           </div>
 
           <div class="grid grid-4">
-            <div class="card stat-card hoverable rise rise-1">
+            <div class="card stat-card hoverable tilt-glare rise rise-1" data-tilt="5">
               <div class="stat-top"><span class="stat-label">Projects</span>
                 <span class="stat-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span></div>
               <div class="stat-value" id="stat-projects">0</div>
               <div class="stat-foot" id="stat-projects-foot">scan workspaces</div>
             </div>
-            <div class="card stat-card hoverable rise rise-2">
+            <div class="card stat-card hoverable tilt-glare rise rise-2" data-tilt="5">
               <div class="stat-top"><span class="stat-label">Open findings</span>
                 <span class="stat-ico red"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span></div>
               <div class="stat-value" id="stat-open">0</div>
               <div class="stat-foot" id="stat-open-foot">across all projects</div>
             </div>
-            <div class="card stat-card hoverable rise rise-3">
+            <div class="card stat-card hoverable tilt-glare rise rise-3" data-tilt="5">
               <div class="stat-top"><span class="stat-label">Confirmed</span>
                 <span class="stat-ico green"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l7 3v5c0 4-2.8 7.5-7 9-4.2-1.5-7-5-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
               <div class="stat-value" id="stat-confirmed">0</div>
               <div class="stat-foot" id="stat-confirmed-foot">re-verified in source</div>
             </div>
-            <div class="card stat-card hoverable rise rise-4">
+            <div class="card stat-card hoverable tilt-glare rise rise-4" data-tilt="5">
               <div class="stat-top"><span class="stat-label">Agents ready</span>
                 <span class="stat-ico violet"><svg viewBox="0 0 24 24" width="17" height="17"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div>
               <div class="stat-value" id="stat-agents">11</div>

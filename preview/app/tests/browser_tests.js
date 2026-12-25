@@ -127,9 +127,23 @@ function check(name, ok, detail = "") {
   await lpage.goto(BASE + "/welcome", { waitUntil: "networkidle" });
   await lpage.waitForTimeout(900);
   check("landing renders with hero", (await lpage.locator(".hero h1").count()) === 1, "no hero");
+  check("landing has the 3D hero scene + canvas",
+    (await lpage.locator("#hero-canvas").count()) === 1 && (await lpage.locator(".hero-scene .cube .face").count()) === 6,
+    "scene/canvas missing");
+  const tiltBox = await lpage.locator(".terminal[data-tilt]").boundingBox();
+  if (tiltBox) {
+    await lpage.mouse.move(tiltBox.x + tiltBox.width * 0.82, tiltBox.y + tiltBox.height * 0.3);
+    await lpage.waitForTimeout(350);
+  }
+  check("landing terminal tilts in 3D under the pointer",
+    await lpage.evaluate(() => {
+      const el = document.querySelector(".terminal[data-tilt]");
+      return !!el && getComputedStyle(el).transform !== "none" && getComputedStyle(el).transform.includes("matrix3d");
+    }),
+    "no 3D transform after mouse move");
   check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "11" &&
-    (await lpage.locator("#st-lenses").textContent()) === "36" &&
-    (await lpage.locator("#st-rules").textContent()) === "179",
+    (await lpage.locator("#st-lenses").textContent()) === "39" &&
+    (await lpage.locator("#st-rules").textContent()) === "254",
     `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
   await lpage.locator("#nav-signin").click();
   await lpage.waitForTimeout(250);

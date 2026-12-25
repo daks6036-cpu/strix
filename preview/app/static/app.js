@@ -269,7 +269,12 @@ function setSection(name, opts = {}) {
   $$(".nav-item[data-section]").forEach((b) => b.classList.toggle("active", b.dataset.section === name));
   $$(".view").forEach((v) => v.classList.remove("active"));
   const view = $("#view-" + name);
-  if (view) view.classList.add("active");
+  if (view) {
+    view.classList.add("active");
+    view.classList.remove("section-in");
+    void view.offsetWidth; // restart the 3D entrance animation
+    view.classList.add("section-in");
+  }
   const [title, meta] = SECTION_TITLES[name];
   $("#page-title").textContent = title;
   $("#page-meta").textContent = meta;
@@ -518,8 +523,8 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 179} rules`],
-    ["Lens engine", true, `${S.counts.lenses || 31} categories`],
+    ["Rule engine", true, `${S.counts.rules || 254} rules`],
+    ["Lens engine", true, `${S.counts.lenses || 39} categories`],
     [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
     ["Verification", true, "evidence re-check"],
     ["Structured reports", true, "md + json"],
@@ -984,7 +989,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 36} detection lenses and ${counts.rules || 179} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 39} detection lenses and ${counts.rules || 254} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
@@ -1905,6 +1910,43 @@ function wire() {
     } catch (err) { toast(err.message, "err"); }
   });
 }
+
+
+/* ------------------------------------------------------- 3D pointer tilt */
+/* Cards tilt toward the cursor with a light glare; disabled entirely when
+   the user prefers reduced motion or only has a coarse (touch) pointer. */
+(function initTilt() {
+  if (!window.matchMedia) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!window.matchMedia("(pointer: fine)").matches) return;
+  let live = null, raf = 0;
+  const apply = (el, x, y) => {
+    const r = el.getBoundingClientRect();
+    const px = (x - r.left) / Math.max(1, r.width);
+    const py = (y - r.top) / Math.max(1, r.height);
+    const max = parseFloat(el.getAttribute("data-tilt") || "6") || 6;
+    el.style.transform =
+      "perspective(950px) rotateX(" + ((0.5 - py) * max).toFixed(2) + "deg)" +
+      " rotateY(" + ((px - 0.5) * max).toFixed(2) + "deg)";
+    el.style.setProperty("--mx", (px * 100).toFixed(1) + "%");
+    el.style.setProperty("--my", (py * 100).toFixed(1) + "%");
+  };
+  document.addEventListener("pointermove", (ev) => {
+    if (ev.pointerType && ev.pointerType !== "mouse") return;
+    const el = ev.target && ev.target.closest ? ev.target.closest("[data-tilt]") : null;
+    if (el !== live) {
+      if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; }
+      live = el;
+      if (live) live.classList.add("tilt-live");
+    }
+    if (!live || raf) return;
+    const x = ev.clientX, y = ev.clientY, target = live;
+    raf = requestAnimationFrame(() => { raf = 0; apply(target, x, y); });
+  }, { passive: true });
+  document.addEventListener("pointerleave", () => {
+    if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; live = null; }
+  }, true);
+})();
 
 /* -------------------------------------------------------------------- init */
 

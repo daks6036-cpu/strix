@@ -608,3 +608,114 @@ guidance for handing to a vibe-coder.
   200 with no AI key configured. Live data cleaned afterwards.
   Screenshots: `.shots/big-dashboard.png`, `.shots/big-report.png`,
   `.shots/big-solar.png`, `.shots/big-ultraviolet.png`.
+
+---
+
+## Addendum 6 — Wave 3: 254 rules, 46 legal checks, 39 lenses, 710-agent swarm, 3D interface (2026-12-25)
+
+### Rules 179 → 254 (75 new, every one fixture-fired, clean code silent)
+Domain waves aimed at what vibe-coded apps actually ship:
+- **Transport/TLS:** Go `InsecureSkipVerify`, .NET dangerous cert validator,
+  Java all-trusting `X509TrustManager` and always-true hostname verifiers,
+  Python unverified SSL contexts, JDBC `useSSL=false`,
+  `TrustServerCertificate=true`, MySQL `SslMode=None/Disabled`, MongoDB
+  credential-less local URIs.
+- **Websites:** Vue `v-html`, Svelte `{@html}`, Ember `htmlSafe()`,
+  `window.open`/`location.replace` with variable URLs, JS-set session
+  cookies, `http://` subresources in HTML, SQLAlchemy `text()` concat,
+  Knex `raw()` interpolation, Sequelize `literal()`, Prisma
+  `$queryRawUnsafe`, Django cursor `.format()` executes, FastAPI/Flask
+  wildcard CORS, regex-reflected origins, gRPC reflection, tokens in
+  websocket URLs and API keys in query strings, legacy CSS `expression()`.
+- **Mobile apps:** Android `debuggable` / `allowBackup` /
+  WebView SSL-error `proceed()`, iOS `NSAllowsArbitraryLoads`, Flutter
+  `badCertificateCallback => true` — plus `.sol/.dart/.gd/.plist/.kts/.luau/
+  .m/.mm/.groovy` added to the scanner's text extensions so those codebases
+  are scanned at all.
+- **Games:** Unity always-true `CertificateHandler`, economy values in
+  `PlayerPrefs`, `Application.OpenURL` on variables, cleartext
+  UnityWebRequests; Godot variable-path `load()` and cleartext downloads;
+  Unreal console commands built from strings; Roblox `loadstring()`.
+- **Smart contracts:** `tx.origin` auth, variable-target `delegatecall`,
+  `selfdestruct`, block-value randomness, unlimited `approve`,
+  `unchecked{}` blocks.
+- **Browser extensions:** `<all_urls>` host permissions, content scripts on
+  every page, `webRequestBlocking`, `externally_connectable`,
+  `nativeMessaging`, CSP `unsafe-eval`.
+- **CMS:** WordPress `wp_ajax_nopriv_` / `admin_post_nopriv_` handlers,
+  `eval(base64_decode(...))`, `create_function`, `preg_replace` /e,
+  `$_REQUEST` into include/eval/unserialize, `WP_DEBUG_DISPLAY`,
+  Laravel `dd()`/`dump()`, PHP `display_errors`.
+- **Serialisation & ML:** Ruby `Marshal.load`, `jsonpickle.decode`,
+  `torch.load`, `joblib`/`cloudpickle` loads, `np.load(allow_pickle=True)`,
+  `pandas.read_pickle`.
+- **Infra/CI:** unpinned Docker base images, `wget | sudo bash`,
+  `pull_request_target` workflows, `persist-credentials: true`, mounted
+  `docker.sock`, Kubernetes `hostPath`, SQL `DISABLE ROW LEVEL SECURITY` /
+  `USING(true)` policies and `GRANT ALL ... TO PUBLIC`, Cordova wildcard
+  access origins, Rust `Command::new("sh")`, C# interpolated
+  `Process.Start`, Go `text/template` imports, low-cost bcrypt factors.
+Verified live on a 14-file game/contract/extension/CMS/mobile fixture:
+**91 findings** through the real pipeline (the only apparent misses were
+probe wording; one unserialize line correctly deduped into the existing
+deserialiser finding).
+
+### Legal 32 → 46 checks
+Retention periods, data-rights/export routes, terms change-notice,
+international-transfer safeguards (SCCs/adequacy), published legal-notice
+address, complaint/grievance route, accessibility conformance level,
+AI-involvement disclosure, cookie reject option, refund policy,
+subscription cancellation route, price tax transparency, third-party embed
+declaration, and terms-acceptance wording at signup. The enriched
+clean-app fixture scores legal **100**; the bad fixture now lands at
+1 pass / 7 issues / 25 needs-review.
+
+### Lenses 36 → 39 categories
+`smart-contracts`, `browser-extensions`, `cms-apps` with real checks and
+lens-keyword routing (plus OAuth/SAML → auth-session and IoT/firmware →
+secrets/supply-chain mappings).
+
+### Swarm 591 → 710 agents, 584 → 703 subagents
+Wave-3 specialists: OAuth/OIDC/SAML, databases in depth, message queues,
+smart contracts/Web3, browser extensions, CMS platforms, IoT/firmware,
+email infrastructure, DNS takeover, GitHub Actions deep dive, secrets
+management, file parsers, editor extensions, privacy/logging and
+realtime/upload hardening — each technique a real lens entry classified
+into a category that receives real keyless tasks. Verified live two ways:
+manual start and autopilot registration of all 710 agents with tasks
+completing (103 tasks, 51 findings on the wave-3 fixture; data cleaned
+afterwards). `/api/stats` asserts are now dynamic (compared against the
+engines' own lengths in-process).
+
+### 3D visual layer — landing page and app interface
+- **Landing hero:** a rotating CSS-3D wireframe cube with two spinning
+  dashed orbit rings, three glass chips floating at different `translateZ`
+  depths over the terminal card, a perspective grid floor scrolling toward
+  the viewer, and a canvas particle sphere (150 fibonacci-distributed
+  points rotated in true 3D, depth-shaded, theme-colour aware via
+  `--accent-rgb`, pausing off-screen/hidden). The terminal card, stat
+  tiles, how-cards, agent chips and feature cards tilt in 3D under the
+  pointer with a cursor-tracked glare; the hero scene parallaxes on scroll.
+- **App:** dashboard meters card, the four stat cards and the security dial
+  tilt with glare (dial number sits at `translateZ(16px)` inside a
+  preserve-3d ring); view switches play a `rotateX` section entrance;
+  modals open with a perspective tilt; buttons press physically
+  (translate + shadow collapse). Entrance `rise` animations gained a 3D
+  rotateX and now fill `backwards` so tilt can own the transform after
+  entrance. Everything collapses under `prefers-reduced-motion` (CSS kill
+  switch + JS guards + canvas draws one static frame) and tilt only binds
+  for fine pointers. Landing theme dots gained Solar + Ultraviolet (the
+  landing list had lagged the app's).
+- Two new real browser checks prove it: hero scene/canvas present, and the
+  terminal receives a `matrix3d` transform under a real mouse move.
+
+### Evidence (executed this run)
+- Full suite: **245 executed, 245 passed, 0 failed** (browser tests
+  included, zero console errors; stats assertions dynamic).
+- Live wave-3 run: 14-file domain fixture → 91 findings, meters
+  security 0 · legal 39 · AI slop 10 · test 27 · overall 31; autopilot
+  swarm registered all 710 agents and completed 103 tasks keyless.
+  `/api/stats` reports the true 254 rules / 39 lenses / 710 / 703 counts.
+  Screenshots: `.shots/wave3-landing.png` (cube, rings, floating chips,
+  tilted terminal mid-hover), `.shots/wave3-dashboard.png` (meters card
+  tilted with glare). Live data cleaned afterwards.

@@ -653,6 +653,190 @@ def review(root: str | Path | None) -> dict:
         checks.append(_check("breach-notification-stated", "Breach-notification commitment stated", "not-applicable", "info",
                              "No accounts were found, so no breach-notification statement is expected in this upload."))
 
+    # 15c. wave-2 depth checks: retention, rights, transfers, notices -------
+    retention_hit = re.search(r"(?i)(retain|retention|stored for|keep)[^\n]{0,80}\d+\s*(day|week|month|year)", privacy_text or "") \
+        or re.search(r"(?i)retention period", privacy_text or "")
+    if retention_hit:
+        checks.append(_check("data-retention-period", "Data retention period stated in the privacy policy", "pass", "info",
+                             "The privacy policy states a concrete retention period for personal data.",
+                             "", privacy_page))
+    elif privacy_page or has_accounts:
+        checks.append(_check("data-retention-period", "Data retention period stated in the privacy policy", "needs-review", "info",
+                             "The privacy policy (or account system) exists but states no retention period, so users cannot tell how long their data is kept.",
+                             "State how long each category of personal data is kept (and when it is deleted) in the privacy policy.",
+                             privacy_page))
+    else:
+        checks.append(_check("data-retention-period", "Data retention period stated in the privacy policy", "not-applicable", "info",
+                             "No privacy policy or user accounts were found, so no retention statement is expected."))
+
+    rights_hit = _hit(r"(?i)(export[-_ ]?(my[-_ ]?data|data)|download[-_ ]?(my[-_ ]?data|data)|data[-_ ]?(export|access|portability)|access[-_ ]?request|data subject request)", texts)
+    if rights_hit:
+        checks.append(_check("data-rights-request-route", "Users have a route to access/export their data", "pass", "info",
+                             f"A data access/export route is present at {_ev(rights_hit)}.", "", _ev(rights_hit)))
+    elif has_accounts:
+        checks.append(_check("data-rights-request-route", "Users have a route to access/export their data", "needs-review", "info",
+                             "Accounts exist but no data access/export route (or instructions) was found in the upload.",
+                             "Provide a self-service data download (and a monitored contact for access requests) and link it from the account area."))
+    else:
+        checks.append(_check("data-rights-request-route", "Users have a route to access/export their data", "not-applicable", "info",
+                             "No user accounts were found, so no data-rights route is expected."))
+
+    change_hit = re.search(r"(?i)(changes? to (these|this|the) (terms|policy)|notify you of (any )?(changes?|updates?)|material changes|we will (tell|inform|notify) you)", terms_text or "")
+    if change_hit:
+        checks.append(_check("terms-change-notice", "Users are told when terms/policy change", "pass", "info",
+                             "The terms/policy commits to notifying users about changes.",
+                             "", terms_page))
+    elif terms_page:
+        checks.append(_check("terms-change-notice", "Users are told when terms/policy change", "needs-review", "info",
+                             "A terms page exists but promises no notice when the terms or policy change.",
+                             "Commit in the terms to notifying users of material changes before they take effect.",
+                             terms_page))
+    else:
+        checks.append(_check("terms-change-notice", "Users are told when terms/policy change", "not-applicable", "info",
+                             "No terms page was found to check for a change-notice commitment."))
+
+    transfer_hit = _hit(r"(?i)(standard contractual clauses|\bSCCs\b|adequacy decision|international (data )?transfers?|transfers? (to|outside)[^\n]{0,80}(countr|border|eea|outside))", texts)
+    if transfer_hit:
+        checks.append(_check("international-transfers", "International data transfers safeguarded", "pass", "info",
+                             f"International transfer safeguards are mentioned at {_ev(transfer_hit)}.", "", _ev(transfer_hit)))
+    elif has_accounts or tracker_hit:
+        checks.append(_check("international-transfers", "International data transfers safeguarded", "needs-review", "info",
+                             "Accounts/tracking are present but nowhere are cross-border transfers or their safeguards (adequacy, SCCs) addressed.",
+                             "State where data is hosted and which transfer safeguards you rely on in the privacy policy."))
+    else:
+        checks.append(_check("international-transfers", "International data transfers safeguarded", "not-applicable", "info",
+                             "No accounts or tracking were found, so no transfer disclosure is expected."))
+
+    address_hit = _hit(r"(?i)(registered office|head office|postal address|\b\d{1,5}\s+(?:[A-Za-z0-9.-]+\s+){0,3}(street|road|avenue|lane|boulevard|nagar|marg|drive|way)\b)", texts)
+    if address_hit:
+        checks.append(_check("legal-notice-address", "Legal notice address published", "pass", "info",
+                             f"A postal/registered-office address appears at {_ev(address_hit)}.", "", _ev(address_hit)))
+    elif privacy_page or terms_page:
+        checks.append(_check("legal-notice-address", "Legal notice address published", "needs-review", "info",
+                             "Privacy/terms pages exist but publish no postal address for legal notices or correspondence.",
+                             "Publish a business postal address in the privacy policy footer/terms."))
+    else:
+        checks.append(_check("legal-notice-address", "Legal notice address published", "not-applicable", "info",
+                             "No privacy/terms pages were found to check for a published address."))
+
+    complaint_hit = _hit(r"(?i)(complaint|grievance officer|supervisory authority|data protection authority|privacy regulator)", texts)
+    if complaint_hit:
+        checks.append(_check("complaint-route", "Complaints/grievance route stated", "pass", "info",
+                             f"A complaints route is named at {_ev(complaint_hit)}.", "", _ev(complaint_hit)))
+    elif privacy_page:
+        checks.append(_check("complaint-route", "Complaints/grievance route stated", "needs-review", "info",
+                             "The privacy policy names no complaint/grievance route, so unhappy users have nowhere formal to go.",
+                             "Add a complaints contact and mention the right to complain to the relevant regulator.",
+                             privacy_page))
+    else:
+        checks.append(_check("complaint-route", "Complaints/grievance route stated", "not-applicable", "info",
+                             "No privacy policy was found to check for a complaints route."))
+
+    if a11y_hit:
+        level_hit = _hit(r"(?i)(wcag\s*2\.[12]\s*(AAA|AA|A\b)|conformance\s+level|level\s+(AAA|AA)\b|section 508)", texts)
+        if level_hit:
+            checks.append(_check("accessibility-level", "Accessibility conformance level stated", "pass", "info",
+                                 f"An accessibility conformance level is stated at {_ev(level_hit)}.", "", _ev(level_hit)))
+        else:
+            checks.append(_check("accessibility-level", "Accessibility conformance level stated", "needs-review", "info",
+                                 "An accessibility statement exists but names no conformance level (e.g. WCAG 2.1 AA), so it cannot be audited.",
+                                 "State the target conformance level and known exceptions in the accessibility statement."))
+    else:
+        checks.append(_check("accessibility-level", "Accessibility conformance level stated", "not-applicable", "info",
+                             "No accessibility statement was found, so no conformance level is expected."))
+
+    ai_signal = _hit(r"(?i)(openai|anthropic|\bclaude\b|gpt-[34]|chatgpt|\bllm\b|langchain|chatbot)", texts)
+    ai_disclosed = _hit(r"(?i)(ai-generated|generated (by|with) (ai|artificial)|content (is|may be) (generated|created) by|you are (chatting|talking) with (an? )?(ai|bot|assistant)|automated decision)", texts)
+    if ai_disclosed:
+        checks.append(_check("ai-disclosure", "AI involvement disclosed to users", "pass", "info",
+                             f"AI involvement is disclosed at {_ev(ai_disclosed)}.", "", _ev(ai_disclosed)))
+    elif ai_signal and has_ui:
+        checks.append(_check("ai-disclosure", "AI involvement disclosed to users", "needs-review", "info",
+                             "AI/LLM features are present but nothing discloses AI involvement to users, which several regimes now require.",
+                             "Label AI-generated output and disclose automated processing in the UI and privacy policy."))
+    else:
+        checks.append(_check("ai-disclosure", "AI involvement disclosed to users", "not-applicable", "info",
+                             "No AI features were found, so no AI disclosure is expected."))
+
+    if consent_hit:
+        reject_hit = _hit(r"(?i)(reject all|decline|manage (my |your )?cookies|cookie settings|essential only|only necessary)", texts)
+        if reject_hit:
+            checks.append(_check("cookie-reject-option", "Cookie consent can be refused, not just accepted", "pass", "info",
+                                 f"A reject/manage option appears at {_ev(reject_hit)}.", "", _ev(reject_hit)))
+        else:
+            checks.append(_check("cookie-reject-option", "Cookie consent can be refused, not just accepted", "needs-review", "low",
+                                 "A consent banner exists but offers no visible reject/manage-cookies option - accept-only banners breach ePrivacy/GDPR consent norms.",
+                                 "Add an equally prominent Reject / Manage choices option next to Accept."))
+    else:
+        checks.append(_check("cookie-reject-option", "Cookie consent can be refused, not just accepted", "not-applicable", "info",
+                             "No consent banner was found, so no reject option is expected."))
+
+    billing_hit = _hit(r"(?i)(checkout|subscription|billing|invoice|pay now|purchase|pricing plan|paid plan)", texts)
+    refund_hit = _hit(r"(?i)refund", texts)
+    if refund_hit:
+        checks.append(_check("refund-policy-stated", "Refund policy stated where billing exists", "pass", "info",
+                             f"Refund terms are mentioned at {_ev(refund_hit)}.", "", _ev(refund_hit)))
+    elif billing_hit:
+        checks.append(_check("refund-policy-stated", "Refund policy stated where billing exists", "needs-review", "info",
+                             "Billing/checkout signals exist but no refund policy is stated anywhere.",
+                             "State when refunds are available (and any no-refund digital-goods rules) near pricing and in terms."))
+    else:
+        checks.append(_check("refund-policy-stated", "Refund policy stated where billing exists", "not-applicable", "info",
+                             "No billing signals were found, so no refund policy is expected."))
+
+    sub_hit2 = _hit(r"(?i)(subscription|auto-?renew|renew(s|ing)? automatically|recurring (billing|payment|charge))", texts)
+    cancel_hit = _hit(r"(?i)(cancel (my |your )?(subscription|plan|membership|anytime|auto-?renew)|manage subscription|turn off auto-?renew|unsubscribe)", texts)
+    if cancel_hit:
+        checks.append(_check("subscription-cancel-route", "Cancelling a subscription is discoverable", "pass", "info",
+                             f"A cancellation route is present at {_ev(cancel_hit)}.", "", _ev(cancel_hit)))
+    elif sub_hit2:
+        checks.append(_check("subscription-cancel-route", "Cancelling a subscription is discoverable", "needs-review", "info",
+                             "Subscriptions exist but no cancel/manage route was found - forced retention flows draw regulator action.",
+                             "Put a visible Cancel subscription control in account settings and confirm cancellation in writing."))
+    else:
+        checks.append(_check("subscription-cancel-route", "Cancelling a subscription is discoverable", "not-applicable", "info",
+                             "No subscription signals were found, so no cancel route is expected."))
+
+    price_hit = _hit(r"(?i)(pricing|checkout|buy now|price\s*:\s*|\$\s?\d|free plan|pro plan)", texts)
+    tax_hit = _hit(r"(?i)(taxes|vat|gst|including tax|incl\. tax|excl\. tax|plus tax|taxes may apply)", texts)
+    if tax_hit:
+        checks.append(_check("price-tax-transparency", "Tax treatment of prices stated", "pass", "info",
+                             f"Tax treatment of prices is mentioned at {_ev(tax_hit)}.", "", _ev(tax_hit)))
+    elif price_hit:
+        checks.append(_check("price-tax-transparency", "Tax treatment of prices stated", "needs-review", "info",
+                             "Prices are shown but nowhere is it stated whether taxes are included - drip pricing rules require tax-inclusive headline prices in many places.",
+                             "State whether prices include taxes (and show tax-inclusive totals at checkout)."))
+    else:
+        checks.append(_check("price-tax-transparency", "Tax treatment of prices stated", "not-applicable", "info",
+                             "No pricing signals were found, so no tax disclosure is expected."))
+
+    embed_hit = _hit(r"(?i)(<iframe|youtube\.com/embed|vimeo\.com/player|facebook\.net|platform\.twitter\.com|googletagmanager|google-analytics)", texts)
+    embeds_declared = re.search(r"(?i)(third[- ]party|embed|iframe|social (media )?(plugins|widgets)|analytics partners)", privacy_text or "")
+    if embed_hit and embeds_declared:
+        checks.append(_check("third-party-embeds-declared", "Third-party embeds declared in the privacy policy", "pass", "info",
+                             "Embedded third-party content is declared in the privacy policy.",
+                             "", privacy_page))
+    elif embed_hit:
+        checks.append(_check("third-party-embeds-declared", "Third-party embeds declared in the privacy policy", "needs-review", "info",
+                             "Third-party embeds/trackers are loaded but the privacy policy does not declare them.",
+                             "Name the embedded providers (videos, social widgets, analytics) in the privacy policy."))
+    else:
+        checks.append(_check("third-party-embeds-declared", "Third-party embeds declared in the privacy policy", "not-applicable", "info",
+                             "No third-party embeds were found."))
+
+    signup_hit = _hit(r"(?i)(sign[-_ ]?up|create (an )?account|register)", texts)
+    accept_hit = _hit(r"(?i)(by (signing up|signing in|creating|registering|using)|agree to (these|the) (terms|privacy)|accept (these|the) terms|you accept these)", texts)
+    if accept_hit:
+        checks.append(_check("terms-acceptance-record", "Terms acceptance stated at signup", "pass", "info",
+                             f"Terms acceptance is stated at {_ev(accept_hit)}.", "", _ev(accept_hit)))
+    elif signup_hit:
+        checks.append(_check("terms-acceptance-record", "Terms acceptance stated at signup", "needs-review", "info",
+                             "Signup exists but nothing states that creating an account accepts the terms/privacy policy.",
+                             "Add 'By creating an account you agree to...' wording (and keep an acceptance record) at signup."))
+    else:
+        checks.append(_check("terms-acceptance-record", "Terms acceptance stated at signup", "not-applicable", "info",
+                             "No signup flow was found, so no acceptance statement is expected."))
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

@@ -7,7 +7,7 @@
 <script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — a real security team for the code you ship</title>
-<meta name="description" content="Upload your source code. Eleven real security agents (including legal &amp; compliance) and a 179-rule, 36-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
+<meta name="description" content="Upload your source code. Eleven real security agents (including legal &amp; compliance) and a 254-rule, 39-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
 <link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0f16'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%2322d3ee' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
@@ -49,13 +49,30 @@
 
   <!-- ============================================================== hero -->
   <section class="hero">
+    <canvas id="hero-canvas" aria-hidden="true"></canvas>
+    <div class="hero-scene" id="hero-scene" aria-hidden="true">
+      <div class="cube">
+        <div class="face f-front"></div>
+        <div class="face f-back"></div>
+        <div class="face f-right"></div>
+        <div class="face f-left"></div>
+        <div class="face f-top"></div>
+        <div class="face f-bottom"></div>
+        <div class="ring ring-1"></div>
+        <div class="ring ring-2"></div>
+      </div>
+    </div>
+    <span class="chip3d chip-a">254 static rules</span>
+    <span class="chip3d chip-b">710 swarm agents</span>
+    <span class="chip3d chip-c">39 lenses</span>
+    <div class="floor-wrap" aria-hidden="true"><div class="grid-floor"></div></div>
     <div class="hero-in">
       <div class="hero-copy rise">
         <p class="eyebrow"><span class="live-dot"></span>Application security, executed</p>
         <h1>Your code has<br />holes. <span class="accent-grad">Find them</span><br />before they do.</h1>
         <p class="lede">
           Upload your source and a real security pipeline goes to work: eleven
-          specialist agents (one of them legal &amp; compliance), a 179-rule engine and 36 vulnerability lenses.
+          specialist agents (one of them legal &amp; compliance), a 254-rule engine and 39 vulnerability lenses.
           Every app gets five honest meters — security, legal readiness, AI slop, test quality &amp; performance, and the overall blend. Higher is better on every meter except AI slop, where lower is cleaner.
           Every finding carries evidence from <em>your</em> code, a verification
           state, and the fix. No API key. No account required to start.
@@ -68,13 +85,13 @@
       </div>
 
       <figure class="hero-art rise rise-2" aria-hidden="true">
-        <div class="terminal">
+        <div class="terminal tilt-glare" data-tilt="6">
           <div class="term-bar"><i></i><i></i><i></i><span>smartoai — assessment · example run</span></div>
           <pre class="term-body"><span class="t-dim">$</span> upload <b>payments-api.zip</b>
 <span class="t-ok">✓</span> 214 files inventoried · Python, TypeScript, YAML
 <span class="t-dim">→</span> 11 agents dispatched
 <span class="t-dim">[recon]</span> Flask + Express detected · 3 manifests
-<span class="t-dim">[static]</span> 179 rules · 36 lenses
+<span class="t-dim">[static]</span> 254 rules · 39 lenses
 <span class="t-bad">!</span> CRITICAL  AWS access key hardcoded
              <span class="t-dim">config/settings.py:41 · confirmed</span>
 <span class="t-warn">!</span> HIGH      SQL built from an f-string
@@ -93,10 +110,10 @@
     </div>
 
     <dl class="stat-strip rise rise-3" id="stats">
-      <div class="stat"><dt>Specialist agents</dt><dd id="st-agents">11</dd></div>
-      <div class="stat"><dt>Detection lenses</dt><dd id="st-lenses">36</dd></div>
-      <div class="stat"><dt>Static rules</dt><dd id="st-rules">179</dd></div>
-      <div class="stat"><dt>API keys required</dt><dd>0</dd></div>
+      <div class="stat" data-tilt="5"><dt>Specialist agents</dt><dd id="st-agents">11</dd></div>
+      <div class="stat" data-tilt="5"><dt>Detection lenses</dt><dd id="st-lenses">39</dd></div>
+      <div class="stat" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">254</dd></div>
+      <div class="stat" data-tilt="5"><dt>API keys required</dt><dd>0</dd></div>
     </dl>
   </section>
 
@@ -106,14 +123,14 @@
       <p class="eyebrow rise">How it works</p>
       <h2 class="rise">Three steps. Real results.</h2>
       <div class="how-grid">
-        <div class="how-card rise rise-1">
+        <div class="how-card tilt-glare rise rise-1" data-tilt="4">
           <span class="how-num">01</span>
           <h3>Upload your code</h3>
           <p>Drop a zip, a tarball or a whole source folder. It lands in your
           private workspace and the scan starts immediately — no sign-in wall,
           no configuration ritual.</p>
         </div>
-        <div class="how-card rise rise-2">
+        <div class="how-card tilt-glare rise rise-2" data-tilt="4">
           <span class="how-num">02</span>
           <h3>The pipeline executes</h3>
           <p>The reconnaissance agent inventories your stack. Six domain
@@ -121,7 +138,7 @@
           own. Every step is logged; every finding names the agent that
           produced it.</p>
         </div>
-        <div class="how-card rise rise-3">
+        <div class="how-card tilt-glare rise rise-3" data-tilt="4">
           <span class="how-num">03</span>
           <h3>Verified report, honest states</h3>
           <p>The verification agent re-reads the matched line in your current
@@ -143,12 +160,12 @@
       cannot run — no frontend files, no findings to verify — it reports
       itself inactive instead of pretending.</p>
       <div class="agent-grid">
-        <div class="agent-chip rise rise-1"><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
-        <div class="agent-chip rise rise-1"><b>Reconnaissance</b><span>files, stack, entry points</span></div>
-        <div class="agent-chip rise rise-2"><b>Static Analysis</b><span>179 rules + 36 lenses</span></div>
-        <div class="agent-chip rise rise-2"><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
-        <div class="agent-chip rise rise-3"><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
-        <div class="agent-chip rise rise-3"><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
+        <div class="agent-chip rise rise-1" data-tilt="4"><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
+        <div class="agent-chip rise rise-1" data-tilt="4"><b>Reconnaissance</b><span>files, stack, entry points</span></div>
+        <div class="agent-chip rise rise-2" data-tilt="4"><b>Static Analysis</b><span>254 rules + 39 lenses</span></div>
+        <div class="agent-chip rise rise-2" data-tilt="4"><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
+        <div class="agent-chip rise rise-3" data-tilt="4"><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
+        <div class="agent-chip rise rise-3" data-tilt="4"><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
         <div class="agent-chip rise rise-4"><b>Frontend Security</b><span>XSS, client secrets, headers</span></div>
         <div class="agent-chip rise rise-4"><b>Backend Security</b><span>injection, SSRF, uploads</span></div>
         <div class="agent-chip rise rise-4"><b>Legal &amp; Compliance</b><span>privacy, consent, deletion, billing</span></div>
@@ -164,42 +181,42 @@
       <p class="eyebrow rise">The platform</p>
       <h2 class="rise">A working console, not a demo.</h2>
       <div class="feat-grid">
-        <div class="feat-card rise rise-1">
+        <div class="feat-card rise rise-1" data-tilt="4">
           <div class="feat-ico">◈</div>
           <h3>Dashboard first</h3>
           <p>The app opens on a real dashboard — security score, severity
           overview, recent assessments, agent activity. Never a stranger's
           loaded conversation.</p>
         </div>
-        <div class="feat-card rise rise-2">
+        <div class="feat-card rise rise-2" data-tilt="4">
           <div class="feat-ico">▤</div>
           <h3>Findings with evidence</h3>
           <p>Every finding shows the matched line, file and number from your
           code, the CWE, why it matters and exactly how to fix it. Expandable
           details, copy buttons, clear severity.</p>
         </div>
-        <div class="feat-card rise rise-3">
+        <div class="feat-card rise rise-3" data-tilt="4">
           <div class="feat-ico">⎙</div>
           <h3>Professional reports</h3>
           <p>Executive summary, scope, methodology, findings by severity,
           evidence, remediation, verification results and limitations.
           Markdown and JSON, downloadable.</p>
         </div>
-        <div class="feat-card rise rise-1">
+        <div class="feat-card rise rise-1" data-tilt="4">
           <div class="feat-ico">⚡</div>
           <h3>Your AI key, optional</h3>
           <p>Bring your own provider — OpenAI, Anthropic, Gemini, local
           Ollama and more. Keys are validated against the provider, stored
           server-side for your account only, and can be deleted at any time.</p>
         </div>
-        <div class="feat-card rise rise-2">
+        <div class="feat-card rise rise-2" data-tilt="4">
           <div class="feat-ico">◔</div>
           <h3>AI that cannot invent</h3>
           <p>When configured, the AI explains and prioritises the real
           findings — and its answer is validated against them. A finding it
           invents is discarded before it ever reaches the report.</p>
         </div>
-        <div class="feat-card rise rise-3">
+        <div class="feat-card rise rise-3" data-tilt="4">
           <div class="feat-ico">☾</div>
           <h3>Themes, not glare</h3>
           <p>Midnight Cyber, Graphite and Light Professional join the classic
@@ -238,21 +255,21 @@
       <p class="eyebrow rise">Security of the platform itself</p>
       <h2 class="rise">Built to survive its own threat model.</h2>
       <div class="sec-grid">
-        <div class="sec-item rise rise-1">
+        <div class="sec-item rise rise-1" data-tilt="4">
           <h3>Per-account isolation</h3>
           <p>Every browser gets its own private identity. Conversations,
           projects, uploads, findings, reports, agent logs and API keys are
           scoped to the owning account and verified server-side on every
           request. Cross-account access returns 404.</p>
         </div>
-        <div class="sec-item rise rise-2">
+        <div class="sec-item rise rise-2" data-tilt="4">
           <h3>Real authentication</h3>
           <p>Email + password accounts with scrypt hashing, rate-limited
           attempts, optional TOTP two-factor with backup codes, server-side
           session expiry, and password set/change that signs out every other
           session.</p>
         </div>
-        <div class="sec-item rise rise-3">
+        <div class="sec-item rise rise-3" data-tilt="4">
           <h3>Keys that stay secret</h3>
           <p>Provider keys never reach the browser — settings only ever say
           <em>has key</em>. Keys never appear in URLs, logs, error messages,

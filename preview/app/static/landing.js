@@ -37,6 +37,8 @@
     { id: "grove",    name: "Grove",    paper: "#edf1e8", ink: "#1e6b43" },
     { id: "ember",    name: "Ember",    paper: "#f6efe6", ink: "#b4430f" },
     { id: "midnight", name: "Midnight", paper: "#0e141d", ink: "#7dd3fc" },
+    { id: "solar", name: "Solar", paper: "#fbf4e6", ink: "#b45309" },
+    { id: "ultraviolet", name: "Ultraviolet", paper: "#0d0a1a", ink: "#a78bfa" },
   ];
   var THEME_KEY = "smartoai.theme";
 
@@ -174,4 +176,126 @@
         submit.disabled = false;
       });
   });
+
+  /* ------------------------------------------------- 3D hero: canvas sphere,
+     pointer tilt cards, scroll parallax. All motion collapses when the user
+     prefers reduced motion; tilt only applies to fine pointers. */
+  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var finePointer = window.matchMedia("(pointer: fine)").matches;
+
+  (function initTilt() {
+    if (reducedMotion || !finePointer) return;
+    var live = null, raf = 0;
+    function apply(el, x, y) {
+      var r = el.getBoundingClientRect();
+      var px = (x - r.left) / Math.max(1, r.width);
+      var py = (y - r.top) / Math.max(1, r.height);
+      var max = parseFloat(el.getAttribute("data-tilt") || "6") || 6;
+      el.style.transform =
+        "perspective(950px) rotateX(" + ((0.5 - py) * max).toFixed(2) + "deg)" +
+        " rotateY(" + ((px - 0.5) * max).toFixed(2) + "deg)";
+      el.style.setProperty("--mx", (px * 100).toFixed(1) + "%");
+      el.style.setProperty("--my", (py * 100).toFixed(1) + "%");
+    }
+    document.addEventListener("pointermove", function (ev) {
+      if (ev.pointerType && ev.pointerType !== "mouse") return;
+      var el = ev.target && ev.target.closest ? ev.target.closest("[data-tilt]") : null;
+      if (el !== live) {
+        if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; }
+        live = el;
+        if (live) live.classList.add("tilt-live");
+      }
+      if (!live || raf) return;
+      var x = ev.clientX, y = ev.clientY, target = live;
+      raf = requestAnimationFrame(function () { raf = 0; apply(target, x, y); });
+    }, { passive: true });
+    document.addEventListener("pointerleave", function () {
+      if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; live = null; }
+    }, true);
+  })();
+
+  (function initParallax() {
+    var scene = document.getElementById("hero-scene");
+    if (!scene || reducedMotion) return;
+    var ticking = false;
+    function onScroll() {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(function () {
+        ticking = false;
+        var y = window.scrollY || 0;
+        if (y < 900) scene.style.transform = "translateY(" + (y * 0.22).toFixed(1) + "px)";
+      });
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+  })();
+
+  (function initSphere() {
+    var canvas = document.getElementById("hero-canvas");
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext("2d");
+    var W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var N = 150, pts = [], i;
+    for (i = 0; i < N; i++) {
+      var yy = 1 - (i / (N - 1)) * 2;
+      var rad = Math.sqrt(Math.max(0, 1 - yy * yy));
+      var th = i * 2.399963;
+      pts.push([Math.cos(th) * rad, yy, Math.sin(th) * rad]);
+    }
+    var rot = 0, running = false, visible = true, lastAccent = "";
+    function accent() {
+      var c = getComputedStyle(document.documentElement).getPropertyValue("--accent-rgb").trim();
+      return c || "34, 211, 238";
+    }
+    function resize() {
+      var r = canvas.parentElement.getBoundingClientRect();
+      W = Math.max(300, r.width); H = Math.max(320, r.height);
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      var rgb = accent();
+      var cx = W * 0.72, cy = H * 0.42, R = Math.min(W, H) * 0.34;
+      var ca = Math.cos(rot), sa = Math.sin(rot);
+      var cb = Math.cos(0.42), sb = Math.sin(0.42);
+      var focal = 2.6;
+      for (var j = 0; j < pts.length; j++) {
+        var x = pts[j][0], y = pts[j][1], z = pts[j][2];
+        var x1 = x * ca - z * sa, z1 = x * sa + z * ca;
+        var y2 = y * cb - z1 * sb, z2 = y * sb + z1 * cb;
+        var s = focal / (focal + z2);
+        var px = cx + x1 * R * s, py = cy + y2 * R * s;
+        var depth = (z2 + 1) / 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 0.7 + depth * 1.7, 0, 6.2832);
+        ctx.fillStyle = "rgba(" + rgb + "," + (0.12 + depth * 0.5).toFixed(3) + ")";
+        ctx.fill();
+      }
+    }
+    function frame() {
+      if (!running) return;
+      rot += 0.0035;
+      draw();
+      requestAnimationFrame(frame);
+    }
+    function start() { if (!running && visible && !reducedMotion) { running = true; requestAnimationFrame(frame); } }
+    function stop() { running = false; }
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas.parentElement);
+    window.addEventListener("resize", resize);
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(function (entries) {
+        visible = entries[0].isIntersecting;
+        if (visible) start(); else stop();
+      }, { threshold: 0.05 }).observe(canvas);
+    }
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) stop(); else start();
+    });
+    new MutationObserver(function () { draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    resize();
+    if (reducedMotion) { draw(); return; }
+    start();
+  })();
 })();
