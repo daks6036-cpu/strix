@@ -1,4 +1,4 @@
-"""The four quality meters, computed from real scan evidence.
+"""The five quality meters, computed from real scan evidence.
 
 Every value here is derived from the findings and reviews of the upload in
 front of us - never seeded, never copied between projects. Different apps
@@ -11,16 +11,19 @@ get different meters because their evidence differs.
   that pass; "needs human review" counts half.
 - ``ai_slop``   0-100, higher is *worse*. How much AI-generated slop the
   slop review measured in the source (see slop_review.py).
+- ``test``      0-100, higher is better. From the test & performance
+  review: automated-test presence/quality, performance-risk patterns, and
+  project health (lockfile, CI, docs).
 - ``overall``   0-100, higher is better. Blend of the available meters:
-  security 50%, legal 30%, cleanliness (100 - ai_slop) 20%. Meters that
-  could not be measured are left out and the weights renormalise, so the
-  overall is only ever as complete as the evidence behind it.
+  security 40%, legal 20%, test 20%, cleanliness (100 - ai_slop) 20%.
+  Meters that could not be measured are left out and the weights
+  renormalise, so the overall is only ever as complete as the evidence.
 """
 
 from __future__ import annotations
 
 SEVERITY_WEIGHTS = {"critical": 12, "high": 7, "medium": 3, "low": 1, "info": 0}
-OVERALL_WEIGHTS = {"security": 0.50, "legal": 0.30, "cleanliness": 0.20}
+OVERALL_WEIGHTS = {"security": 0.40, "legal": 0.20, "test": 0.20, "cleanliness": 0.20}
 
 
 def security_score(files_examined: int, severity_counts: dict) -> int | None:
@@ -46,13 +49,16 @@ def legal_score(summary: dict | None) -> int | None:
     return round(100 * (passed + 0.5 * review) / denom)
 
 
-def overall_score(security: int | None, legal: int | None, ai_slop: int | None) -> int | None:
+def overall_score(security: int | None, legal: int | None, ai_slop: int | None,
+                test: int | None = None) -> int | None:
     """Blend the available meters; unmeasured ones drop out, weights renormalise."""
     parts: dict[str, float] = {}
     if security is not None:
         parts["security"] = float(security)
     if legal is not None:
         parts["legal"] = float(legal)
+    if test is not None:
+        parts["test"] = float(test)
     if ai_slop is not None:
         parts["cleanliness"] = 100.0 - float(ai_slop)
     if not parts:
@@ -63,10 +69,11 @@ def overall_score(security: int | None, legal: int | None, ai_slop: int | None) 
 
 
 def compute(files_examined: int, severity_counts: dict,
-            legal_summary: dict | None, ai_slop: int | None) -> dict:
-    """All four meters from one scan's evidence. ``None`` = not measurable."""
+            legal_summary: dict | None, ai_slop: int | None,
+            test: int | None = None) -> dict:
+    """All five meters from one scan's evidence. ``None`` = not measurable."""
     security = security_score(files_examined, severity_counts)
     legal = legal_score(legal_summary)
-    overall = overall_score(security, legal, ai_slop)
-    return {"security": security, "legal": legal,
-            "ai_slop": ai_slop, "overall": overall}
+    overall = overall_score(security, legal, ai_slop, test)
+    return {"security": security, "legal": legal, "ai_slop": ai_slop,
+            "test": test, "overall": overall}

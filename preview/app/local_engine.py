@@ -562,6 +562,27 @@ RULES = [
      "Target origin '*' hands the message - which may carry tokens or personal data - to whatever frame or opener receives it.",
      "Name the exact trusted origin as the target, never '*'."),
 
+    # ====================== request-data-to-sink flows ======================
+    # Single-line rules miss the shape of real attacks: tainted input travelling
+    # a few lines into a dangerous sink. These match source-to-sink flows
+    # inside one file (bounded window), the classic exploit paths.
+    ("sqli-flow", "request data flows into a database query", "high", "CWE-89",
+     re.compile(r"(?s)(?:req\.(?:body|query|params)|request\.(?:json|args|values|form|data))\b.{0,300}?\b(?:\.query\(|\.execute\(|cursor\.execute\(|\.run\()"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".php"),
+     "Untrusted input travels from the request into a database call without an obvious parameter binding - the shape of SQL injection even when a single-line check misses it.",
+     "Bind values as parameters ($1, ?) and never concatenate request data into SQL text."),
+    ("command-flow", "request data flows into command execution", "high", "CWE-78",
+     re.compile(r"(?s)(?:(?:req\.|request\.)[^\n]{0,200}?\b(?:exec|execSync|spawn|spawnSync|system|popen|shell_exec)\s*\(|\b(?:exec|execSync|spawn|spawnSync|system|popen|shell_exec)\s*\([^;\n]{0,200}?(?:req\.|request\.))"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".php", ".rb"),
+     "Data from the request reaches a command runner - if any of it is attacker-controlled, this is remote code execution.",
+     "Allow-list the exact command and arguments; never build commands from request data."),
+    ("xss-flow", "request data flows into innerHTML", "high", "CWE-79",
+     re.compile(r"(?s)(?:\.innerHTML\s*=[^\n]{0,250}?(?:req\.|request\.|location\.search|document\.URL|window\.name)|(?:req\.|request\.|location\.search|document\.URL|window\.name)[^\n]{0,250}?\.innerHTML\s*=)"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm"),
+     "Untrusted data reaching innerHTML is stored or reflected XSS: injected script runs in your users' browsers with their sessions.",
+     "Render as text, or sanitize with a real HTML sanitizer before assigning innerHTML."),
+    ("file-read-flow", "request data flows into a file read", "high", "CWE-22",
+     re.compile(r"(?s)(?:(?:req\.|request\.)[^\n]{0,200}?\b(?:readFile|readFileSync|sendFile|send_file|createReadStream)\s*\(|\b(?:readFile|readFileSync|sendFile|send_file|createReadStream)\s*\([^;\n]{0,200}?(?:req\.|request\.))"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".php"),
+     "A path influenced by the request is opened directly - ../ sequences turn this into reading arbitrary files such as .env or /etc/passwd.",
+     "Resolve against an allow-listed base directory and reject paths that escape it."),
+
     # ====================== dangerous files shipped ======================
     # These judge the file's name, not its contents: a .env or a private key
     # inside the upload is a secret already handed to anyone who downloads it.
@@ -764,11 +785,30 @@ def source_files(root: Path) -> list[Path]:
     return files
 
 
+# One scan reads every file several times (rules, lenses, legal, slop, test
+# reviews all open the same tree). Cache by (path, mtime_ns, size): a file the
+# fixer rewrites changes mtime and is re-read, so results stay exact while
+# repeat reads within a scan are free.
+_READ_CACHE: dict = {}
+
+
 def read_text(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
     except OSError:
         return ""
+    cached = _READ_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if len(_READ_CACHE) > 6000:
+        _READ_CACHE.clear()
+    _READ_CACHE[key] = text
+    return text
 
 
 def finding(title, severity, *, description, remediation, cwe=None, file=None,

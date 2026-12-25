@@ -405,7 +405,7 @@ function renderDashboard() {
     scoreWrap.hidden = true;
   }
 
-  /* quality meters (security / legal / AI slop / overall) */
+  /* quality meters (security / legal / AI slop / test / overall) */
   const meters = d.meters || {};
   const meterBand = (v, invert) => {
     if (v === null || v === undefined) return "info";
@@ -416,8 +416,23 @@ function renderDashboard() {
     ["Security", meters.security, false],
     ["Legal", meters.legal, false],
     ["AI slop", meters.ai_slop, true],
+    ["Test", meters.test, false],
     ["Overall", meters.overall, false],
   ];
+  const animateMeterNums = () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    $$("#dash-meters .meter-num").forEach((el) => {
+      const target = Number(el.dataset.v);
+      if (!el.dataset.v || reduce || !Number.isFinite(target)) return;
+      const t0 = performance.now(), dur = 700;
+      const tick = (t) => {
+        const k = Math.min(1, (t - t0) / dur);
+        el.textContent = Math.round(target * (1 - Math.pow(1 - k, 3)));
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  };
   const metersCard = $("#dash-meters-card");
   if (metersCard) {
     const anyMeter = mrows.some((r) => r[1] !== null && r[1] !== undefined);
@@ -428,9 +443,13 @@ function renderDashboard() {
         const shown = (v === null || v === undefined) ? "—" : v;
         const w = (v === null || v === undefined) ? 0 : Math.max(0, Math.min(100, v));
         return `<div class="sev-row"><span class="lbl">${esc(r[0])}</span>`
-          + `<div class="sev-track"><div class="sev-fill ${meterBand(v, r[2])}" style="width:${w}%"></div></div>`
-          + `<span class="num">${shown}</span></div>`;
+          + `<div class="sev-track"><div class="sev-fill ${meterBand(v, r[2])}" data-w="${w}"></div></div>`
+          + `<span class="num meter-num" data-v="${v === null || v === undefined ? "" : v}">${shown}</span></div>`;
       }).join("");
+      requestAnimationFrame(() => {
+        $$("#dash-meters .sev-fill").forEach((el) => { el.style.width = el.dataset.w + "%"; });
+        animateMeterNums();
+      });
     }
   }
 
@@ -497,7 +516,7 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 140} rules`],
+    ["Rule engine", true, `${S.counts.rules || 144} rules`],
     ["Lens engine", true, `${S.counts.lenses || 31} categories`],
     [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
     ["Verification", true, "evidence re-check"],
@@ -963,7 +982,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 31} detection lenses and ${counts.rules || 140} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 31} detection lenses and ${counts.rules || 144} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
@@ -1101,7 +1120,7 @@ function renderReport(chatId, r) {
     ${(() => { const mm = r.meters || {}; if (mm.overall === null || mm.overall === undefined) return "";
       const band = (v, inv) => { if (v === null || v === undefined) return "info"; const g = inv ? 100 - v : v; return g >= 75 ? "low" : g >= 45 ? "medium" : "high"; };
       const chip = (label, v, inv) => `<span class="sev-badge ${band(v, inv)}" style="margin-right:6px">${label} ${v === null || v === undefined ? "—" : v}</span>`;
-      return `<h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">Quality meters for this app</h3><p style="margin-top:var(--sp-2)">${chip("Security", mm.security, false)}${chip("Legal", mm.legal, false)}${chip("AI slop", mm.ai_slop, true)}${chip("Overall", mm.overall, false)}</p><p class="card-sub" style="margin-top:var(--sp-2)">Computed from this scan only. Security/legal/overall: higher is better. AI slop: lower is cleaner. Overall = security 50% · legal 30% · cleanliness 20%.</p>`; })()}
+      return `<h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">Quality meters for this app</h3><p style="margin-top:var(--sp-2)">${chip("Security", mm.security, false)}${chip("Legal", mm.legal, false)}${chip("AI slop", mm.ai_slop, true)}${chip("Test", mm.test, false)}${chip("Overall", mm.overall, false)}</p><p class="card-sub" style="margin-top:var(--sp-2)">Computed from this scan only. Security, legal, test and overall: higher is better. AI slop is the exception — lower is cleaner (0 = no slop signals). Overall = security 40% · legal 20% · test 20% · cleanliness 20%.</p>`; })()}
     ${(ai.used && (ai.priorities || []).length) ? `<h3 style="margin-top:var(--sp-4);font-size:var(--fs-md)">AI-recommended fix order</h3>`
       + `<ol style="margin:var(--sp-2) 0 0 18px;font-size:var(--fs-sm);color:var(--ink-2)">` + ai.priorities.map((p) =>
         `<li style="margin-bottom:4px"><b>${esc(p.id)}</b> — ${esc(p.reason)}</li>`).join("") + `</ol>` : ""}

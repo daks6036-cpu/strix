@@ -183,6 +183,13 @@ def review(root: str | Path | None) -> dict:
     n_files = len(texts)
     rels = list(texts)
     checks: list[dict] = []
+    root_names: set[str] = set()
+    try:
+        for _p in root.iterdir():
+            if _p.is_file():
+                root_names.add(_p.name.lower())
+    except OSError:
+        pass
 
     def page_file(words: tuple[str, ...]) -> str | None:
         for rel in sorted(rels):
@@ -253,6 +260,33 @@ def review(root: str | Path | None) -> dict:
                              f"A tracker loads at {tracker_hit[0]}:{tracker_hit[1]} with no consent gating found anywhere in the upload.",
                              "Load analytics/advertising scripts only after the user consents (default-denied consent mode), and re-check region rules for where consent is required.",
                              _ev(tracker_hit)))
+
+    # 3b. cookie policy when tracking or accounts exist ---------------------
+    cookie_page = page_file(("cookie",))
+    cookie_link = linked("cookie")
+    if not tracker_hit and not has_accounts:
+        checks.append(_check("cookie-policy-linked", "Cookie policy linked when tracking or accounts exist", "not-applicable", "info",
+                             "No trackers or user accounts were found, so no cookie policy is expected in this upload."))
+    elif cookie_page and cookie_link:
+        checks.append(_check("cookie-policy-linked", "Cookie policy linked when tracking or accounts exist", "pass", "info",
+                             f"Cookie policy found at {cookie_page} and linked from {cookie_link[0]}:{cookie_link[1]}.",
+                             "", cookie_page))
+    elif consent_hit:
+        checks.append(_check("cookie-policy-linked", "Cookie policy linked when tracking or accounts exist", "pass", "info",
+                             f"Consent/cookie-banner handling found at {consent_hit[0]}:{consent_hit[1]}"
+                             + ("." if cookie_page else ", but no separate cookie policy page was found."),
+                             "Also publish a cookie policy page listing the cookies you set, and link it from the banner and footer.",
+                             _ev(consent_hit)))
+    elif cookie_page:
+        checks.append(_check("cookie-policy-linked", "Cookie policy linked when tracking or accounts exist", "issue", "low",
+                             f"A cookie policy page exists ({cookie_page}) but no link to it was found in the upload.",
+                             "Link the cookie policy from the footer and any consent banner.",
+                             cookie_page))
+    else:
+        checks.append(_check("cookie-policy-linked", "Cookie policy linked when tracking or accounts exist", "issue", "medium",
+                             "Tracking or accounts are present but no cookie policy page or consent banner was found anywhere in the upload.",
+                             "Publish a cookie policy listing every cookie/tracker you set, link it from the footer, and gate non-essential cookies on consent.",
+                             _ev(tracker_hit) or _ev(accounts_hit)))
 
     # 4-6. account lifecycle ---------------------------------------------------
     if not has_accounts:
@@ -410,6 +444,20 @@ def review(root: str | Path | None) -> dict:
                              "No accounts or privacy page in this upload, so no retention statement is expected here."))
 
     # 14. security contact ---------------------------------------------------------
+    license_file = next((n for n in sorted(root_names)
+                         if n.startswith(("license", "licence", "copying"))), None)
+    if license_file:
+        checks.append(_check("license-file", "Project license file present", "pass", "info",
+                             f"License file found at the project root: {license_file}.",
+                             "", license_file))
+    elif n_files:
+        checks.append(_check("license-file", "Project license file present", "needs-review", "info",
+                             "No LICENSE file at the project root. Proprietary products may not need one; code others are meant to reuse or redistribute usually does.",
+                             "Decide the license intent for this code and add the matching LICENSE file if reuse or distribution is intended."))
+    else:
+        checks.append(_check("license-file", "Project license file present", "not-applicable", "info",
+                             "No files were examined."))
+
     sec_file = next((r for r in rels if r.lower().endswith("security.txt")), None)
     sec_hit = _hit(_SECURITY_CONTACT, texts)
     if sec_file or sec_hit:

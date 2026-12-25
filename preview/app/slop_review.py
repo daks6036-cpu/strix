@@ -74,6 +74,14 @@ _TEXT_SIGNALS = [
      "Placeholder image service in shipped code",
      "Stock stand-in images in the product look unfinished because they are.",
      "Host the real images with the app and reference them directly."),
+    (r"\bdebugger\s*;", "debugger-statement", 5, 2, "low",
+     "debugger statement left in shipped code",
+     "A stray debugger; pauses execution when devtools are open - a leftover from debugging that never got cleaned up.",
+     "Remove the debugger statement (and the debug session that created it)."),
+    (r"\balert\s*\(", "alert-leftover", 3, 3, "low",
+     "alert() call left in shipped code",
+     "alert() popups are demo/debug scaffolding that end users should never see.",
+     "Replace alerts with proper in-app notifications, or remove them."),
     (r"catch\s*(?:\([^)]*\))?\s*\{\s*(?://[^\n]*)?\s*\}",
      "empty-catch", 3, 4, "low",
      "Empty error handler swallows failures",
@@ -208,6 +216,19 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                              "Comments merely restate the next line of code",
                              "Comments like \"import the libraries\" above an import add noise, not understanding - a common generated-code tell.",
                              "Remove narration comments; let names and structure carry the obvious.", lines=lines))
+
+    run = 0
+    best_run = 0
+    for ln in lines:
+        s = ln.lstrip()
+        codey = s.startswith(("//", "#")) and re.search(r"(;|\{|\bfunction\s|\bconst\s|\bvar\s|\breturn\s|=>)", s)
+        run = run + 1 if codey else 0
+        best_run = max(best_run, run)
+    if best_run >= 3:
+        sigs.append(_sig("commented-out-code", 6, rel, 1, "low",
+                         f"Block of ~{best_run} commented-out code lines",
+                         "Dead code kept as comments is generated-code archaeology: it rots, confuses readers, and hides the real logic.",
+                         "Delete commented-out code; version control remembers it better than comments do.", lines=lines))
 
     emoji = len(_EMOJI.findall(text))
     if emoji >= 5:

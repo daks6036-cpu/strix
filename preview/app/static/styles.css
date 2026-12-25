@@ -338,12 +338,18 @@ code, pre { font-family: var(--font-mono); }
 .stat-foot { color: var(--dim); font-size: var(--fs-xs); margin-top: 2px; }
 
 /* score dial */
+/* registered so the dial's --p custom property can transition (sweep animation) */
+@property --p {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 .score-dial { display: flex; align-items: center; gap: var(--sp-5); }
 .dial {
   --p: 0; width: 120px; height: 120px; border-radius: 50%; flex: 0 0 120px;
   background: conic-gradient(var(--accent) calc(var(--p) * 1%), rgba(var(--rgb), 0.08) 0);
   display: grid; place-items: center;
-  transition: background var(--t-slow);
+  transition: --p 900ms cubic-bezier(0.22, 0.7, 0.3, 1);
 }
 .dial-in {
   width: 96px; height: 96px; border-radius: 50%; background: var(--card);
@@ -965,3 +971,6 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
   .stat-value { font-size: var(--fs-xl); }
   .hide-phone { display: none !important; }
 }
+
+/* meter numbers: steady width while counting up */
+.meter-num { font-variant-numeric: tabular-nums; }

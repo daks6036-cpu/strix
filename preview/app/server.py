@@ -1784,12 +1784,13 @@ def check_email_signup(body: dict) -> tuple[dict | None, str]:
 
 def _dashboard_meters(ids: list[str], security: int | None) -> dict:
     """Account-level meters: security from finding weights (computed by the
-    caller), legal and AI-slop averaged across this account's chats that have
-    stored per-scan meters, overall blended from the three. A chat without
+    caller), legal, AI-slop and test averaged across this account's chats that
+    have stored per-scan meters, overall blended from the four. A chat without
     stored meters (never pipeline-scanned) contributes nothing - the meter
     then honestly reflects only the scans that measured it."""
     legal_vals: list[float] = []
     slop_vals: list[float] = []
+    test_vals: list[float] = []
     for cid in ids:
         doc = load_chat(cid) or {}
         m = doc.get("meters") or {}
@@ -1797,14 +1798,18 @@ def _dashboard_meters(ids: list[str], security: int | None) -> dict:
             legal_vals.append(float(m["legal"]))
         if isinstance(m.get("ai_slop"), (int, float)):
             slop_vals.append(float(m["ai_slop"]))
+        if isinstance(m.get("test"), (int, float)):
+            test_vals.append(float(m["test"]))
     legal_m = round(sum(legal_vals) / len(legal_vals)) if legal_vals else None
     slop_m = round(sum(slop_vals) / len(slop_vals)) if slop_vals else None
+    test_m = round(sum(test_vals) / len(test_vals)) if test_vals else None
     try:
         import meters as _meters_mod  # noqa: PLC0415
-        overall = _meters_mod.overall_score(security, legal_m, slop_m)
+        overall = _meters_mod.overall_score(security, legal_m, slop_m, test_m)
     except Exception:  # noqa: BLE001
         overall = None
-    return {"security": security, "legal": legal_m, "ai_slop": slop_m, "overall": overall}
+    return {"security": security, "legal": legal_m, "ai_slop": slop_m,
+            "test": test_m, "overall": overall}
 
 
 def _dashboard(user_id: str | None) -> dict:
@@ -1821,7 +1826,7 @@ def _dashboard(user_id: str | None) -> dict:
         "by_severity": {}, "by_status": {}, "by_source": {}, "by_agent": {},
         "by_verification": {}, "top_files": [], "scans": 0, "chats": len(ids),
         "security_total": 0, "legal_open": 0,
-        "meters": {"security": None, "legal": None, "ai_slop": None, "overall": None},
+        "meters": {"security": None, "legal": None, "ai_slop": None, "test": None, "overall": None},
         "fix_rate": None, "task_done": 0, "agents": 0, "cloud": cloud.status(),
         "mcp": _mcp_ready(user_id),
     }
@@ -1850,9 +1855,10 @@ def _dashboard(user_id: str | None) -> dict:
             # security risk; legal gaps are reported separately (legal_open).
             if open_:
                 legal_open += 1
-        elif source == "ai-slop":
-            # AI-slop findings measure code cleanliness, not attack surface;
-            # they are counted in totals/by_source but not in the security score.
+        elif source in {"ai-slop", "test-review"}:
+            # AI-slop findings measure code cleanliness and test-review findings
+            # measure testing/performance health, not attack surface; both are
+            # counted in totals/by_source but not in the security score.
             pass
         else:
             sec_total += 1
@@ -1865,7 +1871,7 @@ def _dashboard(user_id: str | None) -> dict:
             by_verification[verification] = by_verification.get(verification, 0) + 1
         if path:
             files[path] = files.get(path, 0) + 1
-        if open_ and source not in {"legal", "ai-slop"}:
+        if open_ and source not in {"legal", "ai-slop", "test-review"}:
             open_weight += weights.get(severity, 2)
         else:
             fixed += 1

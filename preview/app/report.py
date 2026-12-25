@@ -330,6 +330,17 @@ def _slop_review_for(chat_id: str, chat: dict) -> dict:
                 "score": None, "signals": []}
 
 
+def _test_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic test & performance review of the chat's current source."""
+    try:
+        import test_review  # noqa: PLC0415
+        return test_review.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "code_files": 0,
+                "test_files": 0, "test_cases": 0, "lines": 0, "score": None,
+                "subscores": {}, "signals": []}
+
+
 def build_report(chat_id: str, user_id: str | None = None) -> dict:
     """Build the structured report from recorded results. Deterministic."""
     chat = _read_chat(chat_id)
@@ -341,6 +352,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     visible = visible + swarm_items
     legal = _legal_review_for(chat_id, chat)
     slop = _slop_review_for(chat_id, chat)
+    testrev = _test_review_for(chat_id, chat)
     sev = _severity_counts(visible)
     states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}
@@ -404,8 +416,8 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     try:
         import meters as _meters_mod  # noqa: PLC0415
         _sec_visible = [f for f in visible
-                        if f.get("source") not in {"legal", "ai-slop"}
-                        and f.get("category") != "ai-slop"
+                        if f.get("source") not in {"legal", "ai-slop", "test-review"}
+                        and f.get("category") not in {"ai-slop", "test-performance"}
                         and f.get("fix_status") not in {"fixed", "patched", "verified"}]
         _sec_counts = _severity_counts(_sec_visible)
         meters_dict = _meters_mod.compute(
@@ -413,11 +425,16 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             _sec_counts,
             (legal.get("summary") if legal.get("available") else None),
             (slop.get("score") if slop.get("available") else None),
+            (testrev.get("score") if testrev.get("available") else None),
         )
         meters_dict["ai_slop_points"] = slop.get("points")
         meters_dict["ai_slop_files"] = slop.get("files_examined")
+        meters_dict["test_cases"] = testrev.get("test_cases")
+        meters_dict["test_files"] = testrev.get("test_files")
+        meters_dict["code_files"] = testrev.get("code_files")
     except Exception:  # noqa: BLE001
-        meters_dict = {"security": None, "legal": None, "ai_slop": None, "overall": None}
+        meters_dict = {"security": None, "legal": None, "ai_slop": None,
+                       "test": None, "overall": None}
     if meters_dict.get("overall") is not None:
         def _mval(key: str) -> str:
             v = meters_dict.get(key)
@@ -425,6 +442,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         exec_summary += (
             f" Quality meters for this scan: security {_mval('security')}/100, "
             f"legal {_mval('legal')}/100, AI slop {_mval('ai_slop')}/100 (lower is cleaner), "
+            f"test {_mval('test')}/100, "
             f"overall {_mval('overall')}/100 - each computed from this upload's own findings.")
     try:
         import agents as _agent_mod  # noqa: PLC0415
@@ -462,12 +480,22 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"for placeholder text, unwritten implementations, mock data, dead imports, "
             f"empty error handlers and similar generated-code tells. Score "
             f"{slop.get('score')}/100 (higher = more slop), computed from these files only.")
+    if testrev.get("available"):
+        _subs = testrev.get("subscores") or {}
+        methodology_steps.append(
+            f"Test & performance review over {testrev.get('code_files', 0)} code file(s) and "
+            f"{testrev.get('test_files', 0)} test file(s) ({testrev.get('test_cases', 0)} test "
+            f"case(s)): subscores tests {_subs.get('tests')}, performance "
+            f"{_subs.get('performance')}, project health {_subs.get('health')} - blended into "
+            f"the Test meter ({testrev.get('score')}/100, higher = better tested and healthier). "
+            "Uploaded code is analysed statically, never executed.")
     if meters_dict.get("overall") is not None:
         methodology_steps.append(
             "Quality meters: security = 100 minus weighted open security findings "
             "(critical 12, high 7, medium 3, low 1); legal = pass share of applicable "
-            "legal checks (needs-review counts half); AI slop from the slop review; "
-            "overall blends security 50%, legal 30%, cleanliness 20%.")
+            "legal checks (needs-review counts half); AI slop from the slop review "
+            "(higher = worse); test from the test & performance review; "
+            "overall blends security 40%, legal 20%, test 20%, cleanliness 20%.")
     if agent_rows:
         ran = [r["agent_id"] for r in agent_rows if r["status"] == "done"]
         skipped = [r["agent_id"] for r in agent_rows if r["status"] == "skipped"]
@@ -543,6 +571,14 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         "meters": meters_dict,
         "ai_slop": {"score": slop.get("score"), "points": slop.get("points"),
                     "files_examined": slop.get("files_examined"), "lines": slop.get("lines")},
+        "test_review": {"score": testrev.get("score"), "subscores": testrev.get("subscores"),
+                        "test_cases": testrev.get("test_cases"),
+                        "test_files": testrev.get("test_files"),
+                        "code_files": testrev.get("code_files"),
+                        "files_examined": testrev.get("files_examined"),
+                        "lines": testrev.get("lines"),
+                        "health_present": testrev.get("health_present"),
+                        "signals": testrev.get("signals")},
         "limitations": limitations,
         "ai": {"used": False, "provider": None, "model": None, "generated_at": None,
                "executive_summary": "", "priorities": [], "finding_notes": {},
@@ -652,7 +688,8 @@ def render_markdown(report: dict) -> str:
             return str(v) if v is not None else "not measured"
         add("")
         add(f"Quality meters: security {_mv('security')}/100 · legal {_mv('legal')}/100 · "
-            f"AI slop {_mv('ai_slop')}/100 (lower is cleaner) · overall {_mv('overall')}/100")
+            f"AI slop {_mv('ai_slop')}/100 (lower is cleaner) · test {_mv('test')}/100 · "
+            f"overall {_mv('overall')}/100")
     add("")
     priorities = ai.get("priorities") or []
     if ai.get("used") and priorities:

@@ -426,3 +426,76 @@ sloppy app (legal 29 · slop 67 · overall 55 live) whose security meter is
 recomputed independently from its findings, a clean app scoring low-slop /
 high-legal / high-overall on the same flow, per-app distinctness (nothing
 seeded), stored meters, markdown meters, and dashboard-meter consistency.
+
+## Addendum 4: the Test meter, deeper checks, meter guide, animation & speed
+
+### Fifth meter — Test (test_review.py, new)
+The Verification agent is now **Verification & Testing**: before re-matching
+findings it runs a deterministic test & performance review over the upload
+(`test_review.review`) and records its signals as findings (category
+`test-performance`, source `test-review` — excluded from the security meter
+exactly like legal and AI-slop findings). Three evidence-based subscores
+blend into the Test meter (higher = better tested and healthier):
+
+- **tests (45%)** — test files vs code files, case density, assertion ratio,
+  with penalties for skipped/xfail and always-true trivial assertions.
+  Absent tests score 0 and say so. Tiny trees (≤2 code files and <80 lines)
+  drop this subscore instead of inventing a penalty.
+- **performance (35%)** — capped deductions per pattern: DB/network calls
+  inside loops (N+1), unbounded `SELECT *`/fetch-all, blocking sync calls
+  (`readFileSync`, `time.sleep`), fixed-interval polling, nested loops,
+  catastrophic regexes, whole-log reads.
+- **health (20%)** — lockfile, CI config, README, `.env.example`, `.gitignore`.
+
+Uploaded code is analysed statically and never executed; the report says so.
+
+### More rules and checks everywhere
+- **4 source-to-sink flow rules** (144 static rules total): request data
+  reaching a DB query (`sqli-flow`), a command runner (`command-flow`),
+  `innerHTML` (`xss-flow`) or a file read (`file-read-flow`) — the exploit
+  shapes single-line rules miss. Both argument orders are matched; a
+  parameterised query stays clean.
+- **Legal +2 checks (18 total):** cookie-policy-linked (tracker/accounts
+  present but no cookie page or consent banner) and license-file.
+- **AI slop +3 signals:** `debugger;` leftovers, `alert()` calls, and blocks
+  of commented-out code; the same two leftovers joined the `ai-slop` lens
+  checks (still 31 categories).
+
+### Overall rebalance + visible directions
+Overall now blends security 40% · legal 20% · test 20% · cleanliness 20%
+(renormalised over measured meters) in `meters.py`, the report, the
+dashboard and every explainer. The dashboard meters card, the report modal
+and the generated report text now state the directions in plain language:
+higher is better for Security, Legal, Test and Overall; AI slop is the
+exception — lower is cleaner (0 = no slop signals). UI counts updated to
+144 rules everywhere (landing stat defaults, app fallbacks, browser test).
+
+### Animation
+Dashboard meter bars animate 0 → value with counting numbers (700ms,
+ease-out cubic), the security dial sweeps via a registered `@property --p`
+transition, and cards keep their staggered rise. Everything still collapses
+under `prefers-reduced-motion` (CSS media query plus a JS guard in the
+count-up).
+
+### Performance work
+- `local_engine.read_text` gained a stat-keyed cache ((path, mtime_ns, size),
+  capped at 6000 entries): rules, lenses, legal, slop and test reviews all
+  read the same tree repeatedly, so repeat reads within a scan are now free,
+  while a file the fixer rewrites changes mtime and is re-read exactly.
+- `test_review` now walks the tree once, collecting source files and
+  health-check file names together, instead of two separate `rglob` passes.
+
+### Evidence (executed this run)
+- Full suite: **243 executed, 243 passed** (browser tests included, zero
+  console errors). New checks cover the Test meter on a well-tested vs an
+  untested/slow fixture, all four flow rules firing, the two new legal
+  verdicts, and the debugger/alert slop signals.
+- Live run (real uploads through the running server, then cleaned up):
+  a well-tested shop backend scored security 100 · legal 81 · AI slop 0 ·
+  **test 91** (tests 79 / performance 100 / health 100, 5 cases) ·
+  overall 94; a sloppy untested game app with flowing request-data vulns
+  scored security 0 · legal 62 · AI slop 38 · **test 20** (tests 0 /
+  performance 58 / health 0) · overall 29. Dashboard averages matched the
+  hand-computed means. Screenshots: `.shots/live5-dashboard.png`,
+  `.shots/live5-report.png` — meter bars visible at their animated widths,
+  no console errors.

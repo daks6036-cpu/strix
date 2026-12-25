@@ -370,7 +370,7 @@ def run_all() -> None:
     check("health endpoint ok", status == 200 and isinstance(health, dict), str(health)[:80])
     status, stats = anon.get("/api/stats")
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 31 and stats.get("rules") == 140,
+          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 31 and stats.get("rules") == 144,
           str(stats))
     status, agents = anon.get("/api/agents")
     check("agent roster has exactly eleven real agents",
@@ -732,12 +732,12 @@ def run_all() -> None:
           not leaked, str(leaked)[:220])
 
     # ---- quality meters: computed per app, never seeded -----------------------
-    section("quality meters (security / legal / AI slop / overall)")
+    section("quality meters (security / legal / AI slop / test / overall)")
     import meters as _meters  # noqa: PLC0415
     import slop_review as _slop  # noqa: PLC0415
 
     check("meters: empty evidence measures nothing (None, not a number)",
-          _meters.compute(0, {}, None, None) == {"security": None, "legal": None, "ai_slop": None, "overall": None},
+          _meters.compute(0, {}, None, None) == {"security": None, "legal": None, "ai_slop": None, "test": None, "overall": None},
           str(_meters.compute(0, {}, None, None)))
     check("meters: security weights severities, clean codebase is 100",
           _meters.security_score(50, {}) == 100
@@ -746,11 +746,12 @@ def run_all() -> None:
     check("meters: legal is the pass share, needs-review counts half",
           _meters.legal_score({"pass": 6, "issue": 2, "needs-review": 2}) == 70,
           str(_meters.legal_score({"pass": 6, "issue": 2, "needs-review": 2})))
-    check("meters: overall blends 50/30/20 and renormalises when one is unmeasured",
-          _meters.overall_score(80, 60, 20) == round(0.5 * 80 + 0.3 * 60 + 0.2 * 80)
+    check("meters: overall blends 40/20/20/20 and renormalises when one is unmeasured",
+          _meters.overall_score(80, 60, 20, 90) == round(0.4 * 80 + 0.2 * 60 + 0.2 * 80 + 0.2 * 90)
+          and _meters.overall_score(80, 60, 20) == round((0.4 * 80 + 0.2 * 60 + 0.2 * 80) / 0.8)
           and _meters.overall_score(80, None, None) == 80
           and _meters.overall_score(None, None, 30) == 70,
-          f"{_meters.overall_score(80, 60, 20)} / {_meters.overall_score(80, None, None)} / {_meters.overall_score(None, None, 30)}")
+          f"{_meters.overall_score(80, 60, 20, 90)} / {_meters.overall_score(80, 60, 20)} / {_meters.overall_score(80, None, None)} / {_meters.overall_score(None, None, 30)}")
     check("meters: different evidence gives different overalls (computed, not seeded)",
           _meters.overall_score(95, 90, 5) != _meters.overall_score(40, 30, 70),
           "identical outputs for different inputs")
@@ -843,7 +844,7 @@ def run_all() -> None:
     # the report number must be reproducible from evidence, not stored magic.
     sec_counts = {}
     for f in ((doc_a or {}).get("findings") or []):
-        if (f.get("source") in {"legal", "ai-slop"} or f.get("category") == "ai-slop"
+        if (f.get("source") in {"legal", "ai-slop", "test-review"} or f.get("category") in {"ai-slop", "test-performance"}
                 or f.get("false_positive") or f.get("fix_status") in {"fixed", "patched", "verified"}):
             continue
         sev = str(f.get("severity") or "info").lower()
@@ -852,8 +853,8 @@ def run_all() -> None:
     check("sloppy app: security meter reproducible from findings",
           m_a.get("security") == _meters.security_score(files_a, sec_counts),
           f"report={m_a.get('security')} recomputed={_meters.security_score(files_a, sec_counts)} counts={sec_counts} files={files_a}")
-    check("sloppy app: overall is the documented blend of its three meters",
-          m_a.get("overall") == _meters.overall_score(m_a.get("security"), m_a.get("legal"), m_a.get("ai_slop")),
+    check("sloppy app: overall is the documented blend of its meters",
+          m_a.get("overall") == _meters.overall_score(m_a.get("security"), m_a.get("legal"), m_a.get("ai_slop"), m_a.get("test")),
           str(m_a)[:200])
 
     # App B: same upload flow, clean code, linked policies - meters must differ.
@@ -911,9 +912,90 @@ def run_all() -> None:
     status, dash_c = carol.get("/api/dashboard")
     dm = (dash_c or {}).get("meters") or {}
     check("dashboard meters present and internally consistent",
-          dm.get("legal") is not None and dm.get("ai_slop") is not None
-          and dm.get("overall") == _meters.overall_score(dm.get("security"), dm.get("legal"), dm.get("ai_slop")),
+          dm.get("legal") is not None and dm.get("ai_slop") is not None and dm.get("test") is not None
+          and dm.get("overall") == _meters.overall_score(dm.get("security"), dm.get("legal"), dm.get("ai_slop"), dm.get("test")),
           str(dm)[:220])
+
+    # ---- test & performance review, flow rules, legal/slop depth -------------
+    section("test & performance review (Test meter), flow rules, deeper legal/slop")
+    import test_review as _testrev  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "app.py").write_text(
+            "def get_user(db, uid):\n    return db.execute('SELECT id FROM users WHERE id = ?', (uid,)).fetchone()\n\n"
+            "def list_users(db):\n    return db.execute('SELECT id FROM users LIMIT 100').fetchall()\n", encoding="utf-8")
+        (root / "lib.py").write_text(
+            "def add(a, b):\n    return a + b\n\ndef slug(text):\n    return '-'.join(text.lower().split())\n", encoding="utf-8")
+        (root / "store.py").write_text(
+            "def count_users(db):\n    row = db.execute('SELECT COUNT(*) FROM users').fetchone()\n"
+            "    return int(row[0]) if row else 0\n\ndef rename(db, uid, name):\n"
+            "    db.execute('UPDATE users SET name = ? WHERE id = ?', (name, uid))\n    db.commit()\n"
+            "    return get_user(db, uid)\n", encoding="utf-8")
+        tests_dir = root / "tests"; tests_dir.mkdir()
+        (tests_dir / "test_app.py").write_text(
+            "from app import get_user\nfrom lib import add, slug\n\n"
+            "def test_add():\n    assert add(2, 3) == 5\n\n"
+            "def test_slug():\n    assert slug('Hello World') == 'hello-world'\n\n"
+            "def test_missing(db):\n    assert get_user(db, 999) is None\n", encoding="utf-8")
+        (root / "README.md").write_text("# Shop\nRun: pip install -r requirements.txt\n", encoding="utf-8")
+        (root / "package-lock.json").write_text("{}\n", encoding="utf-8")
+        (root / ".gitignore").write_text("node_modules/\n.env\n", encoding="utf-8")
+        (root / ".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
+        wf = root / ".github" / "workflows"; wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text("name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pytest\n", encoding="utf-8")
+        good_t = _testrev.review(root)
+        check("test review: well-tested project scores high with every subscore measured",
+              good_t["available"] and good_t["score"] is not None and good_t["score"] >= 70
+              and good_t["test_cases"] >= 3 and good_t["subscores"]["performance"] == 100
+              and good_t["subscores"]["tests"] is not None and good_t["subscores"]["health"] == 100,
+              f"score={good_t.get('score')} sub={good_t.get('subscores')} cases={good_t.get('test_cases')}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "app.py").write_text(
+            "import time\n\ndef load(db, ids):\n    out = []\n    for i in ids:\n"
+            "        out.append(db.execute('SELECT * FROM orders').fetchall())\n    return out\n\n"
+            "def slow():\n    time.sleep(2)\n    return 'ok'\n", encoding="utf-8")
+        bad_t = _testrev.review(root)
+        types_b = {s["type"] for s in bad_t["signals"]}
+        check("test review: untested slow code scores low and names the patterns",
+              bad_t["available"] and bad_t["score"] is not None and bad_t["score"] <= 60
+              and "loop-io" in types_b and "unbounded" in types_b,
+              f"score={bad_t.get('score')} types={sorted(types_b)}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "a.js").write_text(
+            "app.post('/x', (req, res) => {\n"
+            "  const name = req.body.name;\n"
+            "  db.query('SELECT * FROM users WHERE name = ' + name);\n"
+            "  exec('convert ' + req.query.file);\n"
+            "  el.innerHTML = location.search;\n"
+            "  res.sendFile(req.query.path);\n"
+            "});\n", encoding="utf-8")
+        import local_engine as _le  # noqa: PLC0415
+        hits = _le.rule_scan(_le.source_files(root), root)
+        rules_hit = {h.get("fix_rule") for h in hits}
+        check("flow rules catch request-data-to-sink exploit paths",
+              {"sqli-flow", "command-flow", "xss-flow", "file-read-flow"} <= rules_hit,
+              str(sorted(r for r in rules_hit if r and "flow" in r)))
+    import legal_review as _legal  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "index.html").write_text(
+            '<html><head><title>Shop</title><script src="https://www.googletagmanager.com/gtm.js"></script></head>'
+            '<body><a href="/privacy">Privacy</a> <a href="/terms">Terms</a></body></html>', encoding="utf-8")
+        legal_out = _legal.review(root)
+        by_id = {c["id"]: c["status"] for c in legal_out["checks"]}
+        check("legal review: cookie-policy and license checks present with sane verdicts",
+              by_id.get("cookie-policy-linked") == "issue" and by_id.get("license-file") == "needs-review",
+              str(by_id))
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "a.js").write_text("function f() {\n  debugger;\n  alert('hi');\n  return 1;\n}\n", encoding="utf-8")
+        slop2 = _slop.review(root)
+        stypes = {s["type"] for s in slop2["signals"]}
+        check("slop review: debugger/alert leftovers are flagged",
+              "debugger-statement" in stypes and "alert-leftover" in stypes,
+              str(sorted(stypes)))
 
     # ---- supabase backend -----------------------------------------------------
     section("supabase backend (real PostgREST endpoint)")

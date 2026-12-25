@@ -158,13 +158,13 @@ AGENTS: list[dict] = [
     },
     {
         "id": "verification",
-        "name": "Verification",
-        "role": "Re-checks every finding against the current source and marks it confirmed, potential or unverified; removes duplicates.",
-        "input": "All findings recorded for this chat and the source tree.",
-        "output": "Each finding carries a verification state and a note with the reason.",
-        "tools": ["evidence re-match against current files", "deduplication"],
-        "runs_when": "The chat has at least one finding.",
-        "done_when": "Every finding has a verification state and duplicates are removed.",
+        "name": "Verification & Testing",
+        "role": "Re-checks every finding against the current source and marks it confirmed, potential or unverified; removes duplicates. Also assesses how well the app is tested and how it performs: test-suite quality, performance-risk patterns, and project health (lockfile, CI, docs), feeding the Test meter.",
+        "input": "All findings recorded for this chat, the source tree, and its test files.",
+        "output": "Each finding carries a verification state and a note with the reason; test/performance findings recorded with evidence.",
+        "tools": ["evidence re-match against current files", "deduplication", "test_review.review (test quality, performance risks, project health)"],
+        "runs_when": "The chat has at least one finding or a source tree to test-review.",
+        "done_when": "Every finding has a verification state, duplicates are removed, and the test & performance review has run.",
         "categories": [],
     },
     {
@@ -689,12 +689,49 @@ def _line_of(text: str, needle: str) -> int:
 # ------------------------------------------------------------------ verifier
 
 def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dict:
-    """Re-check every recorded finding against the source as it is now."""
+    """Test & performance review, then re-check every finding against the source."""
+    test_stats: dict = {}
+    if root is not None:
+        try:
+            import test_review  # noqa: PLC0415
+            tout = test_review.review(root)
+            if tout.get("available"):
+                titems = [{
+                    "title": s.get("title") or "Test/performance signal",
+                    "severity": s.get("severity") or "low",
+                    "description": s.get("detail") or "",
+                    "remediation": s.get("remediation") or "",
+                    "cwe": "",
+                    "category": "test-performance",
+                    "_source": "test-review",
+                    "confidence": "high",
+                    "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
+                    "analysis": f"Test/performance signal `{s.get('type')}`.",
+                    "code_locations": [{"file": s.get("file") or "",
+                                        "start_line": int(s.get("line") or 1),
+                                        "snippet": s.get("snippet") or ""}],
+                } for s in (tout.get("signals") or [])]
+                added, attributed = _merge_findings(
+                    chat_id, AGENT_BY_ID["verification"], titems)
+                subs = tout.get("subscores") or {}
+                ctx.line(f"Test & performance review: Test meter {tout.get('score')}/100 "
+                         f"(tests {subs.get('tests')}, performance {subs.get('performance')}, "
+                         f"project health {subs.get('health')}); {tout.get('test_cases', 0)} test "
+                         f"case(s) in {tout.get('test_files', 0)} test file(s) across "
+                         f"{tout.get('code_files', 0)} code file(s). {added} finding(s) recorded, "
+                         f"{attributed} already present.")
+                test_stats = {"test_score": tout.get("score"), "test_subscores": subs,
+                              "test_cases": tout.get("test_cases"), "test_files": tout.get("test_files"),
+                              "code_files": tout.get("code_files"),
+                              "test_signals": len(titems), "test_new": added}
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Test & performance review failed: {exc}")
     chat = _read_chat(chat_id) or {}
     findings = chat.get("findings") or []
     if not findings:
         ctx.line("No findings recorded; verification has nothing to check.")
-        return {"checked": 0, "confirmed": 0, "potential": 0, "unverified": 0, "duplicates_removed": 0}
+        return {"checked": 0, "confirmed": 0, "potential": 0, "unverified": 0,
+                "duplicates_removed": 0, **test_stats}
     confirmed = potential = unverified = duplicates = 0
     seen: dict[tuple, dict] = {}
     kept: list[dict] = []
@@ -781,7 +818,7 @@ def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dic
     ctx.line(f"Checked {len(kept)} findings: {confirmed} confirmed, {potential} potential, "
              f"{unverified} unverified, {duplicates} duplicates removed.")
     return {"checked": len(kept), "confirmed": confirmed, "potential": potential,
-            "unverified": unverified, "duplicates_removed": duplicates}
+            "unverified": unverified, "duplicates_removed": duplicates, **test_stats}
 
 
 # ----------------------------------------------------------------- the report
