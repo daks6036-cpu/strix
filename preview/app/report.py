@@ -298,22 +298,36 @@ def _swarm_findings_merged(chat_id: str, chat_findings: list[dict]) -> tuple[lis
     return out, stats
 
 
+def _source_root(chat_id: str, chat: dict):
+    """The chat's current source tree, resolved the same way everywhere."""
+    try:
+        import agents as _agents  # noqa: PLC0415
+        root = _agents.source_dir_for(chat)
+    except Exception:  # noqa: BLE001
+        root = None
+    if root is None:
+        guess = DATA_DIR / "sources" / chat_id
+        root = guess if guess.is_dir() else None
+    return root
+
+
 def _legal_review_for(chat_id: str, chat: dict) -> dict:
     """Deterministic legal review of the chat's current source tree."""
     try:
         import legal_review  # noqa: PLC0415
-        root = None
-        try:
-            import agents as _agents  # noqa: PLC0415
-            root = _agents.source_dir_for(chat)
-        except Exception:  # noqa: BLE001
-            root = None
-        if root is None:
-            guess = DATA_DIR / "sources" / chat_id
-            root = guess if guess.is_dir() else None
-        return legal_review.review(root)
+        return legal_review.review(_source_root(chat_id, chat))
     except Exception:  # noqa: BLE001
         return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+
+
+def _slop_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic AI-slop review of the chat's current source tree."""
+    try:
+        import slop_review  # noqa: PLC0415
+        return slop_review.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "lines": 0, "points": 0,
+                "score": None, "signals": []}
 
 
 def build_report(chat_id: str, user_id: str | None = None) -> dict:
@@ -326,6 +340,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     swarm_items, swarm_stats = _swarm_findings_merged(chat_id, visible)
     visible = visible + swarm_items
     legal = _legal_review_for(chat_id, chat)
+    slop = _slop_review_for(chat_id, chat)
     sev = _severity_counts(visible)
     states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}
@@ -385,6 +400,32 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"(see the legal section below); those are product and legal gaps, not security "
             f"vulnerabilities, and are attributed to the Legal & Compliance agent wherever they appear.")
 
+    # ---- quality meters: computed from this scan's evidence only
+    try:
+        import meters as _meters_mod  # noqa: PLC0415
+        _sec_visible = [f for f in visible
+                        if f.get("source") not in {"legal", "ai-slop"}
+                        and f.get("category") != "ai-slop"
+                        and f.get("fix_status") not in {"fixed", "patched", "verified"}]
+        _sec_counts = _severity_counts(_sec_visible)
+        meters_dict = _meters_mod.compute(
+            int(source.get("files") or recon.get("files_total") or 0),
+            _sec_counts,
+            (legal.get("summary") if legal.get("available") else None),
+            (slop.get("score") if slop.get("available") else None),
+        )
+        meters_dict["ai_slop_points"] = slop.get("points")
+        meters_dict["ai_slop_files"] = slop.get("files_examined")
+    except Exception:  # noqa: BLE001
+        meters_dict = {"security": None, "legal": None, "ai_slop": None, "overall": None}
+    if meters_dict.get("overall") is not None:
+        def _mval(key: str) -> str:
+            v = meters_dict.get(key)
+            return str(v) if v is not None else "not measured"
+        exec_summary += (
+            f" Quality meters for this scan: security {_mval('security')}/100, "
+            f"legal {_mval('legal')}/100, AI slop {_mval('ai_slop')}/100 (lower is cleaner), "
+            f"overall {_mval('overall')}/100 - each computed from this upload's own findings.")
     try:
         import agents as _agent_mod  # noqa: PLC0415
         agent_count = _agent_mod.AGENT_COUNT
@@ -414,6 +455,19 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"{ls.get('pass', 0)} pass, {ls.get('issue', 0)} issue(s), "
             f"{ls.get('needs-review', 0)} needs human review, {ls.get('not-applicable', 0)} not applicable. "
             f"Static checks over the uploaded source only - not legal advice.")
+    if slop.get("available"):
+        methodology_steps.append(
+            f"AI-slop review over {slop.get('files_examined', 0)} code file(s) "
+            f"({slop.get('lines', 0)} lines): {slop.get('points', 0)} weighted signal point(s) "
+            f"for placeholder text, unwritten implementations, mock data, dead imports, "
+            f"empty error handlers and similar generated-code tells. Score "
+            f"{slop.get('score')}/100 (higher = more slop), computed from these files only.")
+    if meters_dict.get("overall") is not None:
+        methodology_steps.append(
+            "Quality meters: security = 100 minus weighted open security findings "
+            "(critical 12, high 7, medium 3, low 1); legal = pass share of applicable "
+            "legal checks (needs-review counts half); AI slop from the slop review; "
+            "overall blends security 50%, legal 30%, cleanliness 20%.")
     if agent_rows:
         ran = [r["agent_id"] for r in agent_rows if r["status"] == "done"]
         skipped = [r["agent_id"] for r in agent_rows if r["status"] == "skipped"]
@@ -486,6 +540,9 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         },
         "deep_pass": swarm_stats,
         "legal_review": legal,
+        "meters": meters_dict,
+        "ai_slop": {"score": slop.get("score"), "points": slop.get("points"),
+                    "files_examined": slop.get("files_examined"), "lines": slop.get("lines")},
         "limitations": limitations,
         "ai": {"used": False, "provider": None, "model": None, "generated_at": None,
                "executive_summary": "", "priorities": [], "finding_notes": {},
@@ -588,6 +645,14 @@ def render_markdown(report: dict) -> str:
     states = report["status_counts"]
     add(f"Verification: {states['confirmed']} confirmed · {states['potential']} potential · "
         f"{states['unverified']} unverified · {states['false-positive']} false positive")
+    _meters = report.get("meters") or {}
+    if _meters.get("overall") is not None:
+        def _mv(key: str) -> str:
+            v = _meters.get(key)
+            return str(v) if v is not None else "not measured"
+        add("")
+        add(f"Quality meters: security {_mv('security')}/100 · legal {_mv('legal')}/100 · "
+            f"AI slop {_mv('ai_slop')}/100 (lower is cleaner) · overall {_mv('overall')}/100")
     add("")
     priorities = ai.get("priorities") or []
     if ai.get("used") and priorities:

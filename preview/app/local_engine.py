@@ -544,6 +544,24 @@ RULES = [
      re.compile(r"(?i)(?:ShellTool|shell_tool|PALChain|LLMMathChain)"), None,
      "A model that can run arbitrary shell commands can be steered into running them.",
      "Give the agent an allow-list of narrow tools instead of a general shell."),
+    # ====================== generated-code anti-patterns ======================
+    ("plaintext-password-compare", "password compared in plain text", "high", "CWE-256",
+     re.compile(r"(?i)(?:password|passwd|pwd)\s*(?:===|==|!==|!=)\s*[A-Za-z_$][\w$.]*?(?:stored|saved|expected|record|db_password|hashed)"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".php", ".rb", ".java", ".go", ".cs"),
+     "Comparing a password against a stored value with == suggests the stored value is readable plaintext - one database leak and every account is open.",
+     "Store only a salted hash (argon2/bcrypt) and verify with the library's constant-time compare."),
+    ("client-role-trust", "admin/role decision trusted from browser storage", "high", "CWE-807",
+     re.compile(r"(?i)(?:localStorage|sessionStorage)\.getItem\(\s*['\"][^'\"]*(?:admin|role|permission|privilege)[^'\"]*['\"]|\b(?:isAdmin|userRole|role)\b\s*(?:===|==)\s*['\"]admin['\"]"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html", ".htm"),
+     "A role flag read from browser storage can be edited by the user in devtools - 'admin' becomes whatever they type.",
+     "Enforce roles on the server for every privileged action; the browser may only hide buttons cosmetically."),
+    ("location-href-param", "page redirect target taken from URL parameters", "medium", "CWE-601",
+     re.compile(r'(?i)location(?:\.href)?\s*=\s*[^;\n]{0,80}(?:URLSearchParams|searchParams\.get|\.get\(\s*[\'"](?:redirect|next|url|return|continue|target)[\'"])'), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm"),
+     "Redirecting to a URL taken from the address bar turns your trusted domain into a phishing trampoline.",
+     "Allow only relative paths from a small allow-list; reject absolute and protocol-relative URLs."),
+    ("postmessage-star-send", "message sent to any origin with postMessage", "medium", "CWE-942",
+     re.compile(r"postMessage\([^;]{0,160}?,\s*['\"]\*['\"]"), (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm"),
+     "Target origin '*' hands the message - which may carry tokens or personal data - to whatever frame or opener receives it.",
+     "Name the exact trusted origin as the target, never '*'."),
+
     # ====================== dangerous files shipped ======================
     # These judge the file's name, not its contents: a .env or a private key
     # inside the upload is a secret already handed to anyone who downloads it.

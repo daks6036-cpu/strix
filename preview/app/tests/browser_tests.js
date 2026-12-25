@@ -128,8 +128,8 @@ function check(name, ok, detail = "") {
   await lpage.waitForTimeout(900);
   check("landing renders with hero", (await lpage.locator(".hero h1").count()) === 1, "no hero");
   check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "11" &&
-    (await lpage.locator("#st-lenses").textContent()) === "30" &&
-    (await lpage.locator("#st-rules").textContent()) === "136",
+    (await lpage.locator("#st-lenses").textContent()) === "31" &&
+    (await lpage.locator("#st-rules").textContent()) === "140",
     `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
   await lpage.locator("#nav-signin").click();
   await lpage.waitForTimeout(250);

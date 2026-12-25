@@ -1782,6 +1782,31 @@ def check_email_signup(body: dict) -> tuple[dict | None, str]:
     return {"name": name, "email": email, "password": password, "age": age}, ""
 
 
+def _dashboard_meters(ids: list[str], security: int | None) -> dict:
+    """Account-level meters: security from finding weights (computed by the
+    caller), legal and AI-slop averaged across this account's chats that have
+    stored per-scan meters, overall blended from the three. A chat without
+    stored meters (never pipeline-scanned) contributes nothing - the meter
+    then honestly reflects only the scans that measured it."""
+    legal_vals: list[float] = []
+    slop_vals: list[float] = []
+    for cid in ids:
+        doc = load_chat(cid) or {}
+        m = doc.get("meters") or {}
+        if isinstance(m.get("legal"), (int, float)):
+            legal_vals.append(float(m["legal"]))
+        if isinstance(m.get("ai_slop"), (int, float)):
+            slop_vals.append(float(m["ai_slop"]))
+    legal_m = round(sum(legal_vals) / len(legal_vals)) if legal_vals else None
+    slop_m = round(sum(slop_vals) / len(slop_vals)) if slop_vals else None
+    try:
+        import meters as _meters_mod  # noqa: PLC0415
+        overall = _meters_mod.overall_score(security, legal_m, slop_m)
+    except Exception:  # noqa: BLE001
+        overall = None
+    return {"security": security, "legal": legal_m, "ai_slop": slop_m, "overall": overall}
+
+
 def _dashboard(user_id: str | None) -> dict:
     """Real security posture from this account's findings. No seeded values.
 
@@ -1796,6 +1821,7 @@ def _dashboard(user_id: str | None) -> dict:
         "by_severity": {}, "by_status": {}, "by_source": {}, "by_agent": {},
         "by_verification": {}, "top_files": [], "scans": 0, "chats": len(ids),
         "security_total": 0, "legal_open": 0,
+        "meters": {"security": None, "legal": None, "ai_slop": None, "overall": None},
         "fix_rate": None, "task_done": 0, "agents": 0, "cloud": cloud.status(),
         "mcp": _mcp_ready(user_id),
     }
@@ -1824,6 +1850,10 @@ def _dashboard(user_id: str | None) -> dict:
             # security risk; legal gaps are reported separately (legal_open).
             if open_:
                 legal_open += 1
+        elif source == "ai-slop":
+            # AI-slop findings measure code cleanliness, not attack surface;
+            # they are counted in totals/by_source but not in the security score.
+            pass
         else:
             sec_total += 1
         by_sev[severity] = by_sev.get(severity, 0) + 1
@@ -1835,7 +1865,7 @@ def _dashboard(user_id: str | None) -> dict:
             by_verification[verification] = by_verification.get(verification, 0) + 1
         if path:
             files[path] = files.get(path, 0) + 1
-        if open_ and source != "legal":
+        if open_ and source not in {"legal", "ai-slop"}:
             open_weight += weights.get(severity, 2)
         else:
             fixed += 1
@@ -1859,7 +1889,8 @@ def _dashboard(user_id: str | None) -> dict:
                 status = "open"
             endpoint = str(item.get("endpoint") or "")
             path = endpoint.split(":", 1)[0] if endpoint else ""
-            note(sev, status, str(item.get("source") or "scan"),
+            note(sev, status,
+                 "ai-slop" if str(item.get("category") or "") == "ai-slop" else str(item.get("source") or "scan"),
                  str(item.get("agent_name") or ""),
                  str(item.get("verification") or ""), path,
                  open_=(status == "open"))
@@ -1900,7 +1931,12 @@ def _dashboard(user_id: str | None) -> dict:
         pass
 
     top = sorted(files.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
-    score = None if sec_total == 0 else max(0, min(100, 100 - open_weight))
+    if sec_total == 0:
+        # No security findings: a scanned codebase scores 100, an unscanned
+        # one has nothing to measure (None - shown honestly as no score).
+        score = 100 if any(int(c.get("files") or 0) > 0 for c in chats) else None
+    else:
+        score = max(0, min(100, 100 - open_weight))
     try:
         import agents as agent_pipeline  # noqa: PLC0415
         agent_count = agent_pipeline.AGENT_COUNT
@@ -1909,6 +1945,7 @@ def _dashboard(user_id: str | None) -> dict:
     return {
         "score": score, "total": total, "open": total - fixed, "fixed": fixed,
         "security_total": sec_total, "legal_open": legal_open,
+        "meters": _dashboard_meters(ids, score),
         "verified": verified, "by_severity": by_sev, "by_status": by_status,
         "by_source": by_source, "by_agent": by_agent,
         "by_verification": by_verification,

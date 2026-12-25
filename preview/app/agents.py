@@ -81,13 +81,13 @@ AGENTS: list[dict] = [
     {
         "id": "static-analysis",
         "name": "Static Analysis",
-        "role": "Runs the static rule engine and the core code lenses over every text file in scope.",
+        "role": "Runs the static rule engine, the core code lenses and the AI-slop review over every text file in scope.",
         "input": "Text files from the source tree.",
         "output": "Findings with file, line, matched snippet and rule or lens attribution.",
-        "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories"],
+        "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories", "slop_review (AI-generated-code signals)"],
         "runs_when": "At least one text file is in scope.",
         "done_when": "Every text file was scanned by the rule set and the core lenses, or the finding cap stopped the pass and that is noted in the log.",
-        "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging"],
+        "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging", "ai-slop"],
     },
     {
         "id": "auth-security",
@@ -789,6 +789,15 @@ def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dic
 def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None) -> dict:
     import report as report_mod  # noqa: PLC0415
     built = report_mod.build_report(chat_id, user_id=user_id)
+    # Persist this scan's quality meters on the chat so the dashboard can
+    # aggregate per-app meters without re-reading every source tree.
+    try:
+        def _store_meters(doc: dict) -> None:
+            if built.get("meters"):
+                doc["meters"] = built["meters"]
+        _update_chat(chat_id, _store_meters)
+    except Exception:  # noqa: BLE001
+        pass
     ctx.line(f"Report written: {built.get('markdown_path', '')}")
     ctx.line(f"Report JSON: {built.get('json_path', '')}")
     return {"markdown_path": built.get("markdown_path"), "json_path": built.get("json_path"),
@@ -910,8 +919,32 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 if agent_id == "static-analysis":
                     rule_items, rule_stats = _run_static_rules(ctx, root)
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
-                    items = rule_items + lens_items
-                    stats = {**rule_stats, **lens_stats}
+                    import slop_review  # noqa: PLC0415
+                    slop_out = slop_review.review(root)
+                    slop_items = [{
+                        "title": s.get("title") or "AI-slop signal",
+                        "severity": s.get("severity") or "low",
+                        "description": s.get("detail") or "",
+                        "remediation": s.get("remediation") or "",
+                        "cwe": "",
+                        "category": "ai-slop",
+                        "_source": "ai-slop",
+                        "confidence": "high",
+                        "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
+                        "analysis": f"AI-slop signal `{s.get('type')}` (+{s.get('points')} points).",
+                        "code_locations": [{"file": s.get("file") or "",
+                                            "start_line": int(s.get("line") or 1),
+                                            "snippet": s.get("snippet") or ""}],
+                    } for s in (slop_out.get("signals") or [])]
+                    ctx.line(f"AI-slop review: score {slop_out.get('score')}/100 "
+                             f"({slop_out.get('points')} weighted signal point(s) over "
+                             f"{slop_out.get('lines')} lines in {slop_out.get('files_examined')} file(s)); "
+                             f"{len(slop_items)} signal finding(s) recorded.")
+                    items = rule_items + lens_items + slop_items
+                    stats = {**rule_stats, **lens_stats,
+                             "slop_score": slop_out.get("score"),
+                             "slop_points": slop_out.get("points"),
+                             "slop_signals": len(slop_items)}
                 elif agent_id == "dependency-analysis":
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
                     manifest_items = _manifest_findings(root)

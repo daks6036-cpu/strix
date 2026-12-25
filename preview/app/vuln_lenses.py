@@ -841,6 +841,44 @@ CATEGORIES: dict[str, dict] = {
                "Reject CR/LF in header values and encode user data properly."),
         ],
     },
+    "ai-slop": {
+        "title": "AI-generated code slop",
+        "exts": CODE_ALL,
+        "checks": [
+            _c(r"(?i)lorem ipsum",
+               "Placeholder lorem ipsum text in shipped code", "low", "",
+               "Filler text where real content belongs is a hallmark of generated-and-never-reviewed code.",
+               "Replace placeholder copy with real content, or remove it."),
+            _c(r"(?i)\bas an ai\b|\blanguage model\b|i (?:cannot|can't|am unable to) (?:provide|help)",
+               "Assistant self-reference left in the code", "medium", "",
+               "Text that talks about being an AI assistant was pasted into the product and never cleaned up.",
+               "Rewrite the text as product copy meant for your users."),
+            _c(r"(?i)(?:rest of (?:the )?(?:code|logic|implementation|function)|implementation omitted|left as an exercise|for brevity|in a real (?:app|application)[^.\n]{0,40}would)",
+               "Implementation left unwritten in shipped code", "medium", "",
+               "The code says a chunk of the feature was never written - an unfinished stub in production.",
+               "Write the missing logic, or remove the stub so the gap is tracked, not shipped."),
+            _c(r"(?i)YOUR_[A-Z0-9_]+_HERE|your[-_ ]?(?:api[-_ ]?key|secret|token|password)[-_ ]?here|sk-your[-_]",
+               "Placeholder credential left in the code", "medium", "",
+               "A stand-in value where a real secret belongs: the feature fails, or worse, authenticates as nobody.",
+               "Load real credentials from the environment and delete the placeholder."),
+            _c(r"(?i)\b(?:mock|fake|dummy|sample)(?:Data|Users|Posts|Items|Records|Response)?\s*[:=]\s*[\[{]",
+               "Mock/fake data built into shipped code", "low", "",
+               "Handmade stand-in data in the product is demo code that survived into the release.",
+               "Serve real data from your backend; keep mocks in tests only."),
+            _c(r"(?i)picsum\.photos|placehold\.co|dummyimage\.com|via\.placeholder|placekitten\.com",
+               "Placeholder image service in shipped code", "low", "",
+               "Stock stand-in images in the product look unfinished because they are.",
+               "Host the real images with the app and reference them directly."),
+            _c(r"catch\s*(?:\([^)]*\))?\s*\{\s*(?://[^\n]*)?\s*\}",
+               "Empty error handler swallows failures", "low", "",
+               "An empty catch hides every failure it covers - the generated-code shortcut that turns bugs into mysteries.",
+               "Handle the error: log it with context, fall back visibly, or rethrow."),
+            _c(r"\b(?:TODO|FIXME)\b",
+               "Unfinished-work marker left in shipped code", "info", "",
+               "Open TODO/FIXME markers in shipped code are unfinished work the next reader has to rediscover.",
+               "Finish the work or move the marker into your tracker with an owner."),
+        ],
+    },
     "nosql": {
         "title": "NoSQL injection",
         "exts": JS_WEB | {"py", "java"},
@@ -1008,6 +1046,7 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)cloud config|internal metadata", "cloud-config"),
     (r"(?i)mass assignment|schema", "mass-assignment"),
     (r"(?i)parser|xml", "xxe"),
+    (r"(?i)ai[- ]?(generated|written|code)|code quality|placeholder|unfinished|slop|boilerplate|demo code|generated code", "ai-slop"),
 ]
 
 _ALL_KEYS = list(CATEGORIES.keys())
@@ -1087,7 +1126,11 @@ def review(path: str, body: str, first_line: int, category: str) -> list[dict]:
     if spec is not None:
         for offset, line in enumerate(lines):
             stripped = line.strip()
-            if not stripped or stripped.startswith(("#", "//", "*", "/*", "--", "rem ")):
+            # Security lenses skip comment lines (noise). The ai-slop lens is
+            # the exception: its markers (TODOs, "rest of the code...", lorem
+            # ipsum) usually live in comments, which is exactly the evidence.
+            if not stripped or (category != "ai-slop"
+                                and stripped.startswith(("#", "//", "*", "/*", "--", "rem "))):
                 continue
             for check in spec["checks"]:
                 if check["rx"].search(line):

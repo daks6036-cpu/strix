@@ -370,7 +370,7 @@ def run_all() -> None:
     check("health endpoint ok", status == 200 and isinstance(health, dict), str(health)[:80])
     status, stats = anon.get("/api/stats")
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 30 and stats.get("rules") == 136,
+          status == 200 and stats.get("agents") == 11 and stats.get("lenses") == 31 and stats.get("rules") == 140,
           str(stats))
     status, agents = anon.get("/api/agents")
     check("agent roster has exactly eleven real agents",
@@ -730,6 +730,190 @@ def run_all() -> None:
             leaked.append(str(cand))
     check("no reference audit document is shipped or named anywhere in the app",
           not leaked, str(leaked)[:220])
+
+    # ---- quality meters: computed per app, never seeded -----------------------
+    section("quality meters (security / legal / AI slop / overall)")
+    import meters as _meters  # noqa: PLC0415
+    import slop_review as _slop  # noqa: PLC0415
+
+    check("meters: empty evidence measures nothing (None, not a number)",
+          _meters.compute(0, {}, None, None) == {"security": None, "legal": None, "ai_slop": None, "overall": None},
+          str(_meters.compute(0, {}, None, None)))
+    check("meters: security weights severities, clean codebase is 100",
+          _meters.security_score(50, {}) == 100
+          and _meters.security_score(50, {"critical": 1, "high": 1, "medium": 1, "low": 1}) == 100 - 12 - 7 - 3 - 1,
+          str(_meters.security_score(50, {"critical": 1, "high": 1, "medium": 1, "low": 1})))
+    check("meters: legal is the pass share, needs-review counts half",
+          _meters.legal_score({"pass": 6, "issue": 2, "needs-review": 2}) == 70,
+          str(_meters.legal_score({"pass": 6, "issue": 2, "needs-review": 2})))
+    check("meters: overall blends 50/30/20 and renormalises when one is unmeasured",
+          _meters.overall_score(80, 60, 20) == round(0.5 * 80 + 0.3 * 60 + 0.2 * 80)
+          and _meters.overall_score(80, None, None) == 80
+          and _meters.overall_score(None, None, 30) == 70,
+          f"{_meters.overall_score(80, 60, 20)} / {_meters.overall_score(80, None, None)} / {_meters.overall_score(None, None, 30)}")
+    check("meters: different evidence gives different overalls (computed, not seeded)",
+          _meters.overall_score(95, 90, 5) != _meters.overall_score(40, 30, 70),
+          "identical outputs for different inputs")
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "app.py").write_text(
+            '"""Order lookup."""\nimport sqlite3\n\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n'
+            '@app.get("/orders/{oid}")\ndef get_order(oid: int):\n'
+            '    conn = sqlite3.connect("shop.db")\n'
+            '    row = conn.execute("SELECT id FROM orders WHERE id = ?", (oid,)).fetchone()\n'
+            '    return {"id": row[0]} if row else {"error": "not found"}\n', encoding="utf-8")
+        clean_slop = _slop.review(root)
+        check("slop review: clean code scores (near) zero",
+              clean_slop["available"] and (clean_slop["score"] or 0) <= 10,
+              f"score={clean_slop['score']} points={clean_slop['points']}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "app.py").write_text(
+            "# Import necessary libraries\nimport os\nimport sys\n\n"
+            "# TODO: connect real DB\n# FIXME: slow path\n"
+            "users = [{'name': 'John Doe', 'email': 'john.doe@example.com'}]\n"
+            "mockData = [{'title': 'Lorem ipsum dolor sit amet'}]\n"
+            "api_key = 'YOUR_API_KEY_HERE'\n"
+            "pic = 'https://picsum.photos/800/600'\n"
+            "# As an AI, the rest of the code would handle payments similarly (implementation omitted)\n"
+            "print('debug', users)\nprint('starting')\nprint('auth', api_key)\nprint('done')\n", encoding="utf-8")
+        bad_slop = _slop.review(root)
+        check("slop review: generated-looking code scores high with evidence",
+              (bad_slop["score"] or 0) >= 35 and bad_slop["points"] > 0
+              and any(s.get("file") and s.get("line") for s in bad_slop["signals"]),
+              f"score={bad_slop['score']} points={bad_slop['points']} signals={len(bad_slop['signals'])}")
+        clean_cmp = _slop.review(Path(td) / "nothing-here")
+        check("slop review: missing tree measures nothing instead of inventing a score",
+              clean_cmp["available"] is False and clean_cmp["score"] is None, str(clean_cmp)[:120])
+
+    def wait_pipeline(actor, cid, limit=180.0):
+        dl = time.time() + limit
+        doc = None
+        while time.time() < dl:
+            _, doc = actor.get(f"/api/chats/{cid}")
+            ar = (doc or {}).get("agent_run") or {}
+            rn = ((doc or {}).get("run") or {}).get("status")
+            if ar.get("status") == "completed" and rn not in {"running", "queued"}:
+                break
+            time.sleep(1.0)
+        return doc
+
+    # App A: insecure + legally bare + full of AI slop.
+    _, chat_a = carol.post("/api/chats", {"title": "Sloppy shop"})
+    a_id = chat_id_of(chat_a)
+    sloppy_files = {
+        "index.html": "<html><head><script src='https://www.googletagmanager.com/gtag/js?id=G-1'></script></head>"
+                      "<body><form action='/signup'><input name='email'></form></body></html>",
+        "app.py": (
+            "import os\nimport sys\n\n"
+            "# TODO: wire up the real database\n# FIXME: payments are not finished\n"
+            "PASSWORD = 'hunter2secret123'\n"
+            "users = [{'name': 'John Doe', 'email': 'john.doe@example.com', 'password': PASSWORD}]\n"
+            "mockData = [{'title': 'Lorem ipsum dolor sit amet'}]\n"
+            "api_key = 'YOUR_API_KEY_HERE'\n"
+            "pic = 'https://picsum.photos/seed/a/800/600'\n"
+            "# As an AI, the rest of the code would handle checkout similarly (implementation omitted)\n"
+            "print('debug users', users)\nprint('starting up')\nprint('authenticating')\nprint('ready')\n"
+        ),
+        "src/pay.js": (
+            "try { charge(card); } catch (e) {}\n"
+            "console.log('charging');\nconsole.log('retrying');\nconsole.log('almost');\nconsole.log('done');\n"
+            "const stripe = require('stripe')(key);\n"
+            "mailer.sendMail({ to: user.email, subject: 'Hi' });\n"
+        ),
+    }
+    status, res = carol.upload(a_id, "sloppy.zip", make_zip(sloppy_files))
+    check("sloppy fixture uploaded", status == 200 and bool(a_id), f"{status} {str(res)[:100]}")
+    doc_a = wait_pipeline(carol, a_id)
+    check("sloppy app pipeline completed", ((doc_a or {}).get("agent_run") or {}).get("status") == "completed",
+          str(((doc_a or {}).get("agent_run") or {}).get("status")))
+    cats_a = {(f.get("category") or "") for f in ((doc_a or {}).get("findings") or [])}
+    check("slop findings recorded under the ai-slop category",
+          "ai-slop" in cats_a, str(sorted(cats_a))[:200])
+    _, rep_a_resp = carol.get(f"/api/report/{a_id}")
+    rep_a = rep_a_resp.get("report") if isinstance(rep_a_resp, dict) and "report" in rep_a_resp else rep_a_resp
+    m_a = (rep_a or {}).get("meters") or {}
+    check("sloppy app: AI-slop meter is high", int(m_a.get("ai_slop") or 0) >= 35, str(m_a)[:200])
+    check("sloppy app: legal meter reflects the missing policies/consent",
+          m_a.get("legal") is not None and int(m_a["legal"]) <= 60, str(m_a)[:200])
+    check("sloppy app: security meter counts only security findings",
+          isinstance(m_a.get("security"), int) and m_a["security"] < 100, str(m_a)[:200])
+    # Recompute the security meter independently from the chat's findings -
+    # the report number must be reproducible from evidence, not stored magic.
+    sec_counts = {}
+    for f in ((doc_a or {}).get("findings") or []):
+        if (f.get("source") in {"legal", "ai-slop"} or f.get("category") == "ai-slop"
+                or f.get("false_positive") or f.get("fix_status") in {"fixed", "patched", "verified"}):
+            continue
+        sev = str(f.get("severity") or "info").lower()
+        sec_counts[sev] = sec_counts.get(sev, 0) + 1
+    files_a = int(((rep_a or {}).get("scope") or {}).get("files_scanned") or 0)
+    check("sloppy app: security meter reproducible from findings",
+          m_a.get("security") == _meters.security_score(files_a, sec_counts),
+          f"report={m_a.get('security')} recomputed={_meters.security_score(files_a, sec_counts)} counts={sec_counts} files={files_a}")
+    check("sloppy app: overall is the documented blend of its three meters",
+          m_a.get("overall") == _meters.overall_score(m_a.get("security"), m_a.get("legal"), m_a.get("ai_slop")),
+          str(m_a)[:200])
+
+    # App B: same upload flow, clean code, linked policies - meters must differ.
+    _, chat_b = carol.post("/api/chats", {"title": "Careful shop"})
+    b_id = chat_id_of(chat_b)
+    clean_files = {
+        "src/app.js": (
+            "const cors = require('cors');\nconst express = require('express');\n"
+            "const bcrypt = require('bcrypt');\n"
+            "const app = express();\n"
+            "app.use(cors({ origin: 'https://app.mycompany.com' }));\n"
+            "app.post('/signup', async (req, res) => {\n"
+            "  const hash = await bcrypt.hash(req.body.password, 12);\n"
+            "  await db.run('INSERT INTO users(email, password_hash) VALUES (?, ?)', [req.body.email, hash]);\n"
+            "  res.cookie('sid', token, { secure: true, httpOnly: true, sameSite: 'lax' });\n"
+            "  res.status(201).json({ ok: true });\n});\n"
+            "app.get('/api/account/export-my-data', requireAuth, exportData);\n"
+            "app.delete('/api/account/delete-account', requireAuth, deleteAccount);\n"
+        ),
+        "src/Footer.jsx": (
+            "export default function Footer() {\n  return (<footer>\n"
+            "    <a href=\"/privacy\">Privacy Policy</a> <a href=\"/terms\">Terms</a>\n"
+            "    <a href=\"/contact\">Contact</a> <a href=\"mailto:support@mycompany.com\">support@mycompany.com</a>\n"
+            "  </footer>);\n}\n"
+        ),
+        "pages/privacy.md": "# Privacy Policy\nWe retain account data for 90 days, then it is auto-deleted. "
+                            "Security contact: security@mycompany.com\n",
+        "pages/terms.md": "# Terms of Service\nYou must be at least 18 years old, or have parental consent.\n",
+    }
+    status, res = carol.upload(b_id, "clean.zip", make_zip(clean_files))
+    check("clean fixture uploaded", status == 200 and bool(b_id), f"{status} {str(res)[:100]}")
+    doc_b = wait_pipeline(carol, b_id)
+    check("clean app pipeline completed", ((doc_b or {}).get("agent_run") or {}).get("status") == "completed",
+          str(((doc_b or {}).get("agent_run") or {}).get("status")))
+    _, rep_b_resp = carol.get(f"/api/report/{b_id}")
+    rep_b = rep_b_resp.get("report") if isinstance(rep_b_resp, dict) and "report" in rep_b_resp else rep_b_resp
+    m_b = (rep_b or {}).get("meters") or {}
+    check("clean app: AI-slop meter is low", m_b.get("ai_slop") is not None and int(m_b["ai_slop"]) <= 15, str(m_b)[:200])
+    check("clean app: legal meter is high (policies linked, deletion present)",
+          m_b.get("legal") is not None and int(m_b["legal"]) >= 80, str(m_b)[:200])
+    check("clean app: security meter is high", m_b.get("security") is not None and int(m_b["security"]) >= 85, str(m_b)[:200])
+    check("different apps get different meters (nothing seeded)",
+          (m_a.get("overall") is not None and m_b.get("overall") is not None
+           and int(m_b["overall"]) > int(m_a["overall"])
+           and int(m_b["ai_slop"]) < int(m_a["ai_slop"])
+           and int(m_b["legal"]) > int(m_a["legal"])),
+          f"sloppy={m_a} clean={m_b}")
+    stored_b = (doc_b or {}).get("meters") or {}
+    check("chat stores its own meters for the dashboard",
+          stored_b.get("overall") is not None and stored_b.get("overall") == m_b.get("overall"),
+          f"stored={stored_b} report={m_b}")
+    status, md_b = carol.get(f"/api/report/{b_id}/md")
+    check("markdown report shows the quality meters",
+          status == 200 and "Quality meters:" in str(md_b), str(md_b)[:100])
+    status, dash_c = carol.get("/api/dashboard")
+    dm = (dash_c or {}).get("meters") or {}
+    check("dashboard meters present and internally consistent",
+          dm.get("legal") is not None and dm.get("ai_slop") is not None
+          and dm.get("overall") == _meters.overall_score(dm.get("security"), dm.get("legal"), dm.get("ai_slop")),
+          str(dm)[:220])
 
     # ---- supabase backend -----------------------------------------------------
     section("supabase backend (real PostgREST endpoint)")

@@ -358,3 +358,71 @@ full roster, autopilot deferral, agent-id preservation across passes, report
 legal section + swarm merge (including merging a swarm finding once its
 pipeline twin is marked false positive), dashboard legal separation, direct
 engine checks, and the no-exposed-document assertion.
+
+
+---
+
+# Addendum 3 — four computed quality meters + AI-slop detection (2026-12-25)
+
+## The four meters (all computed per upload, nothing seeded)
+
+Every scan now produces four meters from its own evidence (``meters.py`` —
+pure functions over findings, reused by the report, the dashboard and the
+tests):
+
+- **Security** (0–100, higher is better): 100 minus weighted *open* security
+  findings (critical 12, high 7, medium 3, low 1). Legal and AI-slop findings
+  never touch this number. A scanned codebase with no security findings
+  scores 100; nothing scanned measures ``None`` and is shown as such.
+- **Legal** (0–100, higher is better): pass share of the applicable legal
+  checks from the Legal & Compliance agent ("needs review" counts half).
+  All-not-applicable measures ``None``.
+- **AI slop** (0–100, higher is *worse*): from the new slop review (below).
+- **Overall** (0–100, higher is better): security 50% + legal 30% +
+  cleanliness (100 − slop) 20%; unmeasured meters drop out and the weights
+  renormalise, so the blend is only as complete as the evidence.
+
+Per-app meters land in the structured report (executive summary, methodology,
+markdown summary, and a "Quality meters for this app" block in the report
+modal) and are stored on the chat when the pipeline's report agent runs. The
+dashboard shows the security dial/meter from finding weights and averages
+legal/AI-slop across the account's pipeline-scanned apps; its overall is the
+same blend of those three. The report's security meter and the dashboard's
+agree by construction (both count open, non-legal, non-slop findings).
+
+## AI-slop detection (new knowledge, two engines)
+
+- ``slop_review.py`` — per-file analysis the line-regex engines cannot do:
+  unused imports, comment-narration density, emoji in code, leftover debug
+  logging, copy-pasted long lines, plus weighted text signals (lorem ipsum,
+  assistant self-references, "rest of the code…" unwritten implementations,
+  placeholder credentials, example identities, mock data, placeholder image
+  services, empty catch blocks, TODO/FIXME markers). Score =
+  ``round(100·points / (points + 0.35·lines + 25))`` — a large clean codebase
+  tends to zero; a small placeholder-riddled one scores high. Signals become
+  findings attributed to Static Analysis (category ``ai-slop``, source
+  ``ai-slop``) with real line evidence the verification agent re-matches.
+- New ``ai-slop`` lens category (31st lens, 8 checks) so plain scans and the
+  swarm's specialist/subagent passes hunt the same tells; the lens reviewer
+  no longer skips comment lines for this one category, since its markers
+  live in comments. Static Analysis owns the category in the pipeline, and a
+  keyword route lets swarm roster agents pick it up.
+
+## New security rules (136 → 140)
+
+Anti-patterns typical of unreviewed generated code: password compared against
+a stored value in plain text, admin/role decisions trusted from browser
+storage, redirect targets taken from URL parameters, and postMessage sent to
+``*``. All counts are computed live (``/api/stats``: 11 agents · 31 lenses ·
+140 rules) and every static claim was updated to match; the landing now
+describes the four meters.
+
+## Tests
+
+213 → **238 executed, 238 passed, 0 failed** (three consecutive full runs
+with browser tests, no console errors). New coverage: meter arithmetic and
+renormalisation, clean-vs-sloppy slop scores with evidence, an end-to-end
+sloppy app (legal 29 · slop 67 · overall 55 live) whose security meter is
+recomputed independently from its findings, a clean app scoring low-slop /
+high-legal / high-overall on the same flow, per-app distinctness (nothing
+seeded), stored meters, markdown meters, and dashboard-meter consistency.
