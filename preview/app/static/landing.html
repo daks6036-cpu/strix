@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="color-scheme" content="dark light" />
-<meta name="theme-color" content="#0a0f16" id="meta-theme-color" />
+<meta name="theme-color" content="#0d0a1a" id="meta-theme-color" />
 <script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — a real security team for the code you ship</title>
 <meta name="description" content="Upload your source code. Eleven real security agents (including legal &amp; compliance) and a 254-rule, 39-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
 <link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0f16'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%2322d3ee' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d0a1a'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%23a78bfa' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%23a78bfa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -50,26 +50,11 @@
   <!-- ============================================================== hero -->
   <section class="hero">
     <canvas id="hero-canvas" aria-hidden="true"></canvas>
-    <div class="hero-scene" id="hero-scene" aria-hidden="true">
-      <div class="cube">
-        <div class="face f-front"></div>
-        <div class="face f-back"></div>
-        <div class="face f-right"></div>
-        <div class="face f-left"></div>
-        <div class="face f-top"></div>
-        <div class="face f-bottom"></div>
-        <div class="ring ring-1"></div>
-        <div class="ring ring-2"></div>
-      </div>
-    </div>
-    <span class="chip3d chip-a">254 static rules</span>
-    <span class="chip3d chip-b">710 swarm agents</span>
-    <span class="chip3d chip-c">39 lenses</span>
     <div class="floor-wrap" aria-hidden="true"><div class="grid-floor"></div></div>
     <div class="hero-in">
       <div class="hero-copy rise">
         <p class="eyebrow"><span class="live-dot"></span>Application security, executed</p>
-        <h1>Your code has<br />holes. <span class="accent-grad">Find them</span><br />before they do.</h1>
+        <h1>Your code has holes.<br /><span class="accent-grad">Find them</span><br />before they do.</h1>
         <p class="lede">
           Upload your source and a real security pipeline goes to work: eleven
           specialist agents (one of them legal &amp; compliance), a 254-rule engine and 39 vulnerability lenses.
@@ -85,6 +70,23 @@
       </div>
 
       <figure class="hero-art rise rise-2" aria-hidden="true">
+        <div class="hero-scene" id="hero-scene" aria-hidden="true">
+          <div class="cube">
+            <div class="face f-front"></div>
+            <div class="face f-back"></div>
+            <div class="face f-right"></div>
+            <div class="face f-left"></div>
+            <div class="face f-top"></div>
+            <div class="face f-bottom"></div>
+            <div class="ring ring-1"></div>
+            <div class="ring ring-2"></div>
+          </div>
+        </div>
+        <div class="mini-cube mc-1" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
+        <div class="mini-cube mc-2" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
+        <span class="chip3d chip-a">254 static rules</span>
+        <span class="chip3d chip-b">710 swarm agents</span>
+        <span class="chip3d chip-c">39 lenses</span>
         <div class="terminal tilt-glare" data-tilt="6">
           <div class="term-bar"><i></i><i></i><i></i><span>smartoai — assessment · example run</span></div>
           <pre class="term-body"><span class="t-dim">$</span> upload <b>payments-api.zip</b>
@@ -115,6 +117,14 @@
       <div class="stat" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">254</dd></div>
       <div class="stat" data-tilt="5"><dt>API keys required</dt><dd>0</dd></div>
     </dl>
+
+    <p class="mq-label">Scans code written in</p>
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span class="mq-group">Python<i>✦</i>TypeScript<i>✦</i>JavaScript<i>✦</i>Go<i>✦</i>Rust<i>✦</i>Java<i>✦</i>C#<i>✦</i>PHP<i>✦</i>Ruby<i>✦</i>Unity<i>✦</i>Godot<i>✦</i>Unreal<i>✦</i>Solidity<i>✦</i>Flutter<i>✦</i>WordPress<i>✦</i>Vue<i>✦</i>Svelte<i>✦</i>PostgreSQL<i>✦</i>Docker<i>✦</i>Kubernetes<i>✦</i></span>
+        <span class="mq-group">Python<i>✦</i>TypeScript<i>✦</i>JavaScript<i>✦</i>Go<i>✦</i>Rust<i>✦</i>Java<i>✦</i>C#<i>✦</i>PHP<i>✦</i>Ruby<i>✦</i>Unity<i>✦</i>Godot<i>✦</i>Unreal<i>✦</i>Solidity<i>✦</i>Flutter<i>✦</i>WordPress<i>✦</i>Vue<i>✦</i>Svelte<i>✦</i>PostgreSQL<i>✦</i>Docker<i>✦</i>Kubernetes<i>✦</i></span>
+      </div>
+    </div>
   </section>
 
   <!-- ========================================================= how it works -->
@@ -219,9 +229,10 @@
         <div class="feat-card rise rise-3" data-tilt="4">
           <div class="feat-ico">☾</div>
           <h3>Themes, not glare</h3>
-          <p>Midnight Cyber, Graphite and Light Professional join the classic
-          Ink, Carbon, Paper, Grove, Ember and Midnight palettes. Your choice
-          is remembered, and animations respect reduced-motion settings.</p>
+          <p>Ultraviolet — deep violet with a cyan edge — opens by default.
+          Midnight Cyber, Graphite and Light Professional join Ink, Carbon,
+          Paper, Grove, Ember, Midnight and Solar. Your choice is remembered,
+          and animations respect reduced-motion settings.</p>
         </div>
       </div>
 

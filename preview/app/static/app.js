@@ -39,9 +39,9 @@ const THEMES = [
 const THEME_KEY = "smartoai.theme";
 
 function themeCurrent() {
-  let id = "cyber";
-  try { id = localStorage.getItem(THEME_KEY) || "cyber"; } catch (e) { /* private mode */ }
-  return THEMES.some((t) => t.id === id) ? id : "cyber";
+  let id = "ultraviolet";
+  try { id = localStorage.getItem(THEME_KEY) || "ultraviolet"; } catch (e) { /* private mode */ }
+  return THEMES.some((t) => t.id === id) ? id : "ultraviolet";
 }
 
 function themeApply(id) {

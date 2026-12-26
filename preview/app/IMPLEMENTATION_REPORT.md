@@ -719,3 +719,68 @@ engines' own lengths in-process).
   Screenshots: `.shots/wave3-landing.png` (cube, rings, floating chips,
   tilted terminal mid-hover), `.shots/wave3-dashboard.png` (meters card
   tilted with glare). Live data cleaned afterwards.
+
+---
+
+## Addendum 7 — Landing rebuild: Ultraviolet default, aurora colour, rebuilt 3D hero stage (2026-12-25)
+
+The previous landing read flat: default Midnight Cyber (cyan on near-black),
+the wireframe cube hidden behind the terminal card, floating chips clipping
+at the section edges or covering terminal text, nav wrapping to two lines,
+theme dots wrapping, and the headline breaking mid-phrase at the larger
+type size. Rebuilt as follows:
+
+### Colour theme
+- **Default theme is now Ultraviolet** (deep indigo-violet paper, violet
+  accent, cyan edge) for new visitors — changed consistently in
+  `theme-boot.js`, `landing.js` and `app.js` so landing and app agree; a
+  saved preference still wins. Meta theme-color and favicon recoloured to
+  match.
+- **Aurora colour fields** behind everything: two theme-tinted radial
+  gradients on the body plus three stronger blurred orbs (added a third),
+  so even Midnight Cyber renders rich violet/cyan depths instead of flat
+  black. All colours derive from `--accent`/`--accent-2`, verified readable
+  in all 11 themes (accent-2 values audited).
+- **Gradient primary buttons** (accent → accent-2) with a shine sweep on
+  hover and a physical press; the headline's gradient word now animates its
+  position; stat numbers and the stat-strip border use accent gradients;
+  eyebrows became pills; card hovers gained an accent glow shadow.
+
+### 3D hero stage, rebuilt
+The scene moved from behind the terminal into its own stage inside the
+right column: a larger (190px) wireframe cube with gradient faces and a
+soft halo floats *above* the terminal like a hologram, flanked by two
+smaller independently-spinning mini-cubes, with the dashed orbit rings
+around the main cube. The three glass chips were repositioned into
+decorative space around the stage (top-left, mid-right, top-right) after
+two rounds of screenshots showed them covering terminal text. The hero
+parallax, canvas particle sphere, grid floor and pointer-tilt cards are
+unchanged and still verified by the browser tests.
+
+### More motion
+- **Typewriter terminal**: lines reveal one-by-one (130ms stagger) on load.
+- **Animated counters**: the stat strip counts 0 → 11 / 39 / 254 when it
+  scrolls into view (server values still authoritative; the fetch guard
+  prevents mid-count overwrites). The browser test now polls for the final
+  value instead of racing the animation.
+- **Stack marquee**: a masked, pause-on-hover infinite strip ("Python ✦
+  TypeScript ✦ Go ✦ Rust ✦ Unity ✦ Solidity …") under the stats.
+- **Scroll reveal**: below-fold `rise` elements are armed paused at load
+  and play their entrance when they enter the viewport (with a 4s safety
+  release); previously they animated unseen during page load.
+- Nav links are now nowrap pills (no more two-line "How it works"), theme
+  dots are single-row 16px, and the headline was restructured to three
+  short lines so it never breaks mid-phrase at any width.
+- All new motion collapses under `prefers-reduced-motion` (explicit
+  `.rv`/`.tline`/marquee rules) and counters/typewriter are JS-guarded.
+
+### Evidence (executed this run)
+- Screenshots in three themes plus mobile: `.shots/landing2-hero.png`
+  (Ultraviolet, cube hologram clear of the terminal, chips in decorative
+  space), `.shots/landing2-marquee.png`, `.shots/landing2-how.png`,
+  `.shots/landing2-cyber.png`, `.shots/landing2-graphite.png`,
+  `.shots/landing2-mobile.png` (0px overflow).
+- Full suite: **247 executed, 247 passed, 0 failed**, including two new
+  real browser checks — a fresh context proves the landing defaults to
+  Ultraviolet, and the marquee renders both groups — plus the existing
+  3D-scene, tilt-matrix3d and true-counts checks. Zero console errors.
