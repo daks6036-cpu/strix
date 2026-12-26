@@ -157,6 +157,17 @@ AGENTS: list[dict] = [
         "categories": [],
     },
     {
+        "id": "ui-review",
+        "name": "UI & Accessibility Review",
+        "role": "Reviews how the interface actually works for people: alt text, form labels, heading order, real links and buttons, document titles, viewport, visible focus, reduced-motion support and landmark regions.",
+        "input": "Markup, component and stylesheet files from the uploaded source.",
+        "output": "Pass / issue / needs-review / not-applicable for each interface check with file evidence; issues become findings attributed to this agent.",
+        "tools": ["ui_review.review (static interface checks over the source)"],
+        "runs_when": "The tree contains at least one frontend (markup/CSS/component) file.",
+        "done_when": "Every interface check ran over the examined files and reported its honest state, with issues recorded as findings.",
+        "categories": [],
+    },
+    {
         "id": "verification",
         "name": "Verification & Testing",
         "role": "Re-checks every finding against the current source and marks it confirmed, potential or unverified; removes duplicates. Also assesses how well the app is tested and how it performs: test-suite quality, performance-risk patterns, and project health (lockfile, CI, docs), feeding the Test meter.",
@@ -845,7 +856,7 @@ def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None) -> dict:
 
 PIPELINE_ORDER = ["orchestrator", "recon", "static-analysis", "auth-security", "api-security",
                   "dependency-analysis", "frontend-security", "backend-security", "legal-compliance",
-                  "verification", "report-generation"]
+                  "ui-review", "verification", "report-generation"]
 
 
 def _live_init(chat_id: str, run_id: str) -> None:
@@ -1087,6 +1098,59 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 results["legal-compliance"] = lstats
         except Exception as exc:  # noqa: BLE001
             ctx.line(f"Legal review failed: {exc}")
+            ctx.finish("error", {"error": str(exc)})
+
+        # ---- UI & accessibility review
+        ctx = AgentContext(chat_id, AGENT_BY_ID["ui-review"], run_id)
+        ctx.start(f"chat={chat_id}")
+        try:
+            import ui_review  # noqa: PLC0415
+            ui_agent = AGENT_BY_ID["ui-review"]
+            if root is None:
+                ctx.inactive("no source tree is attached to this chat")
+                results["ui-review"] = {"available": False}
+            else:
+                ui_out = ui_review.review(root)
+                if not ui_out.get("available"):
+                    ctx.inactive(ui_out.get("note") or "no frontend files in this upload")
+                    results["ui-review"] = {"available": False}
+                else:
+                    items: list[dict] = []
+                    for chk in ui_out.get("checks") or []:
+                        if chk.get("status") != "issue":
+                            continue
+                        ev = str(chk.get("evidence") or "")
+                        file_part, _, line_part = ev.partition(":")
+                        snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
+                        items.append({
+                            "title": chk.get("title") or "UI issue",
+                            "severity": chk.get("severity") or "low",
+                            "description": chk.get("detail") or "",
+                            "remediation": chk.get("remediation") or "",
+                            "cwe": "",
+                            "category": "ui-review",
+                            "_source": "ui-review",
+                            "confidence": "high",
+                            "evidence": f"`{snippet}`" if snippet else "",
+                            "analysis": f"UI & accessibility check `{chk.get('id')}`.",
+                            "code_locations": ([{"file": file_part,
+                                                 "start_line": int(line_part) if line_part.isdigit() else 1,
+                                                 "snippet": ""}] if file_part else []),
+                        })
+                    added, attributed = _merge_findings(chat_id, ui_agent, items)
+                    total_added += added
+                    usumm = ui_out.get("summary") or {}
+                    ctx.line(f"UI review examined {ui_out.get('files_examined', 0)} file(s): "
+                             f"{usumm.get('pass', 0)} pass, {usumm.get('issue', 0)} issue(s), "
+                             f"{usumm.get('needs-review', 0)} needs review, "
+                             f"{usumm.get('not-applicable', 0)} not applicable. "
+                             f"{added} UI finding(s) recorded, {attributed} already present.")
+                    ustats = {"files_examined": ui_out.get("files_examined", 0),
+                              "summary": usumm, "new_findings": added, "attributed": attributed}
+                    ctx.finish("done", ustats, findings=added)
+                    results["ui-review"] = ustats
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"UI review failed: {exc}")
             ctx.finish("error", {"error": str(exc)})
 
         # ---- verification

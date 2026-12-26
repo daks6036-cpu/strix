@@ -49,6 +49,38 @@ def _mask(value: str) -> str:
         return (text[:2] + "…") if text else ""
     return text[:4] + "…" + text[-2:]
 
+_PRIVATE_KEY_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_\-\.=]{12,}")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_ASSIGN_SECRET_RE = re.compile(
+    r"(?i)\b(api[_-]?key|apikey|secret|password|passwd|pwd|client[_-]?secret|access[_-]?token|private[_-]?key)\b"
+    r"(\s*[:=]\s*)([\x22'])([^\x22']{8,})([\x22'])")
+_DB_URI_RE = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s\x22']{1,64}:)([^/\s\x22']{1,64})(@)")
+_QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:api[_-]?key|access[_-]?token|token|password|secret|auth)=)([^&\s\x22']{8,})")
+
+
+def mask_secrets(text: str) -> str:
+    """Mask secret-shaped values in text destined for an AI prompt.
+
+    Applied to finding evidence and to swarm code chunks before they are
+    sent to any provider (ours or a user-connected worker): the provider
+    still sees structure, assignments and line numbers, but no usable
+    credential. Newlines are preserved, so line references stay accurate.
+    """
+    if not text:
+        return text
+    out = _PRIVATE_KEY_BLOCK_RE.sub(lambda m: "•••PRIVATE KEY BLOCK•••" + "\n" * m.group(0).count("\n"), text)
+    for _name, _title, rx in PATTERNS:
+        out = rx.sub(lambda m: _mask(m.group(0)), out)
+    out = _BEARER_RE.sub("Bearer •••", out)
+    out = _JWT_RE.sub(lambda m: _mask(m.group(0)), out)
+    out = _ASSIGN_SECRET_RE.sub(
+        lambda m: m.group(1) + m.group(2) + m.group(3) + _mask(m.group(4)) + m.group(5), out)
+    out = _DB_URI_RE.sub(lambda m: m.group(1) + "•••" + m.group(3), out)
+    out = _QUERY_SECRET_RE.sub(lambda m: m.group(1) + _mask(m.group(2)), out)
+    return out
+
 
 def _rel_files(root: Path):
     if not root.is_dir():

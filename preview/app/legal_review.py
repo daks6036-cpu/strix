@@ -837,6 +837,127 @@ def review(root: str | Path | None) -> dict:
         checks.append(_check("terms-acceptance-record", "Terms acceptance stated at signup", "not-applicable", "info",
                              "No signup flow was found, so no acceptance statement is expected."))
 
+    # 15d. wave-3 depth checks: consent lifecycle, breach clocks, rights ----
+    pref_center_hit = _hit(r"(?i)(cookie (settings|preferences|choices)|manage (cookies|consent|preferences)|consent (settings|preferences|centre|center)|privacy (settings|choices|preferences))", texts)
+    if pref_center_hit:
+        checks.append(_check("cookie-preferences-center", "A re-openable cookie/privacy preferences control exists", "pass", "info",
+                             f"A cookie or privacy preferences route is present at {_ev(pref_center_hit)}, so users can change their choices later - not only on first visit.",
+                             "", _ev(pref_center_hit)))
+    elif privacy_page or has_ui:
+        checks.append(_check("cookie-preferences-center", "A re-openable cookie/privacy preferences control exists", "needs-review", "info",
+                             "No always-available cookie/privacy settings route was found: users who dismissed the banner once cannot easily change their choices later.",
+                             "Add a footer 'Cookie settings' / 'Privacy choices' link that re-opens the consent choices at any time."))
+    else:
+        checks.append(_check("cookie-preferences-center", "A re-openable cookie/privacy preferences control exists", "not-applicable", "info",
+                             "No user-facing surface was found, so no consent-preferences control is expected."))
+
+    withdraw_hit = _hit(r"(?i)(withdraw|revoke|opt[- ]out of)[^\n]{0,80}consent", texts) \
+        or _hit(r"(?i)consent[^\n]{0,80}(withdraw|revoke|at any time)", texts)
+    if withdraw_hit:
+        checks.append(_check("consent-withdrawal-ease", "Withdrawing consent is as easy as giving it", "pass", "info",
+                             f"Consent withdrawal is described at {_ev(withdraw_hit)}.",
+                             "", _ev(withdraw_hit)))
+    elif privacy_page:
+        checks.append(_check("consent-withdrawal-ease", "Withdrawing consent is as easy as giving it", "needs-review", "info",
+                             "The privacy policy collects consent but never says users may withdraw it (and how) - a GDPR/CCPA expectation for consent-based processing.",
+                             "State that consent can be withdrawn at any time, how (e.g. cookie settings / account toggle), and that withdrawal is as easy as giving consent.",
+                             privacy_page))
+    else:
+        checks.append(_check("consent-withdrawal-ease", "Withdrawing consent is as easy as giving it", "not-applicable", "info",
+                             "No privacy policy was found, so no consent-withdrawal wording is expected."))
+
+    breach_timeline = re.search(r"(?i)breach[^\n]{0,160}?(72 hours|without undue delay|within \d+\s*(hours?|days?))", privacy_text or "") \
+        or re.search(r"(?i)(within \d+\s*(hours?|days?)|72 hours|without undue delay)[^\n]{0,160}?breach", privacy_text or "")
+    breach_mention = re.search(r"(?i)(data breach|security (incident|breach))", privacy_text or "")
+    if breach_timeline:
+        checks.append(_check("breach-notification-timeline", "Breach notification follows a stated clock (e.g. 72 hours)", "pass", "info",
+                             "The privacy policy commits to a breach-notification timeline (72 hours / without undue delay / a fixed window).",
+                             "", privacy_page))
+    elif breach_mention or privacy_page:
+        checks.append(_check("breach-notification-timeline", "Breach notification follows a stated clock (e.g. 72 hours)", "needs-review", "info",
+                             "Breach notification is mentioned (or a privacy policy exists) but no notification timeline is stated - regulators expect 'without undue delay' or the 72-hour GDPR clock spelled out.",
+                             "Commit to notifying affected users (and the regulator where required) without undue delay and no later than 72 hours after becoming aware of a breach.",
+                             privacy_page))
+    else:
+        checks.append(_check("breach-notification-timeline", "Breach notification follows a stated clock (e.g. 72 hours)", "not-applicable", "info",
+                             "No privacy policy or breach wording was found in this upload."))
+
+    auto_rights = _hit(r"(?i)(automated (decision|processing|profiling)|profiling)[^\n]{0,200}?(object|opt[- ]?out|human review|not be subject|contest|appeal)", texts) \
+        or _hit(r"(?i)(object|opt[- ]?out|human review)[^\n]{0,120}?(automated (decision|processing)|profiling)", texts)
+    auto_mention = _hit(r"(?i)(solely automated|automated (decision|processing)|profiling)", texts)
+    if auto_rights:
+        checks.append(_check("automated-decision-rights", "Rights around automated decisions/profiling are stated", "pass", "info",
+                             f"Automated-decision rights (object / human review / contest) are described at {_ev(auto_rights)}.",
+                             "", _ev(auto_rights)))
+    elif auto_mention:
+        checks.append(_check("automated-decision-rights", "Rights around automated decisions/profiling are stated", "needs-review", "info",
+                             "Automated processing/profiling is mentioned, but no right to object, opt out or request human review is stated alongside it.",
+                             "State whether users are subject to solely automated decisions, and their rights to object, request human intervention and contest the outcome.",
+                             _ev(auto_mention)))
+    else:
+        checks.append(_check("automated-decision-rights", "Rights around automated decisions/profiling are stated", "not-applicable", "info",
+                             "No automated-decision or profiling wording was found in this upload."))
+
+    deadline_hit = _hit(r"(?i)(respond|reply|answer|process)[^\n]{0,100}?(within|in)\s+(30|thirty)\s*(days?|day period)|within\s+(30|thirty)\s*days?[^\n]{0,100}?(request|rights|respond)", texts) \
+        or _hit(r"(?i)one month[^\n]{0,80}?(respond|request|rights)", texts)
+    if deadline_hit:
+        checks.append(_check("rights-request-response-deadline", "Data-rights requests get a committed response deadline", "pass", "info",
+                             f"A response deadline for data-rights requests is stated at {_ev(deadline_hit)}.",
+                             "", _ev(deadline_hit)))
+    elif privacy_page or has_accounts:
+        checks.append(_check("rights-request-response-deadline", "Data-rights requests get a committed response deadline", "needs-review", "info",
+                             "Data rights are offered but no response deadline is committed to - GDPR promises an answer within one month, and silence reads as refusal.",
+                             "Commit to answering access/deletion requests within 30 days (one month) in the privacy policy."))
+    else:
+        checks.append(_check("rights-request-response-deadline", "Data-rights requests get a committed response deadline", "not-applicable", "info",
+                             "No privacy policy or user accounts were found, so no rights-request deadline is expected."))
+
+    oss_hit = _hit(r"(?i)(open[- ]source licen[cs]es|third[- ]party licen[cs]es|licence attribution|license attribution|attributions page)", texts)
+    _has_license_file = any(str(n).upper().startswith("LICEN") for n in root_names)
+    if oss_hit:
+        checks.append(_check("oss-license-attribution", "Open-source attributions/notices are published for bundled deps", "pass", "info",
+                             f"Third-party/open-source license attribution is present at {_ev(oss_hit)}.",
+                             "", _ev(oss_hit)))
+    elif _has_license_file:
+        checks.append(_check("oss-license-attribution", "Open-source attributions/notices are published for bundled deps", "needs-review", "info",
+                             "The project ships a license file but no attribution/notices page for the third-party code bundled into the product.",
+                             "Publish an attributions page (e.g. /attribution or /open-source) listing bundled open-source components and their licenses."))
+    else:
+        checks.append(_check("oss-license-attribution", "Open-source attributions/notices are published for bundled deps", "not-applicable", "info",
+                             "No project license file was found, so bundled-code attribution is not expected here."))
+
+    sensitive_consent = _hit(r"(?i)explicit consent[^\n]{0,140}?(health|biometric|sensitive|special categor\w*)", texts) \
+        or _hit(r"(?i)(health|biometric)[^\n]{0,140}?explicit consent", texts)
+    sensitive_mention = _hit(r"(?i)(health (data|information|records)|biometric|special categor\w* data|precise location)", texts)
+    if sensitive_consent:
+        checks.append(_check("sensitive-data-explicit-consent", "Explicit consent is required for sensitive data categories", "pass", "info",
+                             f"Explicit consent for sensitive categories is stated at {_ev(sensitive_consent)}.",
+                             "", _ev(sensitive_consent)))
+    elif sensitive_mention:
+        checks.append(_check("sensitive-data-explicit-consent", "Explicit consent is required for sensitive data categories", "needs-review", "info",
+                             "Sensitive categories (health/biometric/location) are mentioned without an explicit-consent commitment - heightened rules apply to exactly this data.",
+                             "State that sensitive/special-category data is collected only with explicit consent, and name the categories and purposes.",
+                             _ev(sensitive_mention)))
+    else:
+        checks.append(_check("sensitive-data-explicit-consent", "Explicit consent is required for sensitive data categories", "not-applicable", "info",
+                             "No sensitive-category data (health, biometric, precise location) was found mentioned in this upload."))
+
+    appeal_hit = _hit(r"(?i)(appeal|reinstate|human review)[^\n]{0,140}?(suspend|terminat|ban|lock)", texts) \
+        or _hit(r"(?i)(suspend|terminat)[^\n]{0,140}?(appeal|reinstate|human review)", texts)
+    suspend_mention = _hit(r"(?i)(suspend|terminate)[^\n]{0,80}?account", texts)
+    if appeal_hit:
+        checks.append(_check("suspension-appeal-route", "Users can appeal account suspensions/terminations", "pass", "info",
+                             f"An appeal/human-review route for account enforcement is described at {_ev(appeal_hit)}.",
+                             "", _ev(appeal_hit)))
+    elif suspend_mention:
+        checks.append(_check("suspension-appeal-route", "Users can appeal account suspensions/terminations", "needs-review", "info",
+                             "The terms reserve suspension/termination but offer no appeal or human-review route - wrongly locked-out users have no remedy.",
+                             "Add an appeal process (contact route + human review + response window) for suspended or terminated accounts.",
+                             _ev(suspend_mention)))
+    else:
+        checks.append(_check("suspension-appeal-route", "Users can appeal account suspensions/terminations", "not-applicable", "info",
+                             "No account suspension/termination wording was found in this upload."))
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

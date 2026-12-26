@@ -1290,7 +1290,7 @@ def swarm_fix_prompt_text(chat_id: str) -> str:
     findings.sort(key=lambda f: order.get(str(f.get("severity") or "info").lower(), 4))
     # Legal, AI-slop and test items get their own sections below; the security
     # list keeps everything else so nothing is asked for twice.
-    _own_section = {"legal", "ai-slop", "test-performance"}
+    _own_section = {"legal", "ai-slop", "test-performance", "ui-review"}
     sec_findings = [f for f in findings
                     if str(f.get("category") or "") not in _own_section]
     counts: dict[str, int] = {}
@@ -1985,7 +1985,7 @@ def _dashboard(user_id: str | None) -> dict:
             by_verification[verification] = by_verification.get(verification, 0) + 1
         if path:
             files[path] = files.get(path, 0) + 1
-        if open_ and source not in {"legal", "ai-slop", "test-review"}:
+        if open_ and source not in {"legal", "ai-slop", "test-review", "ui-review"}:
             open_weight += weights.get(severity, 2)
         else:
             fixed += 1

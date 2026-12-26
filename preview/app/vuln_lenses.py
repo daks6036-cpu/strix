@@ -1161,6 +1161,30 @@ CATEGORIES: dict[str, dict] = {
                "Switch the payload to JSON; unserialize only data you produced and integrity-protected."),
         ],
     },
+    "ui-quality": {
+        "title": "Interface quality and accessibility basics",
+        "exts": {"html", "htm", "tsx", "jsx", "vue", "svelte", "astro", "ejs", "hbs", "twig", "cshtml", "razor", "erb", "php"},
+        "checks": [
+            _c(r"(?i)<img\b(?![^>]*\balt\s*=)[^>]*>", "Image without alt text", "low", "CWE-707",
+               "An image with no alt attribute is invisible to screen readers and shows nothing useful when it fails to load.",
+               "Add alt text describing the image, or alt='' if it is purely decorative."),
+            _c(r"(?i)<html\b(?![^>]*\blang\s*=)[^>]*>", "Document without lang attribute", "low", "CWE-707",
+               "Without lang, assistive technology pronounces the page in the wrong language voice and translation tools cannot help the user.",
+               "Add lang='en' (or the page's actual language) to the <html> tag."),
+            _c(r"(?i)href\s*=\s*[\"'](?:#|javascript:|/#)[\"']", "Placeholder link (href='#' or javascript:)", "low", "CWE-707",
+               "A link that goes nowhere dumps keyboard and screen-reader users at the top of the page and reads as unfinished product.",
+               "Point the link at its real destination, or use a <button> for script-only actions."),
+            _c(r"(?i)<(div|span)\b[^>]*\sonclick\s*=", "Clickable <div>/<span> instead of a button", "medium", "CWE-707",
+               "A div with onclick cannot be tabbed to, has no keyboard activation and no accessible name - it looks clickable and is not operable.",
+               "Use a real <button> or <a>; reserve divs for layout."),
+            _c(r"(?i)<iframe\b(?![^>]*\btitle\s*=)[^>]*>", "Embedded frame without a title", "low", "CWE-707",
+               "Untitled iframes are announced as anonymous frames by screen readers; users cannot tell what is embedded or why.",
+               "Give every iframe a descriptive title attribute."),
+            _c(r"(?i)<input\b(?![^>]*aria-label)(?![^>]*aria-labelledby)[^>]*\bplaceholder\s*=", "Input relies on placeholder text without an aria-label", "low", "CWE-707",
+               "Placeholder text disappears as soon as the user types and is not reliably announced as the field's name - it is a hint, not a label.",
+               "Add a persistent <label> (or aria-label) for every input; keep placeholder as a format hint only."),
+        ]
+    },
 }
 
 # ------------------------------------------------------------- file-level
@@ -1320,6 +1344,9 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)unity|unreal|godot|game engine|asset bundle|mod dll", "game-engines"),
     (r"(?i)solidity|smart contract|\bweb3\b|\bevm\b|delegatecall|reentrancy", "smart-contracts"),
     (r"(?i)browser extension|chrome extension|content script|extension permission|manifest\.json", "browser-extensions"),
+    (r"(?i)(accessibility|wcag|alt text|screen reader|keyboard navigat\w*|heading order|heading hierarchy|landmark|touch target|focus visible|focus order|interface quality|ui review|interface review|usability review|colour contrast|color contrast)", "ui-quality"),
+    (r"(?i)(privacy-by-design|data protection review|gdpr|dsar|data subject request|subprocessor|cookie consent audit|consent (banner|flow|audit))", "client-exposure"),
+    (r"(?i)\blegal\b|compliance|license attribution|attribution notice|terms of service", "client-exposure"),
     (r"(?i)wordpress|drupal|joomla|woocommerce|wp-ajax|cms plugin", "cms-apps"),
     (r"(?i)saml|oauth|oidc|single sign-on|sso flow", "auth-session"),
     (r"(?i)\biot\b|embedded device|firmware|mqtt|rtos|telemetry device", "secrets"),

@@ -320,6 +320,15 @@ def _legal_review_for(chat_id: str, chat: dict) -> dict:
         return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
 
 
+def _ui_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic UI & accessibility review of the chat's current source tree."""
+    try:
+        import ui_review  # noqa: PLC0415
+        return ui_review.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+
+
 def _slop_review_for(chat_id: str, chat: dict) -> dict:
     """Deterministic AI-slop review of the chat's current source tree."""
     try:
@@ -360,6 +369,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     swarm_items, swarm_stats = _swarm_findings_merged(chat_id, visible)
     visible = visible + swarm_items
     legal = _legal_review_for(chat_id, chat)
+    ui = _ui_review_for(chat_id, chat)
     slop = _slop_review_for(chat_id, chat)
     testrev = _test_review_for(chat_id, chat)
     localm = _local_model_for(chat_id, chat)
@@ -426,7 +436,7 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     try:
         import meters as _meters_mod  # noqa: PLC0415
         _sec_visible = [f for f in visible
-                        if f.get("source") not in {"legal", "ai-slop", "test-review"}
+                        if f.get("source") not in {"legal", "ai-slop", "test-review", "ui-review"}
                         and f.get("category") not in {"ai-slop", "test-performance"}
                         and f.get("fix_status") not in {"fixed", "patched", "verified"}]
         _sec_counts = _severity_counts(_sec_visible)
@@ -584,6 +594,8 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         },
         "deep_pass": swarm_stats,
         "legal_review": legal,
+        "ui_review": {"available": ui.get("available"), "summary": ui.get("summary") or {},
+                         "files_examined": ui.get("files_examined", 0)},
         "meters": meters_dict,
         "ai_slop": {"score": slop.get("score"), "points": slop.get("points"),
                     "files_examined": slop.get("files_examined"), "lines": slop.get("lines")},
@@ -859,8 +871,13 @@ def enhance_with_ai(chat_id: str, user_id: str | None) -> dict:
     findings = report.get("findings") or []
     if not findings:
         return {"ok": False, "error": "This report has no findings, so there is nothing for the AI to explain."}
-    compact = [{k: f.get(k) for k in ("id", "title", "severity", "cwe", "status", "location", "evidence")}
-               for f in findings[:80]]
+    import leakguard  # noqa: PLC0415
+    compact = []
+    for _f in findings[:80]:
+        _item = {k: _f.get(k) for k in ("id", "severity", "cwe", "status", "location")}
+        _item["title"] = leakguard.mask_secrets(str(_f.get("title") or ""))[:160]
+        _item["evidence"] = leakguard.mask_secrets(str(_f.get("evidence") or ""))[:180]
+        compact.append(_item)
     prompt = AI_PROMPT.format(
         findings=json.dumps(compact, ensure_ascii=False, indent=1)[:24000],
         severity_counts=json.dumps(report.get("severity_counts")),

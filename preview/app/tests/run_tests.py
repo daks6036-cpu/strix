@@ -187,6 +187,7 @@ def wait_run(actor: Actor, chat_id: str, limit: float = 120.0) -> dict | None:
 # --------------------------------------------------------------------------
 MOCK_PORT = 0
 MOCK_MODE_CALLS: list[str] = []
+MOCK_PROMPTS: list[str] = []
 
 
 class MockHandler(BaseHTTPRequestHandler):
@@ -196,6 +197,7 @@ class MockHandler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
+        MOCK_PROMPTS.append(body.decode("utf-8", "ignore"))
         auth = self.headers.get("Authorization", "")
         MOCK_MODE_CALLS.append(auth[-12:])
         key = auth.replace("Bearer ", "").strip()
@@ -374,7 +376,7 @@ def run_all() -> None:
     import vuln_lenses as _vl_stats  # noqa: PLC0415
     import swarm_engine as _se_stats  # noqa: PLC0415
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 11
+          status == 200 and stats.get("agents") == 12
           and stats.get("lenses") == len(_vl_stats.CATEGORIES)
           and stats.get("rules") == len(_le_stats.RULES)
           and stats.get("local_model") is True
@@ -382,9 +384,9 @@ def run_all() -> None:
           and int(stats.get("swarm_subagents") or 0) == len(_se_stats.SUBAGENTS),
           str(stats))
     status, agents = anon.get("/api/agents")
-    check("agent roster has exactly eleven real agents",
-          status == 200 and len(agents.get("agents", [])) == 11
-          and {a["id"] for a in agents["agents"]} >= {"orchestrator", "legal-compliance", "verification", "report-generation"},
+    check("agent roster has exactly twelve real agents",
+          status == 200 and len(agents.get("agents", [])) == 12
+          and {a["id"] for a in agents["agents"]} >= {"orchestrator", "legal-compliance", "ui-review", "verification", "report-generation"},
           str(agents)[:120])
 
     # ---- registration / login / logout -----------------------------------
@@ -480,7 +482,7 @@ def run_all() -> None:
     time.sleep(1.0)
     status, roster = alice.get(f"/api/agents?chat_id={alice_chat}")
     rows = roster.get("agents") or []
-    check("eleven agent rows exist", len(rows) == 11, str(len(rows)))
+    check("twelve agent rows exist", len(rows) == 12, str(len(rows)))
     done_agents = [a for a in rows if int(a.get("runs_total") or 0) >= 1]
     check("agents actually executed", len(done_agents) >= 8, str([(a.get("id"), a.get("state"), a.get("runs_total")) for a in rows])[:220])
     with_last = [a for a in rows if a.get("last_run")]
@@ -853,7 +855,7 @@ def run_all() -> None:
     # the report number must be reproducible from evidence, not stored magic.
     sec_counts = {}
     for f in ((doc_a or {}).get("findings") or []):
-        if (f.get("source") in {"legal", "ai-slop", "test-review"} or f.get("category") in {"ai-slop", "test-performance"}
+        if (f.get("source") in {"legal", "ai-slop", "test-review", "ui-review"} or f.get("category") in {"ai-slop", "test-performance"}
                 or f.get("false_positive") or f.get("fix_status") in {"fixed", "patched", "verified"}):
             continue
         sev = str(f.get("severity") or "info").lower()
@@ -899,14 +901,21 @@ def run_all() -> None:
                             "If we confirm a personal data breach, we will notify affected users within 72 hours.\n"
                             "Data may be transferred outside your country to our servers under standard contractual clauses.\n"
                             "Complaints: contact our grievance officer or your data protection authority.\n"
-                            "Registered office: 14 Linking Road, Bandra West, Mumbai.\n",
+                            "Registered office: 14 Linking Road, Bandra West, Mumbai.\n"
+                            "We respond to data rights requests within 30 days. "
+                            "You can withdraw consent at any time as easily as you gave it, from cookie settings in the footer. "
+                            "We collect health information only with your explicit consent. "
+                            "You may object to decisions based solely on automated processing and request human review.\n",
         "pages/terms.md": "# Terms of Service\nYou must be at least 18 years old, or have parental consent.\n"
                           "These terms are governed by the laws of India, and the courts of New Delhi have exclusive jurisdiction.\n"
                           "The service is provided as is, without warranty. Our liability is limited to the amount you paid in the last 12 months.\n"
                           "We may suspend or terminate accounts that misuse the service or breach these terms.\n"
                           "By creating an account you accept these terms.\n"
-                          "We will notify you of material changes to these terms before they take effect.\n",
-        "pages/cookies.md": "# Cookie Policy\nWe set a session cookie (sid) strictly required to sign you in.\n",
+                          "We will notify you of material changes to these terms before they take effect.\n"
+                          "If your account is suspended you may appeal within 30 days and request human review.\n"
+                          "Third-party open-source licenses are listed on our attribution page.\n",
+        "pages/cookies.md": "# Cookie Policy\nWe set a session cookie (sid) strictly required to sign you in.\n"
+                            "Open cookie settings or manage consent preferences at any time from the footer.\n",
         "LICENSE": "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n",
     }
     status, res = carol.upload(b_id, "clean.zip", make_zip(clean_files))
@@ -1091,6 +1100,7 @@ def run_all() -> None:
     status, s = alice.post("/api/settings", {**LM, "api_key": "sk-test-secret-abc123"})
     status, e = alice.post("/api/report/enhance", {"chat_id": alice_chat})
     check("AI report enhance runs through configured provider", status == 200, f"{status} {str(e)[:160]}")
+    check("provider prompts captured for privacy audit", len(MOCK_PROMPTS) >= 1, f"{len(MOCK_PROMPTS)} prompts")
     status, rep3_resp = alice.get(f"/api/report/{alice_chat}")
     rep3 = rep3_resp.get("report") if isinstance(rep3_resp, dict) and "report" in rep3_resp else rep3_resp
     ai = rep3.get("ai") or {}
@@ -1099,6 +1109,19 @@ def run_all() -> None:
     check("invented finding from AI is discarded", "vuln-9999" not in note_ids and "vuln-9999" not in json.dumps(rep3.get("findings")), str(note_ids))
     status, md2 = alice.get(f"/api/report/{alice_chat}/md")
     check("raw key never appears in the report", "sk-test-secret-abc123" not in str(md2), "key leaked in report.md")
+    # Privacy: the sloppy fixture's hardcoded password must be masked before
+    # its evidence reaches any AI provider (structure kept, secret removed).
+    prompt_mark = len(MOCK_PROMPTS)
+    status, s = carol.post("/api/settings", {**LM, "api_key": "sk-test-secret-abc123"})
+    status, e2 = carol.post("/api/report/enhance", {"chat_id": a_id})
+    check("privacy probe: enhance runs on the sloppy fixture chat", status == 200, f"{status} {str(e2)[:160]}")
+    carol_prompts = "\n".join(MOCK_PROMPTS[prompt_mark:])
+    check("code secrets masked before reaching AI provider", "hunter2secret123" not in carol_prompts, "secret leaked into AI prompt")
+    # Bodies are captured raw, so JSON-escaped \u2026 counts as masked too.
+    check("masked evidence present in prompt (structure kept, secret removed)",
+          ("hunt\u2026" in carol_prompts) or ("hunt\\u2026" in carol_prompts)
+          or ("PASS\u2026" in carol_prompts) or ("PASS\\u2026" in carol_prompts),
+          "no masked evidence marker found")
     status, r = alice.post("/api/settings", {"provider": "lmstudio", "remove_key": True})
     status, s = alice.get("/api/security")
     blob = json.dumps(s)

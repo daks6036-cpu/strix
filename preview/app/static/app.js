@@ -257,7 +257,7 @@ const SECTION_TITLES = {
   projects: ["Projects", "Every assessment, privately stored"],
   findings: ["Findings", "Verified results with evidence"],
   assistant: ["AI security assistant", "Conversation and scan workspace"],
-  agents: ["Agents", "Eleven real agents with visible execution logs"],
+  agents: ["Agents", "Twelve real agents with visible execution logs"],
   history: ["Scan history", "Every run on this account"],
   apiconfig: ["API configuration", "Providers, keys, tokens and MCP"],
   settings: ["Settings", "Identity, security and appearance"],
@@ -523,7 +523,7 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 254} rules`],
+    ["Rule engine", true, `${S.counts.rules || 299} rules`],
     ["Lens engine", true, `${S.counts.lenses || 39} categories`],
     [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
     ["Verification", true, "evidence re-check"],
@@ -989,7 +989,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 11} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 39} detection lenses and ${counts.rules || 254} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 12} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 40} detection lenses and ${counts.rules || 299} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });

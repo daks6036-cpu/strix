@@ -784,3 +784,104 @@ unchanged and still verified by the browser tests.
   real browser checks — a fresh context proves the landing defaults to
   Ultraviolet, and the marquee renders both groups — plus the existing
   3D-scene, tilt-matrix3d and true-counts checks. Zero console errors.
+
+## Addendum 8 — wave 4: more agents, a bigger parallel swarm, upload privacy, 299 rules, five-meter landing
+
+### A twelfth pipeline agent: UI & Accessibility Review
+New `ui_review.py` (12 checks: img alt text, form labels, html lang, heading
+structure, placeholder links, clickable non-interactives, icon-button names,
+document titles, viewport meta, focus-visible styling, reduced-motion
+support, landmark regions), wired into the roster as agent 12 of 12 with its
+own runner, report section (`ui_review` summary) and meter treatment
+(excluded from the security meter like legal/slop/test). Fixtures: clean UI
+scores 12/12 pass; sloppy UI scores pass 2 / issue 5 / needs-review 3 /
+not-applicable 2.
+
+### 45 more security rules (254 → 299)
+Client-shipped secrets, source-map URLs, real secrets in `.env.example`;
+XSS sinks (document.writeln, EJS `<%-`, triple-stache, Twig `|raw`, Razor
+`@Html.Raw`, jQuery HTML append, rehype-raw); weak CSP and missing security
+headers; mobile cleartext traffic and ATS exceptions; Godot `OS.execute`;
+C/C++ `system(variable)`; Electron risks; Docker/Kubernetes/GitHub Actions
+risks; insecure package fetchers; PHP `extract($_REQUEST)`; node-serialize;
+debug tooling in production; weak-random tokens; passwords in web storage;
+secrets written to logs; KaTeX trust mode. Fixture proof: all 45 fire on the
+attack fixture; the clean fixture takes zero hits from the new rules.
+`TEXT_EXT` grew by `.css .scss .cshtml .razor .mustache .handlebars
+.example .sample .cc .cxx .astro .erb` so stylesheets and templates are
+scanned too.
+
+### Legal 46 → 54, lenses 39 → 40
+Eight new legal checks: cookie-preferences centre, consent-withdrawal ease,
+breach-notification timeline, automated-decision rights, rights-request
+response deadline, OSS license attribution, sensitive-data explicit consent,
+suspension appeal route. Clean fixture passes all eight; the bare fixture
+answers honestly (4 needs-review, 4 not-applicable). The lens engine gained
+a `ui-quality` category (6 interface/accessibility checks per file) plus a
+legal keyword route, so UI/legal personas classify to real categories.
+
+### AI-slop now reviews the whole interface
+Eight new gated signals in `slop_review.py`: placeholder links, images
+without alt, clickable non-interactives, inline event handlers, duplicate
+element ids, inline-style floods, generic link text, `!important` floods —
+markup and stylesheets are scanned, not just scripts. Fixture proof: sloppy
+UI scores 44 (29 points, all eight signal types fire); clean UI scores 0.
+
+### Swarm: 710 → 821 agents, 703 → 814 subagents, still parallel
+111 new specialists plus 111 subagents across twelve new persona domains:
+HTTP headers and browser policy, mobile apps, desktop (Electron/Tauri),
+game engines (Godot/Unity), interface quality and accessibility review,
+privacy engineering, legal and compliance engineering, software testing and
+regression hunting, API deep dive, threat modeling, secrets lifecycle, and
+incident-response readiness. Verified invariants: zero unmapped agents,
+zero zero-specialist lens categories, all new names unique. Live proof on
+the running server: an 8-worker swarm over a 16-file upload ran with **85
+agents active simultaneously** and finished in 4.6s; the same upload through
+the 12-agent pipeline produced 95 findings with meters
+{security 0, legal 30, ai_slop 24, test 38, overall 29}.
+
+### Upload privacy: secrets never reach an AI prompt
+Extraction already streamed member-by-member with a zip-slip guard, byte and
+count limits, binary/EICAR blocking, and leakguard auto-revoking leaked
+platform keys. Wave 4 closes the remaining egress: `leakguard.mask_secrets()`
+(line-preserving, so line references stay accurate) masks provider-key
+patterns, private-key blocks, Bearer/JWT tokens, assignment secrets
+(`password = "…"`), credential-bearing database URIs and token query
+parameters. It is applied to finding titles/evidence in the AI report
+enhancer and to every swarm prompt builder (direct model, connector, MCP)
+before anything leaves for a provider. The suite now captures the mock
+provider's request bodies and asserts the fixture password
+(`hunter2secret123`) never appears while its masked form (`hunt…23`) does —
+structure kept, secret removed.
+
+### Landing: all five meters, more 3D and motion
+A new **Meters** section showcases Security, Legal, AI Slop, Test Quality
+and Overall as animated SVG ring gauges (scroll-triggered fill + count-up,
+0–100 with AI slop correctly inverted to 0 = clean), inside 3D-tilt cards
+with layered translateZ depth, pointer glare and a featured Overall card
+with a rotating conic halo. Gauges show the clean reference project; the
+footnote cites the measured flawed-app run (Security 0 · Legal 39 · AI slop
+10 · Test 27 · Overall 31). A second, reverse-scrolling persona marquee
+(cybersecurists, testers, UI reviewers, legal, privacy, threat modelers…)
+joins the stack marquee, the nav gains a Meters link, and every count on the
+page — meta, hero copy, chips, terminal mock, stat strip, agents section,
+footer — states the true 12 agents / 40 lenses / 299 rules / 821 swarm
+agents. All motion still collapses under `prefers-reduced-motion`.
+
+### Evidence (executed this run)
+- Full suite: **251 executed, 251 passed, 0 failed**, including real-browser
+  checks (Ultraviolet default, both marquees, 3D hero + tilt matrix3d, true
+  counts 12/40/299, 390px overflow 0) with zero console errors, plus three
+  new prompt-privacy checks against the captured mock-provider bodies.
+- Engine fixtures: 45/45 new rules fire with 0 clean-fixture hits; new legal
+  checks pass on the clean fixture; slop BAD UI 44 vs GOOD UI 0; ui_review
+  GOOD 12/12 pass.
+- Live server (restarted on the wave-4 code): `/api/stats` reports
+  12 / 40 / 299 / 821 / 814; zip upload of the attack fixture completed the
+  pipeline with ui-review findings present; swarm peaked at 85 concurrent
+  agents across 8 workers. Proof chat and account deleted afterwards.
+- Screenshots: `.shots/wave4-landing-hero.png` (3D cube stage, true-count
+  chips), `.shots/wave4-landing-meters.png` (gauges at 100/100/0/100/100),
+  `.shots/wave4-landing-mobile.png`, `.shots/wave4-dashboard.png` (signed-in
+  dashboard showing the same five meters from the live scan).
+

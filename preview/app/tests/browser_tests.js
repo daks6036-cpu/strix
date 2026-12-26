@@ -130,8 +130,8 @@ function check(name, ok, detail = "") {
   check("landing defaults to the Ultraviolet theme",
     (await lpage.evaluate(() => document.documentElement.dataset.theme)) === "ultraviolet",
     await lpage.evaluate(() => document.documentElement.dataset.theme || "none"));
-  check("landing has the scrolling stack marquee",
-    (await lpage.locator(".marquee-track .mq-group").count()) === 2, "marquee missing");
+  check("landing has both scrolling marquees (stack + personas)",
+    (await lpage.locator(".marquee-track .mq-group").count()) === 4, "marquee missing");
   check("landing has the 3D hero scene + canvas",
     (await lpage.locator("#hero-canvas").count()) === 1 && (await lpage.locator(".hero-scene .cube .face").count()) === 6,
     "scene/canvas missing");
@@ -148,11 +148,11 @@ function check(name, ok, detail = "") {
     "no 3D transform after mouse move");
   await lpage.waitForFunction(() => {
     const r = document.getElementById("st-rules");
-    return r && r.textContent === "254";
+    return r && r.textContent === "299";
   }, undefined, { timeout: 4000 }).catch(() => {});
-  check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "11" &&
-    (await lpage.locator("#st-lenses").textContent()) === "39" &&
-    (await lpage.locator("#st-rules").textContent()) === "254",
+  check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "12" &&
+    (await lpage.locator("#st-lenses").textContent()) === "40" &&
+    (await lpage.locator("#st-rules").textContent()) === "299",
     `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
   await lpage.locator("#nav-signin").click();
   await lpage.waitForTimeout(250);

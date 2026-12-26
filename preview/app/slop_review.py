@@ -30,7 +30,9 @@ from pathlib import Path
 import local_engine
 
 _JS_EXTS = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"}
-_CODE_EXTS = _JS_EXTS | {".py", ".php", ".rb", ".java", ".go", ".cs", ".vue", ".svelte"}
+_CODE_EXTS = _JS_EXTS | {".py", ".php", ".rb", ".java", ".go", ".cs", ".vue", ".svelte",
+              ".html", ".htm", ".css", ".scss", ".less", ".astro", ".ejs", ".hbs",
+              ".twig", ".cshtml", ".razor", ".erb"}
 
 _EMOJI = re.compile(
     "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0F]"
@@ -261,6 +263,72 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                          f"{emoji} emoji character(s) inside code or comments",
                          "Emoji scattered through logic and comments read as generated output that was never reviewed for production.",
                          "Move genuine product emoji into user-facing copy only; keep code and comments plain.", lines=lines))
+
+    # ---- whole-interface slop: markup and styles -----------------------
+    _MARKUP = {".html", ".htm", ".vue", ".svelte", ".astro", ".ejs", ".hbs",
+               ".twig", ".cshtml", ".razor", ".php", ".erb", ".jsx", ".tsx"}
+    _CSS = {".css", ".scss", ".less"}
+    if suffix in _MARKUP:
+        dead_links = len(re.findall(r"href\s*=\s*[\"'](?:#|javascript:|/#)[\"']", text))
+        if dead_links:
+            sigs.append(_sig("placeholder-links", min(8, 2 * dead_links), rel,
+                             first_line(re.compile(r"href\s*=\s*[\"'](?:#|javascript:|/#)[\"']")), "low",
+                             f"{dead_links} placeholder link(s) (href='#' / javascript:) shipped in the interface",
+                             "Links that go nowhere are generated scaffolding: users click and nothing happens.",
+                             "Point each link at its real destination, or render a disabled button/state instead.", lines=lines))
+        img_tags = re.findall(r"<img\b[^>]*>", text, re.I)
+        no_alt = [t for t in img_tags if "alt=" not in t.lower()]
+        if no_alt:
+            sigs.append(_sig("images-missing-alt", min(8, 2 * len(no_alt)), rel,
+                             first_line(re.compile(r"<img\b", re.I)), "low",
+                             f"{len(no_alt)} image(s) without alt text in the interface",
+                             "Images with no alt text break screen readers and the broken-image fallback; it is also the most visible generated-markup tell.",
+                             "Give meaningful alt text to content images and alt='' to purely decorative ones.", lines=lines))
+        click_divs = len(re.findall(r"<(?:div|span)\b[^>]*\sonclick\s*=", text, re.I))
+        if click_divs:
+            sigs.append(_sig("clickable-noninteractives", min(9, 3 * click_divs), rel,
+                             first_line(re.compile(r"<(?:div|span)\b[^>]*\sonclick\s*=", re.I)), "medium",
+                             f"{click_divs} clickable <div>/<span> element(s) in the interface",
+                             "A div with onclick is not focusable, has no keyboard support and no screen-reader name - a button exists for this job.",
+                             "Use a real <button> (or <a>) with accessible naming; keep divs for layout.", lines=lines))
+        handlers = len(re.findall(r"\son(?:click|change|input|submit|keydown|keyup|mouseover|mouseout|focus|blur|load|error)\s*=", text, re.I))
+        other_handlers = max(0, handlers - click_divs)
+        if other_handlers:
+            sigs.append(_sig("inline-event-handlers", min(6, 2 * other_handlers), rel,
+                             first_line(re.compile(r"\son(?:click|change|input|submit|keydown|keyup|mouseover|mouseout|focus|blur|load|error)\s*=", re.I)), "low",
+                             f"{other_handlers} inline event-handler attribute(s) in markup",
+                             "Inline on* handlers cannot be covered by a strict Content-Security-Policy and scatter behaviour through the markup.",
+                             "Attach listeners from your scripts (addEventListener) so CSP can forbid inline handlers entirely.", lines=lines))
+        _ids = re.findall(r"\bid\s*=\s*[\"']([^\"']+)[\"']", text)
+        _dup_ids = [i for i in set(_ids) if _ids.count(i) > 1]
+        if _dup_ids:
+            sigs.append(_sig("duplicate-element-ids", 4, rel,
+                             first_line(re.compile(r"\bid\s*=\s*[\"']" + re.escape(sorted(_dup_ids)[0]) + r"[\"']")), "low",
+                             f"Duplicate id attribute(s): {', '.join(sorted(_dup_ids)[:4])}",
+                             "Duplicate ids make label association, getElementById and CSS hooks lie about which element they mean.",
+                             "Give every element a unique id (loop-generated markup should suffix counters).", lines=lines))
+        inline_styles = len(re.findall(r"\bstyle\s*=\s*[\"']", text))
+        if inline_styles > 10:
+            sigs.append(_sig("inline-style-flood", min(6, 2 + (inline_styles - 10) // 6), rel,
+                             first_line(re.compile(r"\bstyle\s*=\s*[\"']")), "low",
+                             f"{inline_styles} inline style attributes in one file",
+                             "Presentation scattered as style= attributes defeats the stylesheet: theming, responsive rules and dark mode cannot reach it.",
+                             "Move shared styling into CSS classes; keep inline styles only for per-instance dynamic values.", lines=lines))
+        generic_links = len(re.findall(r">\s*(?:click here|here|read more|more|link)\s*<", text, re.I))
+        if generic_links:
+            sigs.append(_sig("generic-link-text", min(2, generic_links), rel,
+                             first_line(re.compile(r">\s*(?:click here|here|read more|more|link)\s*<", re.I)), "info",
+                             f"{generic_links} generic link text(s) ('click here', 'read more')",
+                             "Screen-reader users navigate by a list of link texts; 'click here' twenty times says nothing.",
+                             "Write link text that names the destination ('Download the 2026 report (PDF)').", lines=lines))
+    if suffix in _CSS:
+        important = len(re.findall(r"!important", text))
+        if important > 12:
+            sigs.append(_sig("important-flood", min(8, 2 + (important - 12) // 8), rel,
+                             first_line(re.compile(r"!important")), "low",
+                             f"{important} '!important' declarations in one stylesheet",
+                             "A !important flood means cascade order was abandoned: every fix fights the last one and nobody can predict the result.",
+                             "Fix specificity at the source (selector structure, layers) instead of escalating with !important.", lines=lines))
 
     repeated = Counter(ln.strip() for ln in lines
                        if len(ln.strip()) >= 40 and not ln.strip().startswith(("import ", "from ")))

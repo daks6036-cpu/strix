@@ -337,6 +337,37 @@
     io.observe(strip);
   })();
 
+  (function initMeters() {
+    var cards = document.querySelectorAll(".meter-card");
+    if (!cards.length) return;
+    function run(card) {
+      card.classList.add("in");
+      var target = parseInt(card.getAttribute("data-value") || "0", 10);
+      var valEl = card.querySelector(".meter-val");
+      if (!valEl) return;
+      if (reducedMotion) { valEl.textContent = String(target); return; }
+      var t0 = null;
+      function step(ts) {
+        if (!t0) t0 = ts;
+        var p = Math.min(1, (ts - t0) / 1400);
+        var e = 1 - Math.pow(1 - p, 3);
+        valEl.textContent = String(Math.round(target * e));
+        if (p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+    if (reducedMotion || !("IntersectionObserver" in window)) {
+      cards.forEach(run);
+      return;
+    }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) { run(en.target); io.unobserve(en.target); }
+      });
+    }, { threshold: 0.3 });
+    cards.forEach(function (c) { io.observe(c); });
+  })();
+
   (function initReveal() {
     if (reducedMotion || !("IntersectionObserver" in window)) return;
     var vh = window.innerHeight || 800;
