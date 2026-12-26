@@ -46,6 +46,9 @@
   </div>
 </header>
 
+<div class="scroll-progress" aria-hidden="true"></div>
+<div class="scroll-cue" aria-hidden="true"><span>Scroll</span><i></i></div>
+
 <main id="main">
 
   <!-- ============================================================== hero -->
@@ -73,6 +76,7 @@
 
       <figure class="hero-art rise rise-2" aria-hidden="true">
         <div class="hero-scene" id="hero-scene" aria-hidden="true">
+          <div class="scene-tilt">
           <div class="cube">
             <div class="face f-front"></div>
             <div class="face f-back"></div>
@@ -80,8 +84,10 @@
             <div class="face f-left"></div>
             <div class="face f-top"></div>
             <div class="face f-bottom"></div>
+            <div class="core" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
             <div class="ring ring-1"></div>
             <div class="ring ring-2"></div>
+        </div>
           </div>
         </div>
         <div class="mini-cube mc-1" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
@@ -132,14 +138,14 @@
     <p class="mq-label">Scans code written in</p>
     <div class="marquee" aria-hidden="true">
       <div class="marquee-track">
-        <span class="mq-group">Python<i>✦</i>TypeScript<i>✦</i>JavaScript<i>✦</i>Go<i>✦</i>Rust<i>✦</i>Java<i>✦</i>C#<i>✦</i>PHP<i>✦</i>Ruby<i>✦</i>Unity<i>✦</i>Godot<i>✦</i>Unreal<i>✦</i>Solidity<i>✦</i>Flutter<i>✦</i>WordPress<i>✦</i>Vue<i>✦</i>Svelte<i>✦</i>PostgreSQL<i>✦</i>Docker<i>✦</i>Kubernetes<i>✦</i></span>
-        <span class="mq-group">Python<i>✦</i>TypeScript<i>✦</i>JavaScript<i>✦</i>Go<i>✦</i>Rust<i>✦</i>Java<i>✦</i>C#<i>✦</i>PHP<i>✦</i>Ruby<i>✦</i>Unity<i>✦</i>Godot<i>✦</i>Unreal<i>✦</i>Solidity<i>✦</i>Flutter<i>✦</i>WordPress<i>✦</i>Vue<i>✦</i>Svelte<i>✦</i>PostgreSQL<i>✦</i>Docker<i>✦</i>Kubernetes<i>✦</i></span>
+        <span class="mq-group">Python<i>✦</i><span class="mq-o">TypeScript</span><i>✦</i>JavaScript<i>✦</i><span class="mq-o">Go</span><i>✦</i>Rust<i>✦</i><span class="mq-o">Java</span><i>✦</i>C#<i>✦</i><span class="mq-o">PHP</span><i>✦</i>Ruby<i>✦</i><span class="mq-o">Unity</span><i>✦</i>Godot<i>✦</i><span class="mq-o">Unreal</span><i>✦</i>Solidity<i>✦</i><span class="mq-o">Flutter</span><i>✦</i>WordPress<i>✦</i><span class="mq-o">Vue</span><i>✦</i>Svelte<i>✦</i><span class="mq-o">PostgreSQL</span><i>✦</i>Docker<i>✦</i><span class="mq-o">Kubernetes</span><i>✦</i></span>
+        <span class="mq-group">Python<i>✦</i><span class="mq-o">TypeScript</span><i>✦</i>JavaScript<i>✦</i><span class="mq-o">Go</span><i>✦</i>Rust<i>✦</i><span class="mq-o">Java</span><i>✦</i>C#<i>✦</i><span class="mq-o">PHP</span><i>✦</i>Ruby<i>✦</i><span class="mq-o">Unity</span><i>✦</i>Godot<i>✦</i><span class="mq-o">Unreal</span><i>✦</i>Solidity<i>✦</i><span class="mq-o">Flutter</span><i>✦</i>WordPress<i>✦</i><span class="mq-o">Vue</span><i>✦</i>Svelte<i>✦</i><span class="mq-o">PostgreSQL</span><i>✦</i>Docker<i>✦</i><span class="mq-o">Kubernetes</span><i>✦</i></span>
       </div>
     </div>
     <div class="marquee reverse" aria-hidden="true">
       <div class="marquee-track">
-        <span class="mq-group">Cybersecurists<i>✦</i>Testers<i>✦</i>UI reviewers<i>✦</i>Legal<i>✦</i>Privacy engineers<i>✦</i>Threat modelers<i>✦</i>Secrets hunters<i>✦</i>Accessibility auditors<i>✦</i>821 swarm agents<i>✦</i></span>
-        <span class="mq-group">Cybersecurists<i>✦</i>Testers<i>✦</i>UI reviewers<i>✦</i>Legal<i>✦</i>Privacy engineers<i>✦</i>Threat modelers<i>✦</i>Secrets hunters<i>✦</i>Accessibility auditors<i>✦</i>821 swarm agents<i>✦</i></span>
+        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>821 swarm agents<i>✦</i></span>
+        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>821 swarm agents<i>✦</i></span>
       </div>
     </div>
   </section>
@@ -449,6 +455,7 @@
     </div>
   </div>
   <div class="foot-bar">
+    <div class="footer-mark" aria-hidden="true">SMARTOAI<span>.CODE</span></div>
     <span id="foot-year">© Smartoai.code</span>
     <span>Findings come from real engines. No fake counts, no invented results.</span>
   </div>

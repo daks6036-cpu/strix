@@ -937,4 +937,58 @@ any claim, count or behaviour:
 - `document.fonts.check` confirms Inter and JetBrains Mono loaded; Space
   Grotesk loads at its used weights (500–700) for headings.
 
+## Addendum 10 — pro 3D transformation: interactive scene, kinetic type, dossier detailing
+
+The premium pass was not enough — the landing still read as a template. This
+pass rebuilds it around an interactive 3D centrepiece and a global motion
+system, keeping every count, claim and behaviour identical:
+
+- **Interactive hero scene.** The cube now sits in a pointer-tilt wrapper:
+  moving the mouse over the hero lerps the whole scene (±11° Y, ∓7° X) while
+  the cube keeps its own 26s spin — two nested rotations, no conflicts, and
+  no `filter` on the preserve-3d ancestors. Faces got richer glass (stronger
+  gradient, top-edge highlight, deeper inner glow), both orbit rings carry a
+  glowing satellite dot that rides the spin, and a new **core cube**
+  counter-rotates inside the main cube (green = verified core).
+- **Kinetic type.** Every section heading (`.band h2`, CTA) is split into
+  per-word masks by JS and reveals word-by-word (118% rise, 55ms stagger,
+  once-only IntersectionObserver). The splitter recurses through inline
+  elements and `<br>`, preserves whitespace, removes the generic `rise`
+  class it replaces, and leaves headings untouched when JS or IO is absent.
+- **Scroll choreography.** A 2px gradient scroll-progress hairline, a
+  vertical fixed SCROLL cue that fades away after 80px, a glass nav state
+  once scrolled (`color-mix` over `--paper`, so it adapts to light themes),
+  and marquees that **skew with scroll velocity** and settle back — the
+  classic award-site juice, clamped to ±6°.
+- **Marquees with mixed type.** Alternate words are now outlined
+  (`-webkit-text-stroke`, transparent fill) in both the stack and persona
+  strips — solid/outline alternation instead of flat rows.
+- **Dossier detailing.** `+` registration ticks in the corners of every
+  band, giant outlined ghost numerals (01/02/03) behind the how-cards,
+  `A-01…A-12` counters on the roster chips, and a giant outlined
+  `SMARTOAI.CODE` wordmark closing the footer (sized and clipped so mobile
+  stays at 0px overflow).
+- **Cursor system.** A lerped ring trails the pointer, expanding and
+  shifting to accent-2 over interactive elements; it complements (never
+  replaces) the native cursor. Glow, ring, magnetic CTAs, scene tilt,
+  word reveals and marquee skew are all gated off under
+  `prefers-reduced-motion` and on coarse pointers.
+
+### Evidence (executed this run)
+- Full suite: **251 executed, 251 passed, 0 failed**, including the browser
+  section (Ultraviolet default, true counts 12/40/299, both marquees,
+  terminal tilt, phone overflow 0) and zero console errors. A mobile
+  overflow regression from the footer wordmark (63px) was caught by
+  screenshot verification and fixed before this run.
+- Screenshots: `.shots/wave6-hero-tilt.png` (scene tilted to the pointer,
+  core cube counter-rotating inside the glass cube, ring satellites,
+  cursor ring mid-frame, SCROLL cue), `.shots/wave6-how.png` (ghost
+  numerals, outlined marquee words, corner ticks, progress hairline),
+  `.shots/wave6-agents.png` (A-01…A-12), `.shots/wave6-footer.png` +
+  `.shots/wave6-mobile-footer.png` (wordmark at desktop and phone widths),
+  `.shots/wave6-meters.png`.
+- Measured in-page: scene-tilt reached `rotateX(5.12deg) rotateY(6.96deg)`
+  under the pointer and eases back to level on leave.
+
+
 

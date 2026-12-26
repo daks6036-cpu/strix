@@ -431,6 +431,134 @@
     });
   })();
 
+  (function initWordReveal() {
+    if (reducedMotion || !("IntersectionObserver" in window)) return;
+    document.querySelectorAll(".band h2, .cta-in h2").forEach(function (el) {
+      var idx = 0;
+      function wrap(node) {
+        if (node.nodeType === 3) {
+          var frag = document.createDocumentFragment();
+          node.textContent.split(/(\s+)/).forEach(function (part) {
+            if (!part) return;
+            if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(" ")); return; }
+            var w = document.createElement("span"); w.className = "w";
+            var wi = document.createElement("span"); wi.className = "wi";
+            wi.textContent = part;
+            wi.style.setProperty("--i", idx++);
+            w.appendChild(wi);
+            frag.appendChild(w);
+          });
+          node.parentNode.replaceChild(frag, node);
+        } else if (node.nodeType === 1) {
+          Array.prototype.slice.call(node.childNodes).forEach(wrap);
+        }
+      }
+      Array.prototype.slice.call(el.childNodes).forEach(wrap);
+      el.classList.remove("rise");
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) { el.classList.add("in"); io.disconnect(); }
+        });
+      }, { threshold: 0.3 });
+      io.observe(el);
+    });
+  })();
+
+  (function initScrollFx() {
+    var bar = document.querySelector(".scroll-progress");
+    var cue = document.querySelector(".scroll-cue");
+    var nav = document.querySelector(".nav");
+    var ticking = false;
+    function update() {
+      ticking = false;
+      var y = window.scrollY || 0;
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      if (bar) bar.style.width = (max > 0 ? (y / max) * 100 : 0).toFixed(2) + "%";
+      if (nav) nav.classList.toggle("scrolled", y > 24);
+      if (cue) cue.classList.toggle("gone", y > 80);
+    }
+    function queue() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue);
+    update();
+  })();
+
+  (function initSceneTilt() {
+    if (reducedMotion) return;
+    var wrap = document.querySelector(".scene-tilt");
+    var hero = document.querySelector(".hero");
+    if (!wrap || !hero) return;
+    var trx = 0, tryY = 0, crx = 0, cry = 0, raf = null;
+    function loop() {
+      crx += (trx - crx) * 0.07;
+      cry += (tryY - cry) * 0.07;
+      wrap.style.transform = "rotateX(" + crx.toFixed(2) + "deg) rotateY(" + cry.toFixed(2) + "deg)";
+      if (Math.abs(trx - crx) > 0.05 || Math.abs(tryY - cry) > 0.05) { raf = requestAnimationFrame(loop); }
+      else { raf = null; }
+    }
+    function queue() { if (!raf) raf = requestAnimationFrame(loop); }
+    hero.addEventListener("pointermove", function (e) {
+      var r = hero.getBoundingClientRect();
+      tryY = ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 22;
+      trx = -((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 14;
+      queue();
+    }, { passive: true });
+    hero.addEventListener("pointerleave", function () { trx = 0; tryY = 0; queue(); });
+  })();
+
+  (function initMqSkew() {
+    if (reducedMotion) return;
+    var strips = document.querySelectorAll(".marquee");
+    if (!strips.length) return;
+    var lastY = window.scrollY || 0, vel = 0, raf = null;
+    function loop() {
+      vel *= 0.86;
+      var sk = Math.max(-6, Math.min(6, vel * 0.04));
+      strips.forEach(function (s) { s.style.transform = "skewX(" + sk.toFixed(2) + "deg)"; });
+      if (Math.abs(vel) > 0.15) { raf = requestAnimationFrame(loop); }
+      else {
+        strips.forEach(function (s) { s.style.transform = ""; });
+        raf = null;
+      }
+    }
+    window.addEventListener("scroll", function () {
+      var y = window.scrollY || 0;
+      vel = y - lastY;
+      lastY = y;
+      if (!raf) raf = requestAnimationFrame(loop);
+    }, { passive: true });
+  })();
+
+  (function initCursorRing() {
+    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
+    var ring = document.createElement("div");
+    ring.className = "cursor-ring";
+    ring.setAttribute("aria-hidden", "true");
+    document.body.appendChild(ring);
+    var cx = -100, cy = -100, tx = cx, ty = cy, hot = false, raf = null;
+    function loop() {
+      cx += (tx - cx) * 0.16;
+      cy += (ty - cy) * 0.16;
+      ring.style.transform = "translate3d(" + cx.toFixed(1) + "px," + cy.toFixed(1) + "px,0) scale(" + (hot ? 1.7 : 1) + ")";
+      if (Math.abs(tx - cx) > 0.4 || Math.abs(ty - cy) > 0.4) { raf = requestAnimationFrame(loop); }
+      else { raf = null; }
+    }
+    document.addEventListener("pointermove", function (e) {
+      tx = e.clientX; ty = e.clientY;
+      ring.classList.add("on");
+      if (!raf) raf = requestAnimationFrame(loop);
+    }, { passive: true });
+    document.addEventListener("pointerover", function (e) {
+      var t = e.target;
+      var hotNow = !!(t && t.closest && t.closest("a, button, [data-tilt], input"));
+      if (hotNow !== hot) {
+        hot = hotNow;
+        ring.classList.toggle("hot", hot);
+        if (!raf) raf = requestAnimationFrame(loop);
+      }
+    }, { passive: true });
+  })();
+
   (function initReveal() {
     if (reducedMotion || !("IntersectionObserver" in window)) return;
     var vh = window.innerHeight || 800;
