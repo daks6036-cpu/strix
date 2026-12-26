@@ -885,3 +885,56 @@ agents. All motion still collapses under `prefers-reduced-motion`.
   `.shots/wave4-landing-mobile.png`, `.shots/wave4-dashboard.png` (signed-in
   dashboard showing the same five meters from the live scan).
 
+## Addendum 9 — premium landing pass: real type, depth, light and motion
+
+The landing was still reading as basic/template-generated: system-font
+fallbacks (the CSS named Inter but never loaded it), plain section rhythm,
+and a flat hero. This pass rebuilds the presentation layer without changing
+any claim, count or behaviour:
+
+- **Real typography, self-hosted.** Inter (400–800), Space Grotesk (500–700)
+  and JetBrains Mono (400/600/700) latin woff2 subsets (207 KiB total) now
+  ship in `static/fonts/` with `@font-face` + `font-display: swap`. A first
+  attempt via Google Fonts was blocked by the app's own CSP
+  (`style-src 'self'`) — self-hosting keeps the policy intact, loads with
+  zero external requests and zero console errors. Headings render in Space
+  Grotesk at a larger, tighter scale (`clamp(44px, 5.9vw, 68px)` hero,
+  `clamp(30px, 4vw, 46px)` sections); stats use tabular numerals.
+- **Film grain + themed chrome.** A fixed SVG-noise overlay at 5% opacity
+  sits under the modal, removing the flat-vector look; text selection and
+  scrollbars follow the active theme accent.
+- **Editorial rhythm.** Sections get numbered eyebrow chips (01 How it
+  works … 06 Provenance), 118px band padding and 16.5px/1.65 ledes. The hero
+  lede was rewritten shorter and more specific (same true numbers).
+- **Hero depth.** A glass "findings · live" panel floats up-left of the
+  terminal behind the cube stage — severity dots, finding names and file
+  locations — driven by a combined mouse/scroll parallax (panel + grid
+  floor counter-move). It hides below 1280px so it can never crowd the copy.
+  The terminal gained a slow scanline sweep; chips, tilt and the original
+  scene scroll-parallax are unchanged.
+- **Light and magnetism.** A cursor-following radial glow (screen blend,
+  lerped follow, fine-pointer only) and magnetic hero/CTA buttons that lean
+  toward the pointer and spring back. Both are gated off under
+  `prefers-reduced-motion` and on touch devices, like all landing motion.
+- **Card spotlights and meter ticks.** Feature/security cards light up under
+  the pointer using the tilt handler's `--mx/--my` variables, and each meter
+  gauge gained a slowly rotating tick ring.
+- **Roster completeness.** The agents strip now shows all twelve agents —
+  the UI & Accessibility chip was missing from the landing grid.
+
+### Evidence (executed this run)
+- Full suite: **251 executed, 251 passed, 0 failed**, including the browser
+  section (Ultraviolet default, both marquees, 3D hero + tilt, true counts,
+  phone overflow 0) and zero console errors with self-hosted fonts.
+- Screenshots: `.shots/wave5-landing-hero.png` (Space Grotesk headline,
+  depth panel layered behind the terminal),
+  `.shots/wave5-landing-magnetic.png` (CTA pulled toward the cursor,
+  terminal scanline mid-sweep), `.shots/wave5-landing-how.png` (numbered
+  eyebrow, dual marquees over the grid floor),
+  `.shots/wave5-landing-agents.png` (all twelve chips),
+  `.shots/wave5-landing-meters.png` (tick rings at 100/100/0/100/100),
+  `.shots/wave5-landing-mobile.png` (0px overflow, panel hidden).
+- `document.fonts.check` confirms Inter and JetBrains Mono loaded; Space
+  Grotesk loads at its used weights (500–700) for headings.
+
+

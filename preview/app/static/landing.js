@@ -368,6 +368,69 @@
     cards.forEach(function (c) { io.observe(c); });
   })();
 
+  (function initDepthParallax() {
+    if (reducedMotion) return;
+    var panel = document.querySelector(".art-panel");
+    var floor = document.querySelector(".floor-wrap");
+    if (!panel && !floor) return;
+    var mx = 0, my = 0, sy = 0, raf = null;
+    function apply() {
+      raf = null;
+      if (panel) {
+        panel.style.transform =
+          "perspective(950px) rotateY(13deg) rotateX(4deg) translate3d(" +
+          (mx * 16).toFixed(1) + "px," + (my * 11 - sy * 0.05).toFixed(1) + "px,0)";
+      }
+      if (floor) floor.style.transform = "translateY(" + (-sy * 0.05).toFixed(1) + "px)";
+    }
+    function queue() { if (!raf) raf = requestAnimationFrame(apply); }
+    var hero = document.querySelector(".hero");
+    if (hero) {
+      hero.addEventListener("pointermove", function (e) {
+        var r = hero.getBoundingClientRect();
+        mx = (e.clientX - r.left) / Math.max(1, r.width) - 0.5;
+        my = (e.clientY - r.top) / Math.max(1, r.height) - 0.5;
+        queue();
+      }, { passive: true });
+    }
+    window.addEventListener("scroll", function () { sy = window.scrollY || 0; queue(); }, { passive: true });
+    apply();
+  })();
+
+  (function initCursorGlow() {
+    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
+    var glow = document.createElement("div");
+    glow.className = "cursor-glow";
+    glow.setAttribute("aria-hidden", "true");
+    document.body.appendChild(glow);
+    var cx = -600, cy = -600, tx = cx, ty = cy, raf = null;
+    function loop() {
+      cx += (tx - cx) * 0.12;
+      cy += (ty - cy) * 0.12;
+      glow.style.transform = "translate3d(" + cx.toFixed(1) + "px," + cy.toFixed(1) + "px,0)";
+      if (Math.abs(tx - cx) > 0.5 || Math.abs(ty - cy) > 0.5) { raf = requestAnimationFrame(loop); }
+      else { raf = null; }
+    }
+    document.addEventListener("pointermove", function (e) {
+      tx = e.clientX; ty = e.clientY;
+      glow.classList.add("on");
+      if (!raf) raf = requestAnimationFrame(loop);
+    }, { passive: true });
+  })();
+
+  (function initMagnetic() {
+    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
+    document.querySelectorAll(".hero-actions .btn, .cta-band .btn-primary").forEach(function (btn) {
+      btn.addEventListener("pointermove", function (e) {
+        var r = btn.getBoundingClientRect();
+        var dx = e.clientX - (r.left + r.width / 2);
+        var dy = e.clientY - (r.top + r.height / 2);
+        btn.style.transform = "translate3d(" + (dx * 0.16).toFixed(1) + "px," + (dy * 0.22).toFixed(1) + "px,0)";
+      });
+      btn.addEventListener("pointerleave", function () { btn.style.transform = ""; });
+    });
+  })();
+
   (function initReveal() {
     if (reducedMotion || !("IntersectionObserver" in window)) return;
     var vh = window.innerHeight || 800;
