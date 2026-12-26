@@ -376,7 +376,7 @@ def run_all() -> None:
     import vuln_lenses as _vl_stats  # noqa: PLC0415
     import swarm_engine as _se_stats  # noqa: PLC0415
     check("true counts in /api/stats",
-          status == 200 and stats.get("agents") == 12
+          status == 200 and stats.get("agents") == 13
           and stats.get("lenses") == len(_vl_stats.CATEGORIES)
           and stats.get("rules") == len(_le_stats.RULES)
           and stats.get("local_model") is True
@@ -385,7 +385,7 @@ def run_all() -> None:
           str(stats))
     status, agents = anon.get("/api/agents")
     check("agent roster has exactly twelve real agents",
-          status == 200 and len(agents.get("agents", [])) == 12
+          status == 200 and len(agents.get("agents", [])) == 13
           and {a["id"] for a in agents["agents"]} >= {"orchestrator", "legal-compliance", "ui-review", "verification", "report-generation"},
           str(agents)[:120])
 
@@ -482,7 +482,7 @@ def run_all() -> None:
     time.sleep(1.0)
     status, roster = alice.get(f"/api/agents?chat_id={alice_chat}")
     rows = roster.get("agents") or []
-    check("twelve agent rows exist", len(rows) == 12, str(len(rows)))
+    check("thirteen agent rows exist", len(rows) == 13, str(len(rows)))
     done_agents = [a for a in rows if int(a.get("runs_total") or 0) >= 1]
     check("agents actually executed", len(done_agents) >= 8, str([(a.get("id"), a.get("state"), a.get("runs_total")) for a in rows])[:220])
     with_last = [a for a in rows if a.get("last_run")]

@@ -992,3 +992,90 @@ system, keeping every count, claim and behaviour identical:
 
 
 
+
+## Addendum 11 — wave 7: deeper engines, a beyond-rules agent, and full-app 3D depth
+
+The ask: more agents and sub-agents that find issues **beyond** the rule set,
+many more tools, genuinely working specialist agents, many rules added to all
+five meters, and the whole app — not just the landing — rebuilt to a peak 3D
+visual standard. Baseline → current: rules 299 → **323**, lenses 40 → **46**,
+legal checks 54 → **62**, pipeline agents 12 → **13**, swarm 821/814 →
+**845/838**. Every number below was executed against fixtures before it was
+claimed, and the landing/API/tests were synced to the same truth.
+
+- **24 new security rules** (`local_engine.py`): user-controlled regex
+  (ReDoS), SSRF host string checks, GET-mutation GraphQL, session cookies
+  without HttpOnly, HTTP response splitting, ECB/DES ciphers, password forms
+  over HTTP, mixed-content scripts, unbounded archive extraction, NoSQL
+  operator injection from input, unverified WebSocket servers, bind-all
+  interfaces, `Math.random` tokens, unfiltered uploads, project-root static
+  serving, stack traces to clients, assert-based auth checks, JS open
+  redirects, OAuth without `state`, escaping iframe sandboxes, missing SRI,
+  `SameSite=None` without `Secure`, `X-Powered-By` exposure, and password
+  inputs without autocomplete suppression. Verified: 24/24 fire on the attack
+  fixture, 0 on the clean fixture.
+- **8 new legal checks** (`legal_review.py`, 62 total): dedicated cookie
+  policy page, stated retention schedule, published subprocessor list,
+  separate opt-in marketing consent, age gate / parental consent, published
+  privacy contact channel, material-change notification, and the right to
+  complain to a supervisory authority. Clean fixture passes all 8; the bare
+  fixture honestly reports needs-review on all 8.
+- **6 new slop interface signals** (`slop_review.py`, 14 total): multiple
+  `<h1>`s, images without width/height, buttons without `type`, unlabelled
+  inline SVG icons, 14+-deep wrapper nesting, and sub-13px text sizes.
+- **4 new test/performance signals** (`test_review.py`): async functions
+  called without await/catch (module-level entrypoints excluded),
+  outbound requests with no timeout (`requests`/`urlopen`/`fetch`),
+  repeated unguarded JSON parsing, and test/mock environment branches in
+  shipped code. All four fire together on the bad fixture and stay silent
+  on the good one.
+- **6 new vulnerability lenses** (`vuln_lenses.py`, 46 total): timing
+  attacks on secret comparison, ReDoS, clickjacking/framing, OAuth/OIDC
+  flow flaws, postMessage origin validation, and tokens in web-accessible
+  storage — each with keyword routing so `classify_lens` sends the right
+  agents to the right checks, and each verified firing on attack lines.
+- **Deep Review agent (13th pipeline agent)** — `deep_review.py`: reasoning
+  the one-line rule engine cannot do. Intra-file **taint tracking** follows
+  request input through assignments into SQL/shell/eval/HTML/file/redirect
+  sinks (sanitisers, casts and bound-parameter calls recognised and excused),
+  plus tainted logging, routes registered with no authentication anywhere in
+  the file, login endpoints with no rate-limit vocabulary, and raw
+  exceptions returned to clients. The dashboard's Verification agent then
+  re-checks these findings against the source like every other finding.
+  Verified: the vulnerable fixture trips all six checks; the hardened
+  fixture (parameterised queries, auth middleware, rate limiter) is silent.
+- **24 new swarm specialists + 24 sub-agents** (`swarm_engine.py`): four per
+  new lens, each carrying a real `tools` list (its lens checks plus the
+  specific scans it runs) now exposed through `roster_public`. Names are
+  unique against the existing roster; each lens text classifies into its
+  intended category, so category routing spreads their work correctly.
+- **Full-app 3D depth** (`styles.css` wave-7 layer, `docs.css`): the
+  dashboard gains an aurora backdrop on the theme tokens, graded card
+  materials with inset top-light, a gradient sidebar with a lit active pill,
+  a gradient hairline under the glass topbar, sheen-sweep primary buttons
+  with physical presses, inset-groove meter tracks with glossy fills,
+  drop-shadowed dials with recessed centres, lifted finding rows with
+  glowing severity badges, and inset-shadow inputs with focus rings — all
+  driven by the existing theme variables, so all nine themes inherit the
+  dimensionality, and all motion collapses under `prefers-reduced-motion`.
+  Guide/privacy/terms gain the same backdrop via a shared `docs.css`. The
+  landing adds the Deep Review chip (A-11 of 13) and a taint finding to the
+  hero panel. A pre-existing crash was also fixed: `landing.js` assumed the
+  auth tabs exist, throwing on the guide page which loads the same script —
+  the guide now runs with zero console errors.
+
+### Evidence (executed this run)
+- Fixtures: 24/24 new rules on attack input, 0 on clean; legal 8/8 pass on
+  clean, 8/8 needs-review on bare; slop 6/6 new signals on bad HTML, silent
+  on good; test-review 4/4 new signals bad, silent good; all 6 new lenses
+  fire and route; deep review trips all 6 checks on the vulnerable fixture
+  and none on the hardened one.
+- Live API (`/api/stats`): agents 13, lenses 46, rules 323, swarm 845/838 —
+  the same numbers the landing states and the suite asserts.
+- Full suite: **251 executed, 251 passed, 0 failed**, including the browser
+  section (true counts 13/46/323, phone/tablet overflow checks, reduced
+  motion, zero console errors across the whole run).
+- Screenshots: `.shots/wave7-hero.png` (hero with 13/46/323 and the panel's
+  new taint finding), `.shots/wave7-agents.png` (13 chips, A-01…A-13),
+  `.shots/wave7-dashboard.png` (aurora backdrop, lit sidebar, graded stat
+  cards, grooved severity tracks), `.shots/wave7-guide.png`.

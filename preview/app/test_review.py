@@ -144,7 +144,9 @@ def _perf_signals(rel, text, suffix, lines):
     counts = {"loop-io": 0, "unbounded": 0, "sync-block": 0, "polling": 0,
               "nested-loop": 0, "regex-bomb": 0, "whole-read": 0,
               "loop-serialize": 0, "loop-regex-compile": 0, "loop-concat": 0,
-              "busy-wait": 0}
+              "busy-wait": 0, "async-unawaited": 0,
+              "request-no-timeout": 0, "unguarded-json-parse": 0,
+              "test-env-branches": 0}
 
     def add(stype, sev, title, detail, fix, idx, cost, cap):
         counts[stype] += 1
@@ -241,6 +243,99 @@ def _perf_signals(rel, text, suffix, lines):
                     "Patterns like (a+)+ can take exponential time on crafted input - a one-request CPU denial of service.",
                     "Rewrite without nested quantifiers; test the pattern against long near-matching strings.",
                     i, 8, 1)
+    # ---- file-level checks: async discipline, HTTP timeouts, JSON guards,
+    # and test-only branches leaking into shipped code --------------------
+    if suffix in _JS_EXTS or suffix == ".py":
+        async_names: set[str] = set()
+        if suffix in _JS_EXTS:
+            async_names.update(re.findall(r"async\s+function\s+([A-Za-z_$][\w$]*)", text))
+            async_names.update(re.findall(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*async\b", text))
+            async_names.update(re.findall(r"([A-Za-z_$][\w$]*)\s*[:=]\s*async\s*(?:function\b|\()", text))
+        else:
+            async_names.update(re.findall(r"^\s*async\s+def\s+(\w+)", text, re.M))
+        depths: list[int] = []
+        if suffix in _JS_EXTS:
+            _d = 0
+            for _ln in lines:
+                depths.append(_d)
+                _d += _ln.count("{") - _ln.count("}")
+        for name in async_names:
+            call_rx = re.compile(r"(?<![\w$.])" + re.escape(name) + r"\s*\(")
+            def_rx = re.compile(r"(?:async\s+(?:function|def)\s+" + re.escape(name) + r"\b|(?:const|let|var)\s+"
+                                + re.escape(name) + r"\s*=|^\s*" + re.escape(name) + r"\s*[:=]\s*async\b)")
+            for i, line in enumerate(lines):
+                if def_rx.search(line):
+                    continue
+                if suffix in _JS_EXTS:
+                    if depths[i] == 0:  # top-level entrypoint invocation, not a dropped promise
+                        continue
+                elif not line[:1].isspace():  # module-level call in Python: bootstrap, not fire-and-forget
+                    continue
+                if suffix == ".py" and ("create_task" in line or "ensure_future" in line):
+                    continue
+                f = call_rx.search(line)
+                if not f:
+                    continue
+                prefix = line[:f.start()]
+                if "await" in prefix or re.search(r"\breturn\b[^=]*$", prefix):
+                    continue
+                if suffix in _JS_EXTS and ".catch(" in line[f.end():]:
+                    continue
+                add("async-unawaited", "medium",
+                    "Async function called without await/catch (fire-and-forget)",
+                    f"'{name}' is async but this call is neither awaited nor rejection-handled: its errors vanish, its completion races the rest of the flow, and failures surface far from the cause.",
+                    "Await the call, return its promise, or attach .catch(...) / schedule it explicitly as a background task.",
+                    i, 10, 6)
+        if suffix == ".py":
+            for i, line in enumerate(lines):
+                if re.search(r"\brequests\.(?:get|post|put|delete|patch|head|options|request)\s*\(", line) \
+                        or re.search(r"\burlopen\s*\(", line):
+                    window = "\n".join(lines[i:i + 4])
+                    if "timeout" not in window:
+                        add("request-no-timeout", "medium",
+                            "Outbound HTTP request with no timeout",
+                            "A request with no timeout can hang forever on a slow or dead peer, tying up the worker/connection indefinitely — one bad upstream becomes an outage.",
+                            "Pass timeout=... (connect and read deadlines) to every outbound HTTP call.",
+                            i, 10, 4)
+        elif suffix in _JS_EXTS:
+            for i, line in enumerate(lines):
+                if re.search(r"\bfetch\s*\(", line):
+                    window = "\n".join(lines[i:i + 3])
+                    if "AbortSignal" not in window and "timeout" not in window.lower() and "signal" not in window:
+                        add("request-no-timeout", "medium",
+                            "fetch() with no timeout/abort signal",
+                            "A fetch with no AbortSignal timeout can hang forever on a slow or dead peer, freezing the awaiting flow indefinitely.",
+                            "Pass { signal: AbortSignal.timeout(ms) } (or an AbortController) to every fetch.",
+                            i, 10, 4)
+        if suffix in _JS_EXTS:
+            parse_hits = [i for i, line in enumerate(lines) if "JSON.parse(" in line]
+            if len(parse_hits) >= 2:
+                add("unguarded-json-parse", "low",
+                    "Repeated JSON.parse with no visible guard",
+                    "JSON.parse throws on malformed input; several unguarded parses mean one bad payload crashes the flow instead of degrading gracefully.",
+                    "Wrap parses in try/catch (or a safe-parse helper) and validate the shape before use.",
+                    parse_hits[0], 6, 2)
+        elif suffix == ".py":
+            loads_hits = [i for i, line in enumerate(lines) if re.search(r"\bjson\.loads\s*\(", line)]
+            if len(loads_hits) >= 3:
+                add("unguarded-json-parse", "low",
+                    "Repeated json.loads with no visible guard",
+                    "json.loads raises on malformed input; many unguarded loads mean one bad payload crashes the request instead of returning a clean error.",
+                    "Parse inside try/except that returns a proper client error, and validate fields after parsing.",
+                    loads_hits[0], 6, 2)
+        for i, line in enumerate(lines):
+            env_hit = False
+            if suffix in _JS_EXTS:
+                env_hit = bool(re.search(r"process\.env\.[A-Za-z_$][\w$]*(TEST|MOCK|FAKE|STUB|SANDBOX)", line, re.I))
+            elif suffix == ".py":
+                env_hit = bool(re.search(r"(?:environ(?:\.get)?|getenv)\s*\(\s*[\"'][^\"']*(TEST|MOCK|FAKE|STUB)", line, re.I)) \
+                    or bool(re.search(r"^\s*(?:import|from)\s+((?:unittest\.)?mock|faker)\b", line))
+            if env_hit:
+                add("test-env-branches", "medium",
+                    "Test/mock environment branches in shipped code",
+                    "Code paths keyed to test/mock env vars in production files mean behaviour differs between environments, and a leaked env var can silently switch real users onto fake data or stub logic.",
+                    "Keep test doubles in test code; configure real behaviour with ordinary settings, and fail loudly on unknown environments.",
+                    i, 12, 4)
     return out
 
 
@@ -416,7 +511,9 @@ def review(root: str | Path | None) -> dict:
         caps = {"loop-io": 36, "unbounded": 24, "sync-block": 20, "polling": 10,
                 "nested-loop": 10, "regex-bomb": 8, "whole-read": 12,
                 "loop-serialize": 10, "loop-regex-compile": 12, "loop-concat": 6,
-                "busy-wait": 8}
+                "busy-wait": 8, "async-unawaited": 30,
+                "request-no-timeout": 20, "unguarded-json-parse": 12,
+                "test-env-branches": 24}
         spent: dict[str, int] = {}
         for s in perf_signals:
             spent[s["type"]] = min(caps.get(s["type"], 0), spent.get(s["type"], 0) + s["cost"])

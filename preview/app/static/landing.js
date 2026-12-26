@@ -132,8 +132,8 @@
   var closeBtn = document.getElementById("auth-close");
   if (closeBtn) closeBtn.addEventListener("click", closeModal);
   if (modal) modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(); });
-  tabSignin.addEventListener("click", function () { setMode("signin"); });
-  tabRegister.addEventListener("click", function () { setMode("register"); });
+  if (tabSignin) tabSignin.addEventListener("click", function () { setMode("signin"); });
+  if (tabRegister) tabRegister.addEventListener("click", function () { setMode("register"); });
 
   if (form) form.addEventListener("submit", function (event) {
     event.preventDefault();

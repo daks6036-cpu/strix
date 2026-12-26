@@ -958,6 +958,114 @@ def review(root: str | Path | None) -> dict:
         checks.append(_check("suspension-appeal-route", "Users can appeal account suspensions/terminations", "not-applicable", "info",
                              "No account suspension/termination wording was found in this upload."))
 
+    cookie_page = page_file(("cookie-policy", "cookiepolicy", "cookie_policy")) or _hit(r"(?i)cookie policy", texts)
+    if cookie_page:
+        _evd = _ev(cookie_page) if isinstance(cookie_page, tuple) else f"`{cookie_page}`"
+        checks.append(_check("cookie-policy-page", "A dedicated cookie policy page exists", "pass", "info",
+                             f"A cookie policy is present ({_evd}) explaining each cookie category and its purpose.",
+                             "", _evd))
+    elif privacy_page or tracker_hit or has_ui:
+        checks.append(_check("cookie-policy-page", "A dedicated cookie policy page exists", "needs-review", "high",
+                             "Cookies are used but no dedicated cookie policy explaining categories and purposes was found; a privacy-policy mention alone rarely satisfies ePrivacy/GDPR transparency.",
+                             "Publish a cookie policy page listing every cookie/tag, its purpose, lifetime and provider."))
+    else:
+        checks.append(_check("cookie-policy-page", "A dedicated cookie policy page exists", "not-applicable", "info",
+                             "No user-facing surface or tracking was found, so no cookie policy is expected."))
+
+    retention_hit = _hit(r"(?i)(personal data|data|records?)[^\n]{0,70}(retained|kept|stored|held)[^\n]{0,70}(\d+\s*(years?|months?)|retention period|until deleted|as long as)", texts) or _hit(r"(?i)retention period[^\n]{0,60}(\d+\s*(years?|months?)|policy doc)", texts)
+    if retention_hit:
+        checks.append(_check("retention-schedule-stated", "How long personal data is kept is stated", "pass", "info",
+                             f"A retention period/limit is stated at {_ev(retention_hit)}.",
+                             "", _ev(retention_hit)))
+    elif privacy_page:
+        checks.append(_check("retention-schedule-stated", "How long personal data is kept is stated", "needs-review", "medium",
+                             "A privacy policy exists but no retention period or deletion trigger for personal data was found.",
+                             "State how long each category of personal data is kept and when it is deleted or anonymised."))
+    else:
+        checks.append(_check("retention-schedule-stated", "How long personal data is kept is stated", "not-applicable", "info",
+                             "No privacy policy was found, so no retention statement is expected."))
+
+    subproc_hit = _hit(r"(?i)subprocessors?[^\n]{0,80}(list|page|below|following)", texts) or _hit(r"(?i)(third-party (services|providers|processors)|our providers)[^\n]{0,80}(list|publish|disclos)", texts)
+    subproc_page = page_file(("subprocessor", "processors"))
+    if subproc_hit or subproc_page:
+        _evd = _ev(subproc_hit) if subproc_hit else f"`{subproc_page}`"
+        checks.append(_check("subprocessor-list-published", "Third-party processors/subprocessors are listed", "pass", "info",
+                             f"A subprocessor/third-party list is published ({_evd}).",
+                             "", _evd))
+    elif privacy_page:
+        checks.append(_check("subprocessor-list-published", "Third-party processors/subprocessors are listed", "needs-review", "medium",
+                             "A privacy policy exists but no published list of subprocessors/third-party processors was found.",
+                             "Maintain a public subprocessor list (name, purpose, location) and notify customers of changes."))
+    else:
+        checks.append(_check("subprocessor-list-published", "Third-party processors/subprocessors are listed", "not-applicable", "info",
+                             "No privacy policy was found, so no subprocessor list is expected."))
+
+    mkt_hit = _hit(r"(?i)(optional|separate|unticked)[^\n]{0,70}(marketing|newsletter)[^\n]{0,50}consent", texts) or _hit(r"(?i)consent[^\n]{0,60}(marketing|newsletter)[^\n]{0,50}(optional|separate|unticked|opt[- ]in only)", texts) or _hit(r"(?i)marketing[^\n]{0,50}(opt[- ]in|explicit consent)", texts)
+    if mkt_hit:
+        checks.append(_check("marketing-consent-separate", "Marketing consent is separate and opt-in", "pass", "info",
+                             f"Separate/opt-in marketing consent is described at {_ev(mkt_hit)}.",
+                             "", _ev(mkt_hit)))
+    elif has_accounts or has_ui:
+        checks.append(_check("marketing-consent-separate", "Marketing consent is separate and opt-in", "needs-review", "medium",
+                             "No evidence that marketing/newsletter consent is separate, optional and unticked — bundled consent is not valid consent.",
+                             "Use a separate unticked opt-in for marketing; never bundle it with terms acceptance or service emails."))
+    else:
+        checks.append(_check("marketing-consent-separate", "Marketing consent is separate and opt-in", "not-applicable", "info",
+                             "No accounts or user-facing surface were found, so no marketing consent flow is expected."))
+
+    age_hit = _hit(r"(?i)(age (gate|verification|confirm|check)|must be (16|18)|parental consent|children under (13|16)|not (intended|directed) for children)", texts)
+    if age_hit:
+        checks.append(_check("children-age-gate", "Age gate / parental consent for minors where required", "pass", "info",
+                             f"An age-related safeguard is described at {_ev(age_hit)}.",
+                             "", _ev(age_hit)))
+    elif has_accounts:
+        checks.append(_check("children-age-gate", "Age gate / parental consent for minors where required", "needs-review", "medium",
+                             "Accounts exist but no age gate or parental-consent wording was found; if the product is offered to minors, GDPR Art. 8 / COPPA duties apply.",
+                             "If minors can use the service, add an age gate and a parental-consent flow; otherwise state the minimum age in the terms."))
+    else:
+        checks.append(_check("children-age-gate", "Age gate / parental consent for minors where required", "not-applicable", "info",
+                             "No account system was found, so no age gate is expected."))
+
+    contact_hit = _hit(r"(?i)(privacy (contact|email|officer|team)|data protection officer|\bdpo\b|privacy@|dataprotection@)", texts)
+    if contact_hit:
+        checks.append(_check("legal-contact-channel", "A privacy/legal contact channel is published", "pass", "info",
+                             f"A privacy contact is published at {_ev(contact_hit)}.",
+                             "", _ev(contact_hit)))
+    elif privacy_page:
+        checks.append(_check("legal-contact-channel", "A privacy/legal contact channel is published", "needs-review", "medium",
+                             "A privacy policy exists but no privacy contact (email/officer) was found — users cannot exercise rights without a channel.",
+                             "Publish a privacy contact email (and DPO if required) in the policy and footer."))
+    else:
+        checks.append(_check("legal-contact-channel", "A privacy/legal contact channel is published", "not-applicable", "info",
+                             "No privacy policy was found, so no legal contact channel is expected."))
+
+    change_hit = _hit(r"(?i)(notify|inform|tell) (you )?[^\n]{0,60}(changes?|updates?)[^\n]{0,60}(policy|terms|privacy)", texts) or _hit(r"(?i)(material changes?)[^\n]{0,80}(notify|email|in advance|before they)", texts)
+    if change_hit:
+        checks.append(_check("policy-change-notification", "Users are notified of material policy changes", "pass", "info",
+                             f"Change notification is described at {_ev(change_hit)}.",
+                             "", _ev(change_hit)))
+    elif privacy_page or terms_page:
+        checks.append(_check("policy-change-notification", "Users are notified of material policy changes", "needs-review", "low",
+                             "Legal pages exist but nothing says users will be told when those pages materially change.",
+                             "Promise notice of material changes (email/banner with a notice period) in the policy."))
+    else:
+        checks.append(_check("policy-change-notification", "Users are notified of material policy changes", "not-applicable", "info",
+                             "No legal pages were found, so no change-notification promise is expected."))
+
+    regulator_hit = _hit(r"(?i)complain[^\n]{0,90}(supervisory|regulator|authority|commissioner)", texts) or _hit(r"(?i)right to (complain|lodge a complaint)[^\n]{0,80}(supervisory|regulator|authority)", texts)
+    if regulator_hit:
+        checks.append(_check("regulator-complaint-right", "Right to complain to a supervisory authority is stated", "pass", "info",
+                             f"The regulator complaint right is stated at {_ev(regulator_hit)}.",
+                             "", _ev(regulator_hit)))
+    elif privacy_page:
+        checks.append(_check("regulator-complaint-right", "Right to complain to a supervisory authority is stated", "needs-review", "low",
+                             "The privacy policy does not mention the right to complain to a supervisory authority/regulator.",
+                             "Add the complaint right (and the regulator's name/contact where known) to the privacy policy."))
+    else:
+        checks.append(_check("regulator-complaint-right", "Right to complain to a supervisory authority is stated", "not-applicable", "info",
+                             "No privacy policy was found, so no regulator-complaint statement is expected."))
+
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

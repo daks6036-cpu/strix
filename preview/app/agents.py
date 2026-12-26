@@ -81,13 +81,13 @@ AGENTS: list[dict] = [
     {
         "id": "static-analysis",
         "name": "Static Analysis",
-        "role": "Runs the static rule engine, the core code lenses and the AI-slop review over every text file in scope.",
+        "role": "Runs the static rule engine, the core code lenses (including the ReDoS and timing-attack lenses) and the AI-slop review over every text file in scope.",
         "input": "Text files from the source tree.",
         "output": "Findings with file, line, matched snippet and rule or lens attribution.",
         "tools": ["local_engine.RULES (static rules)", "vuln_lenses core categories", "slop_review (AI-generated-code signals)", "local_model (offline statistical source model, no API key)"],
         "runs_when": "At least one text file is in scope.",
         "done_when": "Every text file was scanned by the rule set and the core lenses, or the finding cap stopped the pass and that is noted in the log.",
-        "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging", "ai-slop"],
+        "categories": ["secrets", "crypto", "injection-code", "deserialization", "errors-debug", "logging", "ai-slop", "redos", "timing-attacks"],
     },
     {
         "id": "auth-security",
@@ -108,8 +108,8 @@ AGENTS: list[dict] = [
         "output": "API findings attributed to this agent.",
         "tools": ["vuln_lenses: graphql, mass-assignment, websocket, open-redirect"],
         "runs_when": "At least one file matches the categories' extensions.",
-        "done_when": "Every in-scope file was reviewed by all four API categories.",
-        "categories": ["graphql", "mass-assignment", "websocket", "open-redirect"],
+        "done_when": "Every in-scope file was reviewed by all five API categories.",
+        "categories": ["graphql", "mass-assignment", "websocket", "open-redirect", "oauth-oidc"],
     },
     {
         "id": "dependency-analysis",
@@ -125,13 +125,13 @@ AGENTS: list[dict] = [
     {
         "id": "frontend-security",
         "name": "Frontend Security",
-        "role": "Reviews the browser side: XSS sinks, secrets exposed in client code and CORS or header mistakes.",
+        "role": "Reviews the browser side: XSS sinks, secrets exposed in client code, CORS or header mistakes, postMessage origin trust, tokens stored in web-accessible storage, and clickjacking/framing exposure.",
         "input": "HTML, JavaScript and template files.",
         "output": "Frontend findings attributed to this agent.",
         "tools": ["vuln_lenses: xss, client-exposure, headers-cors"],
         "runs_when": "The tree contains at least one frontend file.",
-        "done_when": "Every frontend file was reviewed by all three frontend categories.",
-        "categories": ["xss", "client-exposure", "headers-cors"],
+        "done_when": "Every frontend file was reviewed by all six frontend categories.",
+        "categories": ["xss", "client-exposure", "headers-cors", "postmessage", "token-storage", "clickjacking"],
     },
     {
         "id": "backend-security",
@@ -165,6 +165,17 @@ AGENTS: list[dict] = [
         "tools": ["ui_review.review (static interface checks over the source)"],
         "runs_when": "The tree contains at least one frontend (markup/CSS/component) file.",
         "done_when": "Every interface check ran over the examined files and reported its honest state, with issues recorded as findings.",
+        "categories": [],
+    },
+    {
+        "id": "deep-review",
+        "name": "Deep Review",
+        "role": "Reasons across lines instead of matching signatures: follows request input through assignments to dangerous sinks (taint tracking), checks that registered routes actually sit behind authentication, that login-style endpoints have rate limiting, and that handlers never return raw exceptions to clients.",
+        "input": "The uploaded source tree.",
+        "output": "Cross-line findings with the tainted variable, its origin line and the sink it reached, attributed to this agent.",
+        "tools": ["deep_review.review (intra-file taint tracking, route-protection and endpoint-consistency analysis)"],
+        "runs_when": "A source tree exists in this chat.",
+        "done_when": "Every in-scope code file was taint-tracked and consistency-checked, with findings recorded or an honest all-clear.",
         "categories": [],
     },
     {
@@ -1151,6 +1162,49 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     results["ui-review"] = ustats
         except Exception as exc:  # noqa: BLE001
             ctx.line(f"UI review failed: {exc}")
+            ctx.finish("error", {"error": str(exc)})
+
+        # ---- deep review (beyond-rules, cross-line analysis)
+        ctx = AgentContext(chat_id, AGENT_BY_ID["deep-review"], run_id)
+        ctx.start(f"chat={chat_id}")
+        try:
+            import deep_review  # noqa: PLC0415
+            deep_agent = AGENT_BY_ID["deep-review"]
+            if root is None:
+                ctx.inactive("no source tree is attached to this chat")
+                results["deep-review"] = {"available": False}
+            else:
+                deep_out = deep_review.review(root)
+                items: list[dict] = []
+                for f in deep_out.get("findings") or []:
+                    items.append({
+                        "title": f.get("title") or "Deep review finding",
+                        "severity": f.get("severity") or "medium",
+                        "description": f.get("detail") or "",
+                        "remediation": f.get("remediation") or "",
+                        "cwe": f.get("cwe") or "",
+                        "category": "deep-review",
+                        "_source": "deep-review",
+                        "confidence": "medium",
+                        "evidence": f"`{f.get('snippet')}`" if f.get("snippet") else "",
+                        "analysis": f"Deep review check `{f.get('check')}` (cross-line analysis beyond the rule set).",
+                        "code_locations": [{"file": f.get("file") or "",
+                                            "start_line": int(f.get("line") or 1),
+                                            "snippet": f.get("snippet") or ""}],
+                    })
+                added, attributed = _merge_findings(chat_id, deep_agent, items)
+                total_added += added
+                ctx.line(f"Deep review examined {deep_out.get('files_examined', 0)} file(s) and "
+                         f"produced {len(items)} cross-line finding(s) "
+                         f"({added} new, {attributed} already present) "
+                         f"by check: {deep_out.get('by_check') or {}}.")
+                dstats = {"files_examined": deep_out.get("files_examined", 0),
+                          "by_check": deep_out.get("by_check") or {},
+                          "new_findings": added, "attributed": attributed}
+                ctx.finish("done", dstats, findings=added)
+                results["deep-review"] = dstats
+        except Exception as exc:  # noqa: BLE001
+            ctx.line(f"Deep review failed: {exc}")
             ctx.finish("error", {"error": str(exc)})
 
         # ---- verification

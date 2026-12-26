@@ -4,7 +4,7 @@ Every agent in the roster has a lens (its speciality) and every subagent has
 a focus. This module turns those words into real work:
 
 - ``classify_lens(text)`` maps a lens or focus sentence to the security
-  categories it covers, so every one of the 591 agents and 584 subagents gets
+  categories it covers, so every one of the 845 agents and 838 subagents gets
   real checks to run instead of the same generic pass.
 - ``categories_for_file(path, text)`` picks the categories that apply to a
   file from its language and content.
@@ -1185,6 +1185,122 @@ CATEGORIES: dict[str, dict] = {
                "Add a persistent <label> (or aria-label) for every input; keep placeholder as a format hint only."),
         ]
     },
+    "timing-attacks": {
+        "title": "Timing attacks on secret comparison",
+        "exts": PY_WEB | {"c", "cpp", "h", "rs", "kt", "swift", "scala"},
+        "checks": [
+            _c(r"(?i)\b(password|passwd|pwd|secret|token|api_?key|auth_token|hmac|signature|digest|otp|pin|hash)\b[\w$.\[\]'\"]{0,30}\s*(===|!==|==|!=)(?!=)",
+               "Secret compared with == / ===", "medium", "CWE-208",
+               "String equality returns as soon as bytes differ, so response timing leaks how many leading bytes of the secret were correct — byte by byte, an attacker can recover tokens, hashes and passwords.",
+               "Compare secrets in constant time: hmac.compare_digest (Python), crypto.timingSafeEqual (Node), MessageDigest.isEqual (Java)."),
+            _c(r"(?i)(===|!==|==|!=)\s*[\w$.]*(password|secret|token|api_?key|otp|hmac|signature|digest|hash)",
+               "Secret compared with == / === (operand on the right)", "medium", "CWE-208",
+               "Equality checks short-circuit on the first differing byte, leaking the secret through timing one byte at a time.",
+               "Use a constant-time comparison (compare_digest / timingSafeEqual / hashes.equal) for every secret check."),
+            _c(r"(?i)\b(token|secret|password|hash|signature|hmac)\b[\w$]*\s*\.\s*(equals|equalsIgnoreCase)\s*\(",
+               "Secret compared with .equals()", "medium", "CWE-208",
+               "String.equals short-circuits at the first mismatch, so timing reveals the secret prefix byte by byte.",
+               "Use MessageDigest.isEqual or a constant-time comparator for secret values."),
+        ]
+    },
+    "redos": {
+        "title": "ReDoS: regexes attackers can stall",
+        "exts": PY_WEB | {"pl", "pm", "r"},
+        "checks": [
+            _c(r"(?i)(?:new\s+RegExp|RegExp)\s*\(\s*[^)\n]*(?:req\.|request\.|params|query|input|body|user|payload)",
+               "User input compiled into a regular expression", "high", "CWE-1333",
+               "Building a regex from request data lets an attacker supply a pattern engineered for catastrophic backtracking — one request can pin a CPU core for minutes.",
+               "Never compile user input as a regex. Use fixed patterns with validated parameters, or escaped literal searches."),
+            _c(r"(?i)\bre\.(?:compile|match|search|fullmatch|finditer|sub)\s*\(\s*[^)\n]*(?:request|input|param|query|body|payload|user)",
+               "User input compiled into a Python regex", "high", "CWE-1333",
+               "re.compile/search over attacker-controlled patterns enables catastrophic backtracking (ReDoS) with a single crafted request.",
+               "Use constant patterns; validate or escape user data before it reaches the regex engine."),
+            _c(r"\((?:\?:)?[^()\n\\]*(?:\+|\*|\{)[^()\n\\]*\)\s*(?:\+|\*|\{)",
+               "Regex with nested quantifiers (catastrophic backtracking)", "high", "CWE-1333",
+               "A quantified group containing its own quantifier — (a+)+, (\\w+\\s?)* — explodes exponentially on near-matching input. Attackers craft exactly that input.",
+               "Rewrite without nested quantifiers (use possessive quantifiers/atomic groups where supported) and test against long near-miss strings."),
+        ]
+    },
+    "clickjacking": {
+        "title": "Clickjacking and frame embedding",
+        "exts": WEB_ALL,
+        "checks": [
+            _c(r"<iframe\b(?![^>]*\bsandbox\b)",
+               "iframe without a sandbox attribute", "medium", "CWE-1021",
+               "An unsandboxed iframe can run scripts, submit forms and follow redirects in its own origin context; embedding hostile or compromised frames inherits that power.",
+               "Add sandbox with only the tokens the frame truly needs (e.g. sandbox=\"allow-scripts\")."),
+            _c(r"(?i)frame-ancestors\s+[^;'\"]*\*",
+               "CSP frame-ancestors allows framing by any site", "medium", "CWE-1021",
+               "frame-ancestors * lets any website embed this page in a frame — the classic setup for clickjacking UI-redress attacks.",
+               "Restrict frame-ancestors to 'self' or the specific origins that must embed you."),
+            _c(r"(?i)X-Frame-Options[^\\n]{0,60}(ALLOWALL|ALLOW-FROM)",
+               "X-Frame-Options permits framing (ALLOWALL / ALLOW-FROM)", "medium", "CWE-1021",
+               "ALLOWALL/ALLOW-FROM disables frame protection, leaving the page open to clickjacking overlays.",
+               "Send X-Frame-Options: DENY (or SAMEORIGIN) and the CSP equivalent frame-ancestors 'self'."),
+        ]
+    },
+    "oauth-oidc": {
+        "title": "OAuth / OIDC flow flaws",
+        "exts": WEB_ALL,
+        "checks": [
+            _c(r"(?i)response_type\s*=\s*['\"][^'\"]*\btoken\b",
+               "Implicit flow requested (response_type includes token)", "high", "CWE-359",
+               "The implicit flow returns access tokens in the URL (browser history, Referer headers, logs) where they leak easily. Modern guidance forbids it for new clients.",
+               "Use the authorization-code flow with PKCE; never request tokens via response_type=token."),
+            _c(r"[?&](?:access_token|id_token)\s*=",
+               "Access/id token placed in a URL query string", "medium", "CWE-359",
+               "Tokens in URLs land in browser history, proxy and server logs, analytics, and Referer headers sent to third parties.",
+               "Carry tokens in the Authorization header or POST body, never in the query string."),
+            _c(r"(?i)redirect_uri[^\\n]{0,80}(req\.|request\.|headers?\[[^\]]*(?:host|referer)|getHeader)",
+               "redirect_uri built from request data", "high", "CWE-601",
+               "Deriving redirect_uri from Host/Referer/request input lets an attacker steer the authorization code or token to a domain they control.",
+               "Send a fixed redirect_uri from an allowlist of pre-registered URIs; never build it from request data."),
+            _c(r"(?i)grant_type\s*=\s*['\"]password['\"]",
+               "Resource-owner password grant used", "medium", "CWE-287",
+               "The password grant forces the client to collect raw user passwords, defeating MFA and phishing resistance and training users to hand over credentials.",
+               "Move to authorization-code + PKCE (or device flow for constrained clients)."),
+        ]
+    },
+    "postmessage": {
+        "title": "postMessage origin validation",
+        "exts": JS_WEB | {"html", "htm"},
+        "checks": [
+            _c(r"addEventListener\(\s*['\"]message['\"]",
+               "Message event listener (verify event.origin in the handler)", "high", "CWE-346",
+               "Any window or iframe can postMessage this page. Unless the handler checks event.origin (and source), attacker content can drive the handler with forged data.",
+               "Check event.origin against an explicit allowlist before trusting event.data; ignore everything else."),
+            _c(r"\.postMessage\([^)\n]*['\"]\*['\"]",
+               "postMessage sent with wildcard targetOrigin '*'", "high", "CWE-862",
+               "With '*', the message — often containing tokens or user data — is delivered to whatever window/iframe ends up as the recipient, including a malicious opener.",
+               "Pass the exact target origin (location.origin or the partner's origin) instead of '*'."),
+            _c(r"(?i)\.postMessage\([^)\n]*(token|secret|password|credential|api_?key)",
+               "Sensitive value sent via postMessage", "medium", "CWE-359",
+               "Secrets sent with postMessage can be intercepted by any script in the recipient frame or a navigated-away replacement frame.",
+               "Don't post credentials to frames; if unavoidable, pin the exact origin and keep the payload minimal."),
+        ]
+    },
+    "token-storage": {
+        "title": "Tokens stored in web-accessible storage",
+        "exts": JS_WEB | {"html", "htm"},
+        "checks": [
+            _c(r"(?i)(?:localStorage|sessionStorage)\s*\.\s*setItem\s*\([^)\n]*(token|jwt|auth|session|secret|password|credential|api_?key)",
+               "Auth token/secret written to web storage", "high", "CWE-922",
+               "localStorage/sessionStorage are readable by every script on the origin — one XSS flaw turns stored tokens into full account takeover, and they never expire on their own.",
+               "Keep sessions in HttpOnly, Secure, SameSite cookies the page's JS cannot read; shorten token lifetimes."),
+            _c(r"(?i)(?:localStorage|sessionStorage)\s*\[[^\]\n]*(token|jwt|auth|session|secret|password)",
+               "Auth token/secret in web storage (bracket form)", "medium", "CWE-922",
+               "Bracket-access web storage has the same exposure: any injected script can read the token straight out.",
+               "Move the token to an HttpOnly cookie; keep only non-sensitive UI state in web storage."),
+            _c(r"(?i)document\.cookie\s*=\s*[^;\n]*(token|jwt|session|auth)",
+               "Session/token cookie set from JavaScript", "medium", "CWE-1004",
+               "Cookies set via document.cookie cannot be HttpOnly, so any XSS reads the session token; they are also easy to set without Secure/SameSite.",
+               "Set session cookies from the server with HttpOnly; Secure and SameSite=Lax/Strict."),
+            _c(r"(?i)indexedDB[^\\n]{0,80}(token|secret|password|credential)",
+               "Secret handled with IndexedDB", "low", "CWE-922",
+               "IndexedDB content is readable by all same-origin scripts and persists on disk; storing secrets there widens exposure beyond the session.",
+               "Avoid persisting secrets client-side; if offline sync needs them, encrypt with a non-extractable CryptoKey."),
+        ]
+    },
 }
 
 # ------------------------------------------------------------- file-level
@@ -1351,6 +1467,12 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)saml|oauth|oidc|single sign-on|sso flow", "auth-session"),
     (r"(?i)\biot\b|embedded device|firmware|mqtt|rtos|telemetry device", "secrets"),
     (r"(?i)firmware update|ota update|signed update|device provisioning", "supply-chain"),
+    (r"(?i)timing attack|side[- ]channel|constant[- ]time|compare[_-]digest|timingSafeEqual", "timing-attacks"),
+    (r"(?i)redos|regex denial|catastrophic backtracking|nested quantifier", "redos"),
+    (r"(?i)clickjack|frame-ancestors|x-frame-options|ui redress|frame bust", "clickjacking"),
+    (r"(?i)oauth|oidc|openid|pkce|authorization code|redirect_uri|implicit flow", "oauth-oidc"),
+    (r"(?i)postmessage|window\.message|cross-origin messaging|targetorigin", "postmessage"),
+    (r"(?i)localstorage|sessionstorage|indexeddb|token storage|web storage", "token-storage"),
 ]
 
 _ALL_KEYS = list(CATEGORIES.keys())

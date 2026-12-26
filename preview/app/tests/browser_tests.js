@@ -148,11 +148,11 @@ function check(name, ok, detail = "") {
     "no 3D transform after mouse move");
   await lpage.waitForFunction(() => {
     const r = document.getElementById("st-rules");
-    return r && r.textContent === "299";
+    return r && r.textContent === "323";
   }, undefined, { timeout: 4000 }).catch(() => {});
-  check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "12" &&
-    (await lpage.locator("#st-lenses").textContent()) === "40" &&
-    (await lpage.locator("#st-rules").textContent()) === "299",
+  check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "13" &&
+    (await lpage.locator("#st-lenses").textContent()) === "46" &&
+    (await lpage.locator("#st-rules").textContent()) === "323",
     `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
   await lpage.locator("#nav-signin").click();
   await lpage.waitForTimeout(250);

@@ -1748,11 +1748,67 @@ EXPANDED_SUBAGENTS = [
     {"name": "Mesahurst", "focus": "check incident comms templates and regulator contacts missing from the runbook (incident response readiness)"},
 ]
 
+# Wave 7 specialists for the six newest lenses. Each agent carries the
+# concrete tools it runs so the roster shows real capabilities, not titles.
+WAVE7_AGENTS = [
+    {"name": "Tidemere", "lens": "Timing attack review: side-channel leaks through non-constant-time comparison of tokens, hashes and signatures.", "tools": ["vuln_lenses:timing-attacks", "constant-time-compare scan"]},
+    {"name": "Chronvale", "lens": "Side-channel timing research: byte-by-byte secret recovery through == comparisons and early-exit credential checks.", "tools": ["vuln_lenses:timing-attacks", "secret-equality scan"]},
+    {"name": "Parityline", "lens": "Constant-time discipline: replacing equality checks on secrets with compare_digest and timingSafeEqual comparisons.", "tools": ["vuln_lenses:timing-attacks", "compare-digest audit"]},
+    {"name": "Secondtick", "lens": "Timing side channels in auth flows: OTP, PIN and token comparisons that leak correctness through response time.", "tools": ["vuln_lenses:timing-attacks", "auth-timing scan"]},
+    {"name": "Nesthaven", "lens": "ReDoS defence: catastrophic backtracking from nested quantifiers in validation and parser regexes.", "tools": ["vuln_lenses:redos", "nested-quantifier scan"]},
+    {"name": "Quantaford", "lens": "Regex denial of service: user-controlled patterns compiled at runtime and evil patterns against input fields.", "tools": ["vuln_lenses:redos", "user-pattern compile scan"]},
+    {"name": "Loopward", "lens": "Catastrophic backtracking hunts: quantified groups with inner quantifiers fed attacker-controlled strings.", "tools": ["vuln_lenses:redos", "backtracking pattern scan"]},
+    {"name": "Patternwell", "lens": "ReDoS review: nested quantifier regexes and untrusted pattern compilation in request paths.", "tools": ["vuln_lenses:redos", "regex-input trace"]},
+    {"name": "Framehaven", "lens": "Clickjacking and UI redress: frame-ancestors and X-Frame-Options policy on every sensitive page.", "tools": ["vuln_lenses:clickjacking", "frame-policy scan"]},
+    {"name": "Redressford", "lens": "UI redress attacks: pages embeddable by third parties, wildcard frame-ancestors and unsandboxed iframes.", "tools": ["vuln_lenses:clickjacking", "embedding audit"]},
+    {"name": "Embedward", "lens": "Frame policy review: clickjack exposure through missing frame-ancestors headers and ALLOWALL framing.", "tools": ["vuln_lenses:clickjacking", "x-frame-options scan"]},
+    {"name": "Paneholm", "lens": "Clickjacking defence: frame busting gaps, sandbox attributes and embedding policy drift.", "tools": ["vuln_lenses:clickjacking", "iframe sandbox scan"]},
+    {"name": "Codeflow", "lens": "OAuth and OIDC flow review: authorization code with PKCE, state and nonce handling.", "tools": ["vuln_lenses:oauth-oidc", "flow-parameter scan"]},
+    {"name": "Redirectworth", "lens": "OAuth redirect_uri trust: allowlist discipline, implicit flow token leakage and response_type abuse.", "tools": ["vuln_lenses:oauth-oidc", "redirect_uri audit"]},
+    {"name": "Tokenbridge", "lens": "OIDC token handling: tokens in URLs, password grants and audience/scope confusion in OAuth clients.", "tools": ["vuln_lenses:oauth-oidc", "token-in-url scan"]},
+    {"name": "Pkceford", "lens": "PKCE and redirect_uri hardening: implicit flow remnants, code_challenge gaps and open OAuth redirectors.", "tools": ["vuln_lenses:oauth-oidc", "pkce coverage scan"]},
+    {"name": "Originline", "lens": "postMessage trust boundaries: event.origin validation and exact targetOrigin pinning for cross-window messaging.", "tools": ["vuln_lenses:postmessage", "origin-check scan"]},
+    {"name": "Windowford", "lens": "Cross-origin messaging review: message listeners that trust event.data without checking origin or source.", "tools": ["vuln_lenses:postmessage", "message-listener audit"]},
+    {"name": "Wildport", "lens": "postMessage wildcard targetOrigin leaks: sensitive payloads posted to '*' and unvalidated message handlers.", "tools": ["vuln_lenses:postmessage", "targetorigin scan"]},
+    {"name": "Channelmere", "lens": "Window messaging security: postMessage payload trust, origin allowlists and frame-to-parent data flows.", "tools": ["vuln_lenses:postmessage", "payload-trust scan"]},
+    {"name": "Storeward", "lens": "Client token storage: auth tokens in localStorage, sessionStorage and IndexedDB readable by any script.", "tools": ["vuln_lenses:token-storage", "web-storage scan"]},
+    {"name": "Webvault", "lens": "localStorage and sessionStorage secret exposure: JS-readable session tokens and script-accessible credentials.", "tools": ["vuln_lenses:token-storage", "storage-key scan"]},
+    {"name": "Jarholder", "lens": "Token storage review: IndexedDB secrets, document.cookie sessions without HttpOnly and web storage lifetimes.", "tools": ["vuln_lenses:token-storage", "cookie-source audit"]},
+    {"name": "Persistford", "lens": "Persistent client secrets: access tokens in web storage, offline caches holding credentials and JS-set cookies.", "tools": ["vuln_lenses:token-storage", "persistence audit"]},
+]
+
+WAVE7_SUBAGENTS = [
+    {"name": "Tickmere", "focus": "check token comparisons short-circuiting before the secret ends"},
+    {"name": "Chronholm", "focus": "check OTP and PIN equality leaking through timing"},
+    {"name": "Sidespur", "focus": "check signature verification using plain string equality"},
+    {"name": "Equivale", "focus": "check hash comparisons that exit at the first differing byte"},
+    {"name": "Nestbrook", "focus": "check nested quantifier regexes against long near-miss input"},
+    {"name": "Quantmere", "focus": "check request input compiled into RegExp or re.compile"},
+    {"name": "Backfield", "focus": "check validation patterns with quantified groups that backtrack"},
+    {"name": "Patternal", "focus": "check parser regexes fed unbounded user strings"},
+    {"name": "Framebrook", "focus": "check frame-ancestors policy on authenticated pages"},
+    {"name": "Redressmere", "focus": "check X-Frame-Options set to ALLOWALL or ALLOW-FROM"},
+    {"name": "Embedholm", "focus": "check iframes mounted without a sandbox attribute"},
+    {"name": "Paneford", "focus": "check sensitive actions reachable inside third-party frames"},
+    {"name": "Codehaven", "focus": "check response_type=token implicit flow remnants"},
+    {"name": "Redirectmere", "focus": "check redirect_uri values built from request hosts"},
+    {"name": "Tokenholm", "focus": "check access tokens travelling in URL query strings"},
+    {"name": "Pkcehaven", "focus": "check password grant usage and missing PKCE"},
+    {"name": "Originmere", "focus": "check message listeners validating event.origin before use"},
+    {"name": "Windowholm", "focus": "check postMessage calls using wildcard targetOrigin '*'"},
+    {"name": "Starburst", "focus": "check secrets crossing windows via postMessage payloads"},
+    {"name": "Channelford", "focus": "check frame handlers trusting event.data shape alone"},
+    {"name": "Storeholm", "focus": "check auth tokens persisted in localStorage"},
+    {"name": "Vaultmere", "focus": "check session secrets in sessionStorage or IndexedDB"},
+    {"name": "Jarhaven", "focus": "check session cookies set from JavaScript without HttpOnly"},
+    {"name": "Persistmere", "focus": "check token lifetimes for web-storage credentials"},
+]
+
 # Combine all waves. The roster count is the real number shown in the UI.
-SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS
+SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS
 
 AGENT_ROSTER: list[dict] = []
-for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS):
+for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS):
     _item = dict(_role)
     _item["subagents"] = [
         SUBAGENTS[(_i * 2) % len(SUBAGENTS)],
@@ -1787,11 +1843,14 @@ AGENT_ROLE_BY_ID: dict[int, dict] = {}
 
 
 def roster_public() -> list[dict]:
-    return [
-        {"name": r["name"], "lens": r["lens"][:90],
-         "subagents": [s["name"] for s in r.get("subagents") or []]}
-        for r in AGENT_ROSTER
-    ]
+    out: list[dict] = []
+    for r in AGENT_ROSTER:
+        item: dict = {"name": r["name"], "lens": r["lens"][:90],
+                      "subagents": [s["name"] for s in r.get("subagents") or []]}
+        if r.get("tools"):
+            item["tools"] = list(r["tools"])
+        out.append(item)
+    return out
 
 
 def role_for(agent: int | None) -> dict:

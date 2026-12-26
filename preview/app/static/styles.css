@@ -1022,3 +1022,90 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); col
 
 .dial { transform-style: preserve-3d; }
 .dial-in { transform: translateZ(16px); }
+
+/* ------------------------------------------------ wave 7: 3D depth system */
+/* Aurora backdrop, graded materials, sheen actions, inset-groove meters
+   and dial/finding depth — layered over the token system so every theme
+   in themes.css inherits the dimensionality. */
+
+body {
+  background:
+    radial-gradient(980px 540px at 88% -12%, rgba(var(--accent-rgb), 0.13), transparent 62%),
+    radial-gradient(760px 480px at -12% 108%, rgba(var(--accent-2-rgb), 0.10), transparent 62%),
+    radial-gradient(1300px 820px at 50% 125%, rgba(var(--accent-rgb), 0.05), transparent 70%),
+    var(--paper);
+  background-attachment: fixed;
+}
+
+.sidebar {
+  background: linear-gradient(180deg, var(--rail-2), var(--rail) 34%);
+  box-shadow: 10px 0 34px rgba(0, 0, 0, 0.28), inset -1px 0 0 rgba(255, 255, 255, 0.04);
+}
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.17), rgba(var(--accent-rgb), 0.04));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(0, 0, 0, 0.20);
+}
+
+.topbar { position: relative; }
+.topbar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.5), transparent);
+  pointer-events: none;
+}
+
+.card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 46%), var(--card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow-1);
+}
+.stat-card::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(430px circle at var(--mx, 50%) var(--my, -20%), rgba(var(--accent-rgb), 0.11), transparent 46%);
+  opacity: 0; transition: opacity 0.35s ease;
+}
+.stat-card:hover::before { opacity: 1; }
+
+.btn { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.22); }
+.btn:active { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.28); }
+.btn-primary {
+  position: relative; overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -2px 0 rgba(0, 0, 0, 0.12), var(--glow-accent);
+}
+.btn-primary::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -80%; width: 55%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: skewX(-18deg); transition: left 0.55s ease; pointer-events: none;
+}
+.btn-primary:hover::after { left: 135%; }
+
+input, select, textarea { box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.16); }
+input:focus, select:focus, textarea:focus {
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.16), 0 0 0 3px rgba(var(--accent-rgb), 0.22);
+}
+
+.sev-track { box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.30), inset 0 0 0 1px rgba(0, 0, 0, 0.10); }
+.sev-track .sev-fill {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0) 55%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -1px 2px rgba(0, 0, 0, 0.18), 0 1px 5px rgba(0, 0, 0, 0.25);
+}
+
+.dial { filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.35)); }
+.dial-in {
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.finding-card, .finding-row {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow-1);
+  transition: box-shadow var(--t-med), translate 0.25s ease, border-color var(--t-med);
+}
+.finding-card:hover, .finding-row:hover {
+  translate: 0 -1px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--shadow-2);
+}
+.sev-badge { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.20); }
+
+* { scrollbar-width: thin; scrollbar-color: rgba(var(--rgb), 0.25) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  body { background-attachment: scroll; }
+  .btn-primary::after, .stat-card::before { display: none; }
+}

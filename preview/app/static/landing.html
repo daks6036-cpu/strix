@@ -7,7 +7,7 @@
 <script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — a real security team for the code you ship</title>
-<meta name="description" content="Upload your source code. Twelve real security agents (cybersecurists, testers, a UI reviewer, legal) and a 299-rule, 40-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
+<meta name="description" content="Upload your source code. Thirteen real security agents (cybersecurists, testers, a UI reviewer, legal) and a 323-rule, 46-lens engine find the vulnerabilities that get apps hacked, verify every finding against your code, and write a professional report. No API key required." />
 <link rel="stylesheet" href="/landing.css" />
 <link rel="stylesheet" href="/themes.css" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d0a1a'/><path d='M16 5.5l8 3.2v6c0 4.4-3.2 8-8 9.5-4.8-1.5-8-5.1-8-9.5v-6z' fill='none' stroke='%23a78bfa' stroke-width='1.8'/><path d='M11.8 14.2l2.6 2.6 5-5.2' fill='none' stroke='%23a78bfa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
@@ -60,8 +60,8 @@
         <p class="eyebrow"><span class="live-dot"></span>Application security, executed</p>
         <h1>Your code has holes.<br /><span class="accent-grad">Find them</span><br />before they do.</h1>
         <p class="lede">
-          Drop in a zip. Twelve specialist agents — cybersecurists, a tester, a
-          UI reviewer, legal — backed by 299 rules, 40 lenses and 821 swarm
+          Drop in a zip. Thirteen specialist agents — cybersecurists, a tester, a
+          UI reviewer, legal — backed by 323 rules, 46 lenses and 845 swarm
           agents take it apart in parallel. Every finding is tied to the exact
           line in <em>your</em> code, re-verified before it reaches you, with
           the fix written out. Five honest meters grade the result. No API key,
@@ -92,9 +92,9 @@
         </div>
         <div class="mini-cube mc-1" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
         <div class="mini-cube mc-2" aria-hidden="true"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div>
-        <span class="chip3d chip-a">299 static rules</span>
-        <span class="chip3d chip-b">821 swarm agents</span>
-        <span class="chip3d chip-c">40 lenses</span>
+        <span class="chip3d chip-a">323 static rules</span>
+        <span class="chip3d chip-b">845 swarm agents</span>
+        <span class="chip3d chip-c">46 lenses</span>
                 <div class="art-panel" data-parallax="0.35" aria-hidden="true">
           <div class="art-panel-head"><span>findings · live</span><i></i></div>
           <ul>
@@ -102,15 +102,16 @@
             <li><b class="ap-high"></b>SQL from an f-string<span>users.py:87</span></li>
             <li><b class="ap-high"></b>Missing rate limit<span>auth.py:12</span></li>
             <li><b class="ap-med"></b>Cookie without Secure<span>session.py:8</span></li>
+            <li><b class="ap-high"></b>Request input → SQL sink<span>api/orders.js:64 · taint</span></li>
           </ul>
         </div>
         <div class="terminal tilt-glare" data-tilt="6">
           <div class="term-bar"><i></i><i></i><i></i><span>smartoai — assessment · example run</span></div>
           <pre class="term-body"><span class="t-dim">$</span> upload <b>payments-api.zip</b>
 <span class="t-ok">✓</span> 214 files inventoried · Python, TypeScript, YAML
-<span class="t-dim">→</span> 12 agents dispatched
+<span class="t-dim">→</span> 13 agents dispatched
 <span class="t-dim">[recon]</span> Flask + Express detected · 3 manifests
-<span class="t-dim">[static]</span> 299 rules · 40 lenses
+<span class="t-dim">[static]</span> 323 rules · 46 lenses
 <span class="t-bad">!</span> CRITICAL  AWS access key hardcoded
              <span class="t-dim">config/settings.py:41 · confirmed</span>
 <span class="t-warn">!</span> HIGH      SQL built from an f-string
@@ -129,9 +130,9 @@
     </div>
 
     <dl class="stat-strip rise rise-3" id="stats">
-      <div class="stat" data-tilt="5"><dt>Specialist agents</dt><dd id="st-agents">12</dd></div>
-      <div class="stat" data-tilt="5"><dt>Detection lenses</dt><dd id="st-lenses">40</dd></div>
-      <div class="stat" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">299</dd></div>
+      <div class="stat" data-tilt="5"><dt>Specialist agents</dt><dd id="st-agents">13</dd></div>
+      <div class="stat" data-tilt="5"><dt>Detection lenses</dt><dd id="st-lenses">46</dd></div>
+      <div class="stat" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">323</dd></div>
       <div class="stat" data-tilt="5"><dt>API keys required</dt><dd>0</dd></div>
     </dl>
 
@@ -144,8 +145,8 @@
     </div>
     <div class="marquee reverse" aria-hidden="true">
       <div class="marquee-track">
-        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>821 swarm agents<i>✦</i></span>
-        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>821 swarm agents<i>✦</i></span>
+        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>845 swarm agents<i>✦</i></span>
+        <span class="mq-group">Cybersecurists<i>✦</i><span class="mq-o">Testers</span><i>✦</i>UI reviewers<i>✦</i><span class="mq-o">Legal</span><i>✦</i>Privacy engineers<i>✦</i><span class="mq-o">Threat modelers</span><i>✦</i>Secrets hunters<i>✦</i><span class="mq-o">Accessibility auditors</span><i>✦</i>845 swarm agents<i>✦</i></span>
       </div>
     </div>
   </section>
@@ -187,15 +188,15 @@
   <section class="band band-alt" id="agents">
     <div class="band-in">
       <p class="eyebrow rise"><span class="eyebrow-num">02</span>The roster — every name is real</p>
-      <h2 class="rise">Twelve agents. Defined jobs. Visible work.</h2>
+      <h2 class="rise">Thirteen agents. Defined jobs. Visible work.</h2>
       <p class="band-lede rise">This platform does not claim hundreds of agents
-      that do nothing. These twelve exist, execute and log every run. When one
+      that do nothing. These thirteen exist, execute and log every run. When one
       cannot run — no frontend files, no findings to verify — it reports
       itself inactive instead of pretending.</p>
       <div class="agent-grid">
         <div class="agent-chip rise rise-1" data-tilt="4"><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
         <div class="agent-chip rise rise-1" data-tilt="4"><b>Reconnaissance</b><span>files, stack, entry points</span></div>
-        <div class="agent-chip rise rise-2" data-tilt="4"><b>Static Analysis</b><span>299 rules + 40 lenses</span></div>
+        <div class="agent-chip rise rise-2" data-tilt="4"><b>Static Analysis</b><span>323 rules + 46 lenses</span></div>
         <div class="agent-chip rise rise-2" data-tilt="4"><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
         <div class="agent-chip rise rise-3" data-tilt="4"><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
         <div class="agent-chip rise rise-3" data-tilt="4"><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
@@ -203,6 +204,7 @@
         <div class="agent-chip rise rise-4"><b>Backend Security</b><span>injection, SSRF, uploads</span></div>
         <div class="agent-chip rise rise-4"><b>Legal &amp; Compliance</b><span>privacy, consent, deletion, billing</span></div>
         <div class="agent-chip rise rise-5"><b>UI &amp; Accessibility</b><span>alt text, labels, focus, headings</span></div>
+        <div class="agent-chip rise rise-5"><b>Deep Review</b><span>taint tracking, route protection, beyond the rules</span></div>
         <div class="agent-chip rise rise-5"><b>Verification &amp; Testing</b><span>re-checks every evidence line, reviews tests &amp; performance</span></div>
         <div class="agent-chip rise rise-5"><b>Report Generation</b><span>structured, honest reports</span></div>
       </div>
@@ -301,7 +303,7 @@
             <div class="meter-num"><span class="meter-val">0</span></div>
           </div>
           <h3>Security</h3>
-          <p class="meter-tag">299 rules · 40 lenses · 821 swarm agents</p>
+          <p class="meter-tag">323 rules · 46 lenses · 845 swarm agents</p>
           <p>API keys out of client code and into server-side env, XSS sinks closed,
           every security header on, user data never leaked.</p>
         </article>
@@ -311,7 +313,7 @@
             <div class="meter-num"><span class="meter-val">0</span></div>
           </div>
           <h3>Legal</h3>
-          <p class="meter-tag">54 compliance checks</p>
+          <p class="meter-tag">62 compliance checks</p>
           <p>Privacy policy, consent and cookies, breach-notification timelines,
           DSAR deadlines, deletion rights, license attribution.</p>
         </article>
@@ -432,7 +434,7 @@
       <a class="wordmark" href="/welcome"><span class="mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2.6l8 3.4v6.3c0 4.6-3.3 8.3-8 9.9-4.7-1.6-8-5.3-8-9.9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 5-5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </span>Smartoai<span class="wm-accent">.code</span></a>
-      <p>A real security console: twelve agents, honest findings, private workspaces. Built on the Apache-2.0 Strix foundation.</p>
+      <p>A real security console: thirteen agents, honest findings, private workspaces. Built on the Apache-2.0 Strix foundation.</p>
     </div>
     <div class="foot-col">
       <h4>Product</h4>

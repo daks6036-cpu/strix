@@ -321,6 +321,54 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                              f"{generic_links} generic link text(s) ('click here', 'read more')",
                              "Screen-reader users navigate by a list of link texts; 'click here' twenty times says nothing.",
                              "Write link text that names the destination ('Download the 2026 report (PDF)').", lines=lines))
+        h1_count = len(re.findall(r"<h1\b", text, re.I))
+        if h1_count > 1:
+            sigs.append(_sig("multiple-h1", min(8, 3 * (h1_count - 1)), rel,
+                             first_line(re.compile(r"<h1\b", re.I)), "low",
+                             f"{h1_count} <h1> elements in one page",
+                             "Multiple top-level headings flatten the document outline screen readers and search engines rely on — a generated-page tell.",
+                             "Keep one <h1> per view; use <h2>/<h3> for subordinate sections.", lines=lines))
+        img_tags2 = re.findall(r"<img\b[^>]*>", text, re.I)
+        no_dims = [t for t in img_tags2 if "width=" not in t.lower() or "height=" not in t.lower()]
+        if len(no_dims) >= 2:
+            sigs.append(_sig("images-missing-dimensions", min(8, 2 * len(no_dims)), rel,
+                             first_line(re.compile(r"<img\b", re.I)), "low",
+                             f"{len(no_dims)} image(s) without width/height attributes",
+                             "Images without dimensions make the layout jump as they load (cumulative layout shift) — users see content shift under their cursor.",
+                             "Add width and height attributes (or CSS aspect-ratio) matching the intrinsic size.", lines=lines))
+        bare_buttons = re.findall(r"<button\b(?![^>]*\btype\s*=)[^>]*>", text, re.I)
+        if len(bare_buttons) >= 2:
+            sigs.append(_sig("button-missing-type", min(6, len(bare_buttons)), rel,
+                             first_line(re.compile(r"<button\b", re.I)), "low",
+                             f"{len(bare_buttons)} <button> element(s) without a type attribute",
+                             "A button without type defaults to type=submit inside forms, so decorative/back/cancel buttons can submit the form by accident.",
+                             'Set type="button" for actions and type="submit" only for the real submit control.', lines=lines))
+        bare_svgs = re.findall(r"<svg\b(?![^>]*\b(aria-hidden|aria-label|role\s*=\s*['\"]img))[^>]*>", text, re.I)
+        if len(bare_svgs) >= 2:
+            sigs.append(_sig("svg-icon-no-name", min(6, 2 * len(bare_svgs)), rel,
+                             first_line(re.compile(r"<svg\b", re.I)), "low",
+                             f"{len(bare_svgs)} inline <svg> icon(s) with no aria-hidden/label",
+                             "Unlabelled inline SVGs are announced as noise (or nothing) by assistive tech; decorative icons should be hidden from it.",
+                             'Add aria-hidden="true" to decorative icons, role="img" + <title> to meaningful ones.', lines=lines))
+        _depth = 0
+        _max_depth = 0
+        for _m in re.finditer(r"<(/?)(div|section|main|article|ul|li|span)\b[^>]*>", text, re.I):
+            _tag = _m.group(0)
+            if _tag.rstrip().endswith("/>"):
+                continue
+            if _m.group(1):
+                _depth = max(0, _depth - 1)
+            else:
+                _depth += 1
+                _max_depth = max(_max_depth, _depth)
+        if _max_depth >= 14:
+            sigs.append(_sig("deep-div-nesting", min(8, _max_depth - 10), rel,
+                             first_line(re.compile(r"<div\b", re.I)), "low",
+                             f"Markup nests {_max_depth} container levels deep",
+                             "Very deep wrapper nesting (div > div > div …) is generated scaffolding nobody restructured — it makes styling fragile and accessibility trees bloated.",
+                             "Flatten wrapper-only containers; style the element that carries content, not its grandparents.", lines=lines))
+
+
     if suffix in _CSS:
         important = len(re.findall(r"!important", text))
         if important > 12:
@@ -329,6 +377,13 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                              f"{important} '!important' declarations in one stylesheet",
                              "A !important flood means cascade order was abandoned: every fix fights the last one and nobody can predict the result.",
                              "Fix specificity at the source (selector structure, layers) instead of escalating with !important.", lines=lines))
+            tiny_text = len(re.findall(r"font-size\s*:\s*(?:[0-9]|1[0-2])px", text, re.I))
+            if tiny_text >= 3:
+                sigs.append(_sig("tiny-text-sizes", min(8, tiny_text), rel,
+                                 first_line(re.compile(r"font-size\s*:\s*(?:[0-9]|1[0-2])px", re.I)), "low",
+                                 f"{tiny_text} text sizes below 13px in one stylesheet",
+                                 "Sub-13px text is unreadable for many users and a common generated-stylesheet shortcut; it also fails WCAG target/readability guidance.",
+                                 "Keep body text at 14px+ (16px is kinder); reserve small sizes for meta labels only.", lines=lines))
 
     repeated = Counter(ln.strip() for ln in lines
                        if len(ln.strip()) >= 40 and not ln.strip().startswith(("import ", "from ")))
