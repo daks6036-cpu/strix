@@ -523,9 +523,13 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 323} rules`],
-    ["Lens engine", true, `${S.counts.lenses || 39} categories`],
-    [`${S.counts.agents || 11}-agent pipeline`, true, "real execution"],
+    ["Rule engine", true, `${S.counts.rules || 334} rules`],
+    ["Lens engine", true, `${S.counts.lenses || 48} categories`],
+    [`${S.counts.agents || 13}-agent pipeline`, true, "real execution"],
+    ["Deep Review", true, "taint + auth-surface"],
+    ["Pressure suite (tester)", true, "pools · timeouts · backoff · shutdown"],
+    ["Target sign-in vault", true, "authenticated scans"],
+    ["Enterprise scope triage", true, "monorepo-sized trees"],
     ["Verification", true, "evidence re-check"],
     ["Structured reports", true, "md + json"],
     ["AI provider", Boolean((S.settings || {}).active), (S.settings || {}).active ? "configured" : "not configured"],
@@ -989,7 +993,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity — backed by ${counts.lenses || 46} detection lenses and ${counts.rules || 323} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity, and a Deep Review agent that follows request data beyond the rules into authenticated surfaces when you save a target sign-in — backed by ${counts.lenses || 48} detection lenses and ${counts.rules || 334} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
@@ -1956,3 +1960,55 @@ document.addEventListener("DOMContentLoaded", async () => {
   setSection("dashboard");
   await bootstrap();
 });
+
+/* Wave 8: target-app sign-in vault (authenticated-surface scans). The secret
+   is posted once to the server and never read back; this only ever shows the
+   saved status (configured + username), never the password. */
+(function () {
+  function el(id) { return document.getElementById(id); }
+  async function refreshTc() {
+    const st = el("tc-status");
+    if (!st) return;
+    try {
+      const d = await api("/api/target-creds");
+      if (d && d.configured) {
+        st.textContent = "On file: " + (d.username || "(no username)") + (d.label ? " · " + d.label : "") + " — scans run in authenticated-surface mode.";
+      } else {
+        st.textContent = "No target sign-in saved.";
+      }
+    } catch (e) {
+      st.textContent = "Sign-in vault unavailable.";
+    }
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    const form = el("tc-form");
+    if (!form) return;
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      const body = {
+        username: el("tc-user").value.trim(),
+        secret: el("tc-pass").value,
+        label: el("tc-label").value.trim(),
+      };
+      const r = await api("/api/target-creds", { method: "POST", body: body });
+      if (r && r.ok) {
+        el("tc-pass").value = "";
+        toast("Target sign-in saved — stored server-side only, never shown again.", "ok");
+        refreshTc();
+      } else {
+        toast((r && r.error) || "Could not save the sign-in.", "err");
+      }
+    });
+    const rem = el("tc-remove");
+    if (rem) rem.addEventListener("click", async function () {
+      const r = await api("/api/target-creds/delete", { method: "POST", body: {} });
+      if (r && r.ok) {
+        toast("Target sign-in removed.", "ok");
+        refreshTc();
+      } else {
+        toast((r && r.error) || "Could not remove the sign-in.", "err");
+      }
+    });
+    refreshTc();
+  });
+})();

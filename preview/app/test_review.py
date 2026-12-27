@@ -146,7 +146,9 @@ def _perf_signals(rel, text, suffix, lines):
               "loop-serialize": 0, "loop-regex-compile": 0, "loop-concat": 0,
               "busy-wait": 0, "async-unawaited": 0,
               "request-no-timeout": 0, "unguarded-json-parse": 0,
-              "test-env-branches": 0}
+              "test-env-branches": 0, "retry-without-backoff": 0,
+              "blocking-io-in-handler": 0, "no-connection-pooling": 0,
+              "missing-graceful-shutdown": 0}
 
     def add(stype, sev, title, detail, fix, idx, cost, cap):
         counts[stype] += 1
@@ -237,6 +239,18 @@ def _perf_signals(rel, text, suffix, lines):
                 "arrayBuffer()/blob() loads the entire response before you touch any of it; large payloads blow up memory.",
                 "Stream the response body and process it in chunks.",
                 i, 6, 2)
+        if re.search(r"(?i)\bretr(y|ies)\b|for\s+attempt\s+in|attempts?\s*[:=]\s*\d|maxRetries", line):
+            _win = "\n".join(lines[i:i + 5])
+            if not re.search(r"(?i)sleep|backoff|delay|setTimeout|wait\s*\(", _win):
+                add("retry-without-backoff", "low", "Retry loop with no backoff or delay",
+                    "Retrying immediately (or in a tight loop) hammers the failing dependency, turns a blip into a self-inflicted outage, and can worsen the exact condition that caused the failure.",
+                    "Add exponential backoff with jitter and a max attempt count; fail fast on non-retryable errors.",
+                    i, 6, 3)
+        if (is_server_py or suffix in _JS_EXTS) and re.search(r"\bsend_mail\s*\(|smtplib\.SMTP|\.sendMail\s*\(", line) and not _is_test_rel(rel):
+            add("blocking-io-in-handler", "low", "Mail sent inline in request-handling code",
+                "Sending mail synchronously inside a handler ties up a worker for the SMTP round-trip (often seconds) and couples user-facing latency to a third party's speed.",
+                "Queue the message and send it from a worker; return to the user immediately.",
+                i, 4, 3)
         for rx in _REGEX_BOMB_RX:
             if rx.search(line):
                 add("regex-bomb", "low", "Regex with nested quantifiers",
@@ -336,6 +350,30 @@ def _perf_signals(rel, text, suffix, lines):
                     "Code paths keyed to test/mock env vars in production files mean behaviour differs between environments, and a leaked env var can silently switch real users onto fake data or stub logic.",
                     "Keep test doubles in test code; configure real behaviour with ordinary settings, and fail loudly on unknown environments.",
                     i, 12, 4)
+    # ---- wave 8: pressure behaviour (pooling, shutdown) ----------------
+    if suffix in _JS_EXTS:
+        _conns = len(re.findall(r"\bcreateConnection\s*\(", text))
+        if _conns >= 2 and "createPool" not in text:
+            add("no-connection-pooling", "low",
+                "Fresh DB connections per call site, no pool in the file",
+                "Each createConnection opens a new TCP+auth handshake; under load this exhausts connections and adds latency to every query. No pool is created in this file.",
+                "Create one pool at startup (createPool with a sane connection limit) and run all queries through it.",
+                next((i for i, l in enumerate(lines) if "createConnection" in l), 0), 8, 2)
+    elif suffix == ".py":
+        _conns = len(re.findall(r"\b(?:sqlite3\.connect|psycopg2\.connect|pymysql\.connect)\s*\(", text))
+        if _conns >= 2:
+            add("no-connection-pooling", "low",
+                "Fresh DB connections per call site, no pool in the file",
+                "Repeated connect() calls with no pooling in sight mean a new connection per use — under concurrency this exhausts the database and slows every request.",
+                "Reuse one pooled connection (or SQLAlchemy's engine pool) instead of connecting per operation.",
+                next((i for i, l in enumerate(lines) if ".connect(" in l), 0), 8, 2)
+    if re.search(r"\.listen\s*\(|app\.run\s*\(|uvicorn\.run\s*\(", text) \
+            and not re.search(r"SIGTERM|SIGINT|graceful|signal\.signal|process\.on\(\s*['\"]exit", text):
+        add("missing-graceful-shutdown", "low",
+            "Server starts here but no graceful-shutdown handling was found",
+            "Without SIGTERM/SIGINT handling the process is killed mid-request on every deploy or scale-in: in-flight requests fail and connections drop ungracefully.",
+            "Handle SIGTERM: stop accepting new requests, drain in-flight ones with a timeout, then close pools.",
+            next((i for i, l in enumerate(lines) if re.search(r"\.listen\s*\(|app\.run\s*\(|uvicorn\.run\s*\(", l)), 0), 4, 2)
     return out
 
 
@@ -402,6 +440,8 @@ def review(root: str | Path | None) -> dict:
     cases = asserts = skipped = trivial = 0
     sleeps = networks = snapshots = body_mentions = 0
     perf_signals: list[dict] = []
+    server_seen = False
+    health_seen = False
     largest_rel, largest_lines, largest_first = "", 0, ""
     _files, names = _collect(root)
     for path in _files:
@@ -433,8 +473,18 @@ def review(root: str | Path | None) -> dict:
         else:
             code_files += 1
             perf_signals.extend(_perf_signals(rel, text, suffix, lines))
+            if re.search(r"\.listen\s*\(|@app\.|FastAPI\s*\(|Flask\s*\(|app\.run\s*\(|createServer\s*\(|uvicorn", text):
+                server_seen = True
+            if re.search(r"(?i)['\"]/(health|ready|healthz|readyz|livez)\b|health[_-]?check|actuator/health", text):
+                health_seen = True
 
     signals: list[dict] = list(perf_signals)
+    if server_seen and not health_seen and code_files >= 3:
+        signals.append(_sig("no-health-endpoint", "low",
+                            "No health/readiness endpoint found anywhere in the upload",
+                            "Server code was found but no /health, /ready or equivalent probe route exists in any examined file; orchestrators cannot tell a hung instance from a healthy one, so bad instances stay in rotation.",
+                            "Add a lightweight /health (liveness) and /ready (readiness incl. dependency checks) endpoint.",
+                            largest_rel, 1, "", 0))
 
     # ---- tests subscore ----
     if code_files <= 2 and total_lines < 80:
@@ -513,7 +563,9 @@ def review(root: str | Path | None) -> dict:
                 "loop-serialize": 10, "loop-regex-compile": 12, "loop-concat": 6,
                 "busy-wait": 8, "async-unawaited": 30,
                 "request-no-timeout": 20, "unguarded-json-parse": 12,
-                "test-env-branches": 24}
+                "test-env-branches": 24, "retry-without-backoff": 12,
+                "blocking-io-in-handler": 8, "no-connection-pooling": 16,
+                "missing-graceful-shutdown": 8}
         spent: dict[str, int] = {}
         for s in perf_signals:
             spent[s["type"]] = min(caps.get(s["type"], 0), spent.get(s["type"], 0) + s["cost"])

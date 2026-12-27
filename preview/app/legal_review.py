@@ -1066,6 +1066,62 @@ def review(root: str | Path | None) -> dict:
                              "No privacy policy was found, so no regulator-complaint statement is expected."))
 
 
+    residency_hit = _hit(r"(?i)(personal data|data|information)[^\n]{0,70}(stored|hosted|processed|resident|kept)[^\n]{0,70}(region|in the (eu|us|uk|eea)|within the (eu|eea))", texts) \
+        or page_file(("residency", "data-location", "data-residency", "regions"))
+    if residency_hit:
+        _evd = _ev(residency_hit) if isinstance(residency_hit, tuple) else f"`{residency_hit}`"
+        checks.append(_check("data-residency-stated", "Where personal data is stored/processed is stated", "pass", "info",
+                             f"Data location/residency is stated ({_evd}).",
+                             "", _evd))
+    elif privacy_page:
+        checks.append(_check("data-residency-stated", "Where personal data is stored/processed is stated", "needs-review", "medium",
+                             "A privacy policy exists but never says where personal data is stored or processed (country/region), which Enterprise and regulated buyers require before signing.",
+                             "State the regions/countries where data is hosted and processed, including support-access locations."))
+    else:
+        checks.append(_check("data-residency-stated", "Where personal data is stored/processed is stated", "not-applicable", "info",
+                             "No privacy policy was found, so no residency statement is expected."))
+
+    breach_window_hit = _hit(r"(?i)(breach|security incident)[^\n]{0,120}within\s+\d+\s*(hours?|days?)", texts) \
+        or _hit(r"(?i)(notify|inform|tell)[^\n]{0,70}within\s+\d+\s*(hours?|days?)[^\n]{0,90}(breach|security incident)", texts)
+    if breach_window_hit:
+        checks.append(_check("customer-breach-notice-window", "Customers are promised breach notice within a stated window", "pass", "info",
+                             f"A customer breach-notification window is stated at {_ev(breach_window_hit)}.",
+                             "", _ev(breach_window_hit)))
+    elif privacy_page:
+        checks.append(_check("customer-breach-notice-window", "Customers are promised breach notice within a stated window", "needs-review", "medium",
+                             "The legal pages never promise customers notice within a specific window after a security incident — enterprise DPAs require one.",
+                             "Commit to notifying affected customers within a stated period after confirming a breach."))
+    else:
+        checks.append(_check("customer-breach-notice-window", "Customers are promised breach notice within a stated window", "not-applicable", "info",
+                             "No privacy policy was found, so no breach-notice promise is expected."))
+
+    consent_records_hit = _hit(r"(?i)records?\s+of\s+consent|consent[^\n]{0,60}(records?|evidence|timestamp|proof (of|that))|(keep|maintain|retain)[^\n]{0,40}consent (records?|logs?|evidence)", texts)
+    if consent_records_hit:
+        checks.append(_check("consent-records-kept", "Evidence of consent is kept (who/when/what version)", "pass", "info",
+                             f"Consent record-keeping is described at {_ev(consent_records_hit)}.",
+                             "", _ev(consent_records_hit)))
+    elif privacy_page or tracker_hit:
+        checks.append(_check("consent-records-kept", "Evidence of consent is kept (who/when/what version)", "needs-review", "low",
+                             "Consent flows exist but nothing says consent evidence (who consented, when, to which version) is recorded — accountability duties expect proof.",
+                             "Record consent timestamps and policy versions per user, and say so in the policy."))
+    else:
+        checks.append(_check("consent-records-kept", "Evidence of consent is kept (who/when/what version)", "not-applicable", "info",
+                             "No privacy surface or tracking was found, so consent records are not expected."))
+
+    cert_hit = _hit(r"(?i)\bSOC\s*2\b|\bISO\s*27001\b|PCI[- ]DSS|ISO/IEC 27001|Type II (audit|report)", texts)
+    if cert_hit:
+        checks.append(_check("security-certifications-stated", "Security certifications/audits are stated (SOC 2 / ISO 27001)", "pass", "info",
+                             f"A security certification is stated at {_ev(cert_hit)}.",
+                             "", _ev(cert_hit)))
+    elif privacy_page:
+        checks.append(_check("security-certifications-stated", "Security certifications/audits are stated (SOC 2 / ISO 27001)", "needs-review", "low",
+                             "No SOC 2 / ISO 27001 (or equivalent) certification is mentioned anywhere; enterprise buyers treat this as a gating requirement.",
+                             "If audited, name the certification and where reports are available; if not, plan the audit before enterprise sales."))
+    else:
+        checks.append(_check("security-certifications-stated", "Security certifications/audits are stated (SOC 2 / ISO 27001)", "not-applicable", "info",
+                             "No privacy policy was found, so no certification statement is expected."))
+
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

@@ -160,6 +160,7 @@ def review_file(rel: str, text: str) -> list[dict]:
         })
 
     if is_code:
+        has_auth = bool(_AUTH_RX.search(text))
         tainted: dict[str, int] = {}  # var -> line number (1-based) where it was born
         for i, line in enumerate(lines):
             stripped = line.strip()
@@ -207,6 +208,16 @@ def review_file(rel: str, text: str) -> list[dict]:
                             "tokens and personal data into permanent log storage.",
                             "Log structured metadata (ids, lengths, status) instead of raw "
                             "request values; redact secret-shaped fields before logging.")
+                if has_auth and names:
+                    _idvar = next((v for v in names if re.search(r"(?i)(^|_)ids?$|_id$|uuid|^[a-z]+id$", v)), None)
+                    if _idvar and re.search(r"(?i)findById|findOne|findUnique|objects\.(?:get|filter)|\.execute\s*\(|\.query\s*\(", line):
+                        _window = "\n".join(lines[max(0, i - 2):i + 1])
+                        if not re.search(r"(?i)owner|tenant|user_id|current_user|account_id|org_id", _window):
+                            add("auth-surface-object-access", "high", "CWE-639",
+                                "Object fetched by id in authenticated code with no owner scoping",
+                                i,
+                                f"'{_idvar}' comes from the request and is used to fetch an object in a file that does authenticate users - but no owner/tenant predicate appears on or near this lookup, so any signed-in user can likely read other users' objects by changing the id.",
+                                "Scope the lookup to the caller in the query itself (WHERE id = ? AND owner_id = current user), on every object endpoint.")
             # --- taint propagation through assignments ---
             rhs_pool: list[tuple[int, list[str]]] = []
             dm = _DESTRUCTURE_RX.search(line)
@@ -253,6 +264,22 @@ def review_file(rel: str, text: str) -> list[dict]:
                 "stuffing and brute force run at full speed unless it is handled elsewhere.",
                 "Rate-limit auth endpoints (per IP and per account) with backoff/lockout; "
                 "confirm any limiter configured outside this file actually covers this route.")
+    if suffix in ("html", "htm", "ejs", "hbs", "erb", "jinja", "twig", "vue", "svelte", "jsx", "tsx"):
+        _form_get = re.search(r"(?i)<form\b[^>]*method\s*=\s*[\"']?get\b", text)
+        if _form_get and re.search(r"(?i)type\s*=\s*[\"']password[\"']", text):
+            add("credentials-in-get-form", "medium", "CWE-359",
+                "Password form submits via GET",
+                text[:_form_get.start()].count("\n"),
+                "A form with method=get contains a password field: credentials land in the URL, browser history, server/proxy logs and Referer headers.",
+                "Use method=post for any form carrying credentials, and never place secrets in query strings.")
+    if is_code and not _AUTH_RX.search(text):
+        _ws = re.search(r"handleUpgrade\s*\(|on\s*\(\s*['\"]upgrade['\"]|new\s+WebSocket\.Server\s*\(", text)
+        if _ws:
+            add("ws-upgrade-no-auth", "medium", "CWE-862",
+                "WebSocket upgrade handled with no authentication in the file",
+                text[:_ws.start()].count("\n"),
+                "The file upgrades connections to WebSockets but never mentions authentication or authorization, so the socket surface is likely open to unauthenticated clients.",
+                "Authenticate during the upgrade handshake (verifyClient / session check / token verification) before completing it.")
     # raw error responses apply to markup-less code and templates alike
     for i, line in enumerate(lines):
         if any(rx.search(line) for rx in _RAW_ERROR_RXS):

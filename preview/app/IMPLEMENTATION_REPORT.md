@@ -1079,3 +1079,80 @@ claimed, and the landing/API/tests were synced to the same truth.
   new taint finding), `.shots/wave7-agents.png` (13 chips, A-01…A-13),
   `.shots/wave7-dashboard.png` (aurora backdrop, lit sidebar, graded stat
   cards, grooved severity tracks), `.shots/wave7-guide.png`.
+
+## Addendum 12 — wave 8: enterprise scale, pressure testing, authenticated-surface analysis, 881-agent swarm
+
+The ask: more agents/sub-agents that find things beyond the rules, many more
+tools, tester/reviewer/ranker/cybersecurist/legal agents that genuinely work,
+many rules on all five meters, a peak-3D full-app redesign — and new scale:
+codebases the size of Microsoft's or Meta's must be droppable, the tester must
+reason about apps under pressure and load, and agents must be able to work
+**past the sign-in wall**. Baseline → current: rules 323 → **334**, lenses
+46 → **48**, legal 62 → **66**, slop interface signals 14 → **18**, swarm
+845/838 → **881/874**, pipeline agents steady at **13** (Deep Review deepened).
+
+- **Enterprise-scale input** (`local_engine.source_files`): uploads already
+  allow 8 GiB files / 300k unpacked files / 16 GiB expanded with zip-bomb
+  guards. Scope selection is now triaged: candidates are priority-ordered so
+  auth, entry-point, API, route, handler and middleware files are examined
+  first when the 100k-file cap bites, tests/data/docs fall to the tail.
+  Generated files and minified/bundled assets (sampled by line density) are
+  skipped and **counted**. Recon reports candidates vs examined, skips,
+  cap state and a scale class (standard / large / enterprise-scale) — the
+  examined scope is never silently truncated again.
+- **Tester goes to the gym** (`test_review.py`, +5 signals): retry loops with
+  no backoff/jitter, fresh DB connections per call site with no pool,
+  mail sent inline in handlers, servers with no graceful-shutdown handling,
+  and — across the whole upload — no /health or /ready endpoint when server
+  code exists. These sit alongside the existing N+1, unbounded-read,
+  sync-blocking and whole-buffer signals as the static pressure suite.
+- **Pressure rules** (security meter, +6 of the +11): Go `ListenAndServe`
+  with no timeouts (Slowloris), unbounded Java cached thread pools,
+  unbounded Python queues, Node servers with no request/headers timeouts,
+  plus `phpinfo()` exposure, Spring Actuator exposing everything, directory
+  listings, JS session cookies without SameSite, unchecked
+  `move_uploaded_file`, batchable GraphQL, and Express trusting all proxies.
+  11/11 fire on the attack fixture, 0 on the clean one.
+- **Legal +4** (66): data residency stated, customer breach-notice window,
+  consent records kept, SOC 2 / ISO 27001 certifications stated — enterprise
+  procurement questions, answered honestly (pass on the complete fixture,
+  needs-review on the bare one).
+- **Slop +4** (18 interface signals): inline-style floods, layout tables,
+  emoji in headings, generic "click here / learn more" CTA text.
+- **Lenses +2** (48): `load-resilience` (pools, queues, timeouts, backoff,
+  health endpoints) and `idor-ownership` (object fetched by user-supplied id
+  without an owner predicate) — keyword-routed so the right agents carry them.
+- **Beyond the sign-in wall**: a per-account **target sign-in vault**
+  (`target_creds` table; save/status/delete endpoints; step-up + rate-limited;
+  the secret is write-only — status never returns it, and account deletion
+  cascades). When a sign-in is on file, the pipeline runs in
+  authenticated-surface mode and Deep Review adds three checks: objects
+  fetched by request id in authenticated files with no owner scoping
+  (IDOR-depth, CWE-639), credentials submitted via GET forms, and WebSocket
+  upgrades with no authentication in the file. Settings UI card included.
+- **Swarm +36/+36** (881/874): load-resilience, IDOR-ownership,
+  enterprise-monorepo, static pressure-tester and behind-login specialists,
+  each with real tool lists (60 agents now expose tools via the roster API).
+  Names validated unique; every lens classifies into its intended category.
+- **UI/UX**: landing states 13/48/334/881 everywhere it counts, gains
+  "Enterprise-scale input" and "Behind the sign-in wall" platform cards and a
+  `[deep]` terminal line; the dashboard's tools card now lists Deep Review,
+  the pressure suite, the sign-in vault and scope triage (with corrected
+  count fallbacks). The wave-7 3D depth system carries through unchanged.
+
+### Evidence (executed this run)
+- Fixtures: rules 11/11 attack, 0 clean; legal 4/4 pass + 4/4 needs-review;
+  slop 4/4 bad, silent good; test-pressure 5/5 bad, silent good; both new
+  lenses fire on their lines; Deep Review's 3 new checks trip on the
+  vulnerable fixture and stay silent on the hardened one; scale triage skips
+  a 90 KB minified bundle and orders the auth file first.
+- Live pipeline smoke (real HTTP): register → save target sign-in (secret
+  absent from every response) → upload vulnerable zip → auto-scan completed
+  with 33 findings, including all three new Deep Review checks attributed to
+  Deep Review and **confirmed** by Verification.
+- Live API (`/api/stats`): agents 13, lenses 48, rules 334, swarm 881/874.
+- Full suite: **251 executed, 251 passed, 0 failed**, browser section
+  included, zero console errors.
+- Screenshots: `.shots/wave8-hero.png`, `.shots/wave8-platform.png` (new
+  enterprise + sign-in cards), `.shots/wave8-dash-tools.png`,
+  `.shots/wave8-target-signin.png` (vault card with saved-status line).

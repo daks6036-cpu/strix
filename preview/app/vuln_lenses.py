@@ -4,7 +4,7 @@ Every agent in the roster has a lens (its speciality) and every subagent has
 a focus. This module turns those words into real work:
 
 - ``classify_lens(text)`` maps a lens or focus sentence to the security
-  categories it covers, so every one of the 845 agents and 838 subagents gets
+  categories it covers, so every one of the 881 agents and 874 subagents gets
   real checks to run instead of the same generic pass.
 - ``categories_for_file(path, text)`` picks the categories that apply to a
   file from its language and content.
@@ -1301,6 +1301,54 @@ CATEGORIES: dict[str, dict] = {
                "Avoid persisting secrets client-side; if offline sync needs them, encrypt with a non-extractable CryptoKey."),
         ]
     },
+    "load-resilience": {
+        "title": "Load, pressure and resilience behaviour",
+        "exts": PY_WEB | {"rs", "c", "cpp", "h"},
+        "checks": [
+            _c(r"http\.ListenAndServe(?:TLS)?\s*\(",
+               "Go HTTP server started with no timeouts (Slowloris surface)", "medium", "CWE-400",
+               "ListenAndServe serves with a bare http.Server: no ReadHeaderTimeout, ReadTimeout or WriteTimeout, so slow-drip clients can hold connections and goroutines forever.",
+               "Serve via &http.Server{ReadHeaderTimeout, ReadTimeout, WriteTimeout, IdleTimeout} with values your slowest legitimate client can meet."),
+            _c(r"Executors\.newCachedThreadPool\s*\(",
+               "Unbounded cached thread pool", "medium", "CWE-400",
+               "A cached pool creates threads on demand with no ceiling; a load spike (or an attacker manufacturing one) converts traffic into thread and memory exhaustion.",
+               "Bound the pool: newFixedThreadPool(n) or a ThreadPoolExecutor with a bounded queue and rejection policy."),
+            _c(r"ThreadPoolExecutor\s*\(\s*\)",
+               "ThreadPoolExecutor with default (unbounded) workers", "medium", "CWE-400",
+               "ThreadPoolExecutor() without max_workers defaults to min(32, cpu+4) threads today but pins an implicit, unreviewed capacity; submitted work queues without bound behind it.",
+               "Pass explicit max_workers and queue bounds you have load-tested; monitor queue depth."),
+            _c(r"\b(?:Queue|PriorityQueue|LifoQueue)\s*\(\s*\)",
+               "Unbounded in-memory queue", "low", "CWE-400",
+               "A queue with no maxsize grows until the process is OOM-killed whenever producers run even slightly ahead of consumers.",
+               "Give the queue a maxsize and define backpressure behaviour when it fills (block with timeout, shed, or spill)."),
+            _c(r"requests\.(?:get|post|put|delete|patch|head|request)\s*\((?![^)]*timeout)",
+               "HTTP request with no timeout on the call line", "medium", "CWE-400",
+               "A dependency that stalls will stall this thread forever; under load, stalled workers accumulate until the service stops answering anyone.",
+               "Pass timeout=(connect, read) to every outbound request and handle the timeout as a defined error path."),
+            _c(r"create_connection\s*\((?![^)]*timeout)",
+               "Raw socket connection with no timeout", "medium", "CWE-400",
+               "create_connection without a timeout blocks indefinitely on an unresponsive peer — the classic way a slow dependency cascades into a full outage.",
+               "Pass timeout= and design the reconnect/backoff path around it."),
+        ]
+    },
+    "idor-ownership": {
+        "title": "Object-level authorization (IDOR / BOLA)",
+        "exts": PY_WEB,
+        "checks": [
+            _c(r"(?i)(?:findById|findOne|findUnique|get_object_or_404|objects\.(?:get|filter)|getObject)\s*\([^)]*(?:req\.params|request\.|params\.|args\.get|id\s*=\s*[^)]*(?:req|request|params))",
+               "Object fetched by a user-supplied id", "high", "CWE-639",
+               "Fetching by the id alone, with no owner/tenant predicate visible, is the IDOR shape: change the id, read someone else's record. The fix is scoping the query to the caller.",
+               "Add the ownership predicate to the query itself: findOne({ id, ownerId: currentUser.id }) — authorisation in the lookup, not a hope afterwards."),
+            _c(r"(?i)where\s+id\s*=\s*['\"][^'\"]*['\"]\s*\+",
+               "Row fetched by concatenated id", "high", "CWE-639",
+               "A WHERE id built by string concatenation from request data is both injection-prone and object-level-authorisation-free: ids are enumerable and unscoped.",
+               "Bind the id as a parameter and add the owner/tenant predicate (WHERE id = ? AND owner_id = ?)."),
+            _c(r"(?i)objects\.(?:filter|get)\s*\([^)]*\bid\s*=",
+               "ORM lookup filtered by id only", "medium", "CWE-639",
+               "Filtering by id alone returns the object to whoever asks; without an owner filter in the same query, enumeration of ids is full cross-account access.",
+               "Chain the owner scope: objects.filter(id=..., owner=current_user) (and let the ORM enforce it everywhere)."),
+        ]
+    },
 }
 
 # ------------------------------------------------------------- file-level
@@ -1473,6 +1521,8 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)oauth|oidc|openid|pkce|authorization code|redirect_uri|implicit flow", "oauth-oidc"),
     (r"(?i)postmessage|window\.message|cross-origin messaging|targetorigin", "postmessage"),
     (r"(?i)localstorage|sessionstorage|indexeddb|token storage|web storage", "token-storage"),
+    (r"(?i)\bload\b|\bpressure\b|scalab\w*|resilien\w*|backoff|thread pool|connection pool|graceful shutdown|health endpoint|throughput|saturation|capacity plan", "load-resilience"),
+    (r"(?i)idor|bola|object-level|ownership check|owner scoping|cross-account access|row-level author", "idor-ownership"),
 ]
 
 _ALL_KEYS = list(CATEGORIES.keys())

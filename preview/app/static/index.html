@@ -379,6 +379,22 @@
             </form>
             <div id="sb-detail" style="margin-top:var(--sp-3)"></div>
           </div>
+          <div class="card" id="tc-card">
+            <div class="card-head"><h3>Target app sign-in</h3><span class="side-note">authenticated-surface scans</span></div>
+            <p class="card-sub" style="margin-bottom:var(--sp-3)">Save a test sign-in for <b>your own app</b> so scans analyse what signed-in users can reach — object-level access (IDOR), role boundaries and session handling behind the login. The secret is stored server-side for your account only, is never sent back to this browser or into reports, and is deleted with your account. Only save credentials for apps you own or are authorised to assess.</p>
+            <form id="tc-form" style="display:flex; flex-direction:column; gap:var(--sp-3)">
+              <div class="form-row">
+                <label class="field"><span>Sign-in username / email</span><input id="tc-user" autocomplete="off" spellcheck="false" placeholder="tester@yourapp.example" /></label>
+                <label class="field"><span>Password</span><input id="tc-pass" type="password" autocomplete="new-password" placeholder="Stored server-side only" /></label>
+              </div>
+              <label class="field"><span>Label (optional)</span><input id="tc-label" autocomplete="off" spellcheck="false" placeholder="Staging test account" maxlength="120" /></label>
+              <div class="form-actions">
+                <button class="btn btn-primary" type="submit" id="tc-save">Save sign-in</button>
+                <button class="btn btn-danger" type="button" id="tc-remove">Remove saved sign-in</button>
+              </div>
+              <p class="form-note" id="tc-status">Checking…</p>
+            </form>
+          </div>
           <div class="grid grid-2">
             <div class="card">
               <div class="card-head"><h3>API tokens</h3><span class="side-note">CI &amp; automation</span></div>

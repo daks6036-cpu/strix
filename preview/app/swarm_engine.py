@@ -1804,11 +1804,92 @@ WAVE7_SUBAGENTS = [
     {"name": "Persistmere", "focus": "check token lifetimes for web-storage credentials"},
 ]
 
+# Wave 8 specialists: pressure/load behaviour, object-level authorization,
+# enterprise-scale monorepos, static pressure testing, and the surface
+# behind the sign-in wall. Tools are real checks these agents run.
+WAVE8_AGENTS = [
+    {"name": "Pressurevale", "lens": "Load and pressure behaviour: thread pools, connection pools, queue bounds and timeout discipline when many people use the app at once.", "tools": ["vuln_lenses:load-resilience", "pool-and-queue bound scan"]},
+    {"name": "Capacitorford", "lens": "Scalability under load: unbounded queues, cached thread pools and missing backpressure that break apps at peak traffic.", "tools": ["vuln_lenses:load-resilience", "backpressure scan"]},
+    {"name": "Backoffbridge", "lens": "Resilience patterns: retry backoff and jitter, timeouts, graceful shutdown and health endpoints when dependencies fail.", "tools": ["vuln_lenses:load-resilience", "retry behaviour scan"]},
+    {"name": "Poolhaven", "lens": "Connection and thread pooling: per-request connections, unbounded executors and pool sizing for throughput.", "tools": ["vuln_lenses:load-resilience", "pooling audit"]},
+    {"name": "Saturationmere", "lens": "Pressure failure hunting: slow-loris server timeouts, retry storms and saturation points in request handling.", "tools": ["vuln_lenses:load-resilience", "saturation-point scan"]},
+    {"name": "Elasticford", "lens": "Elasticity review: health endpoints, robust readiness probes and behaviour when instances scale in and out under load.", "tools": ["vuln_lenses:load-resilience", "health-endpoint scan"]},
+    {"name": "Headroomwell", "lens": "Capacity headroom: timeouts on every outbound call, bounded queues and saturation behaviour at peak throughput.", "tools": ["vuln_lenses:load-resilience", "headroom audit"]},
+    {"name": "Spikehaven", "lens": "Traffic spike survival: what breaks first when usage multiplies - pools, queues, timeouts, shutdown under load.", "tools": ["vuln_lenses:load-resilience", "spike failure scan"]},
+    {"name": "Ownerbridge", "lens": "Object-level authorization: IDOR and BOLA hunting - ownership checks on every id-addressed object.", "tools": ["vuln_lenses:idor-ownership", "owner-scope audit"]},
+    {"name": "Scopedquery", "lens": "Owner-scoped queries: tenant and account predicates on findById-style lookups behind the sign-in wall. Object-level authorization (IDOR) is the bug class.", "tools": ["vuln_lenses:idor-ownership", "query scoping audit"]},
+    {"name": "Boundaryford", "lens": "Cross-account boundaries: object-level authorization, tenant isolation and row-level ownership checks.", "tools": ["vuln_lenses:idor-ownership", "cross-account scan"]},
+    {"name": "Tenantholm", "lens": "Multi-tenant object access: ids from one tenant reaching another tenant's rows (BOLA) in authenticated code.", "tools": ["vuln_lenses:idor-ownership", "tenant predicate scan"]},
+    {"name": "Enumwatch", "lens": "ID enumeration and object-level authorization: sequential ids, ownership predicate gaps and cross-user data reads.", "tools": ["vuln_lenses:idor-ownership", "enumeration scan"]},
+    {"name": "Gatekeeperford", "lens": "Ownership gate review: authorization predicates inside queries, not just route middleware, for object-level access.", "tools": ["vuln_lenses:idor-ownership", "predicate audit"]},
+    {"name": "Monolithmere", "lens": "Enterprise monorepo security at scale: polyglot trees, generated code and third-party bundles across thousands of files, with supply chain and cloud configuration risk throughout.", "tools": ["vuln_lenses:cloud-config", "scope triage: generated/minified skip"]},
+    {"name": "Polyglotford", "lens": "Polyglot codebase review: Java, Go, Rust, Python and TypeScript services in one giant enterprise repository, supply chain risk across every language ecosystem.", "tools": ["vuln_lenses:supply-chain", "polyglot inventory"]},
+    {"name": "Bundlewatch", "lens": "Build artefacts and bundles: minified assets, generated clients and vendor trees that must not be trusted as source; cloud-config and supply-chain consequences of shipped artefacts.", "tools": ["vuln_lenses:supply-chain", "artefact-vs-source triage"]},
+    {"name": "Graphscale", "lens": "Dependency graphs at enterprise scale: internal packages, version drift and transitive supply-chain risk.", "tools": ["vuln_lenses:supply-chain", "dependency graph scan"]},
+    {"name": "Legacyholm", "lens": "Legacy service archaeology: aging frameworks, forgotten admin surfaces and debug routes in old enterprise code.", "tools": ["vuln_lenses:errors-debug", "legacy surface scan"]},
+    {"name": "Platformwide", "lens": "Platform-wide misconfiguration: shared configs, service meshes and Kubernetes manifests across many services.", "tools": ["vuln_lenses:cloud-config", "fleet config scan"]},
+    {"name": "Fleetford", "lens": "Fleet-wide secret hygiene: credential patterns repeated across hundreds of services and repositories.", "tools": ["vuln_lenses:secrets", "fleet secret sweep"]},
+    {"name": "Transitivevale", "lens": "Transitive dependency risk: what your dependencies pull in, audited at monorepo scale.", "tools": ["vuln_lenses:supply-chain", "transitive risk scan"]},
+    {"name": "Veteranholm", "lens": "Veteran-code review: authentication, session and crypto wiring in long-lived enterprise systems.", "tools": ["vuln_lenses:auth-session", "legacy auth audit"]},
+    {"name": "Submoduleford", "lens": "Submodules and vendored code: third-party trees copied in, their licences, pins and hidden supply chain risk.", "tools": ["vuln_lenses:supply-chain", "vendored-tree triage"]},
+    {"name": "Stresslane", "lens": "Stress-path review: what breaks first under sustained load - pools, queues, timeouts and retry behaviour.", "tools": ["vuln_lenses:load-resilience", "test_review pressure signals"]},
+    {"name": "Soaklane", "lens": "Soak behaviour under pressure: slow leaks, unbounded buffers and queues that fill during long-running load.", "tools": ["vuln_lenses:load-resilience", "soak-risk scan"]},
+    {"name": "Burstwatch", "lens": "Burst traffic behaviour: rate limits, backpressure and load shedding when usage spikes suddenly.", "tools": ["vuln_lenses:rate-limit", "burst behaviour scan"]},
+    {"name": "Pressbridge", "lens": "Pressure testing by static analysis: timeouts, pooling, backoff and health endpoints under concurrency and load.", "tools": ["vuln_lenses:load-resilience", "test_review pressure signals"]},
+    {"name": "Concurrencyford", "lens": "Concurrency pressure: race-prone shared state, unbounded parallelism and thread starvation under load.", "tools": ["vuln_lenses:load-resilience", "concurrency scan"]},
+    {"name": "Breakpointford", "lens": "Breaking-point analysis: the first resource exhausted under load and how the app fails when it gets there.", "tools": ["vuln_lenses:load-resilience", "exhaustion-point scan"]},
+    {"name": "Postauth", "lens": "Behind-sign-in analysis: what authenticated users can reach - object access, role boundaries, admin actions. Core risk: object-level authorization (IDOR) on authenticated reads.", "tools": ["vuln_lenses:idor-ownership", "deep_review auth-surface checks"]},
+    {"name": "Sessiondeep", "lens": "Session depth behind login: fixation, privilege retention after password change, and token lifetime in authenticated apps.", "tools": ["vuln_lenses:auth-session", "session lifecycle audit"]},
+    {"name": "Roleboundary", "lens": "Role boundaries past the login wall: function-level authorization on authenticated endpoints.", "tools": ["vuln_lenses:privilege", "function-level authz scan"]},
+    {"name": "Deepwaterford", "lens": "Deep authenticated review: stored data flows from signed-in users into dangerous sinks.", "tools": ["deep_review taint trace", "vuln_lenses:idor-ownership"]},
+    {"name": "Vaultdoor", "lens": "Sign-in wall review: everything reachable after authentication - exports, admin tools, object ids, all under object-level authorization (IDOR) review.", "tools": ["vuln_lenses:idor-ownership", "post-login surface scan"]},
+    {"name": "Privcheckpoint", "lens": "Privilege checkpoints after login: per-object authorization (object-level authorization) on authenticated routes and batch endpoints.", "tools": ["vuln_lenses:privilege", "checkpoint audit"]},
+]
+
+WAVE8_SUBAGENTS = [
+    {"name": "Poolwatch", "focus": "check thread pools bounded before production traffic arrives"},
+    {"name": "Queueward", "focus": "check connection pools sized once and reused at startup"},
+    {"name": "Timeoutmere", "focus": "check queues bounded with a stated backpressure policy"},
+    {"name": "Backoffholm", "focus": "check every outbound call carries connect and read timeouts"},
+    {"name": "Drainlane", "focus": "check retries use exponential backoff with jitter and caps"},
+    {"name": "Healthford", "focus": "check server timeouts set against slow-drip clients"},
+    {"name": "Presswillow", "focus": "check SIGTERM drains in-flight requests during deploys"},
+    {"name": "Probepoint", "focus": "check health and readiness endpoints exist for orchestrators"},
+    {"name": "Ownerwatch", "focus": "check object lookups scoped to the calling owner"},
+    {"name": "Tenantford", "focus": "check tenant predicates on every id-addressed query"},
+    {"name": "Scopewell", "focus": "check sequential ids cannot enumerate other users' objects"},
+    {"name": "Enumfield", "focus": "check batch endpoints authorize each object id separately"},
+    {"name": "Exportgate", "focus": "check export endpoints scope rows to the requesting account"},
+    {"name": "Admingate", "focus": "check admin object access separated from ordinary user ids"},
+    {"name": "Triagedesk", "focus": "check generated and vendored trees excluded from the trust scope"},
+    {"name": "Graphwell", "focus": "check internal packages pinned and audited like external ones"},
+    {"name": "Polyfield", "focus": "check polyglot entry points inventoried before scanning begins"},
+    {"name": "Fleetwatch", "focus": "check monorepo-wide secret patterns swept in one pass"},
+    {"name": "Legacywatch", "focus": "check legacy frameworks' default debug surfaces are off"},
+    {"name": "Meshwatch", "focus": "check shared platform configs for fleet-wide exposure"},
+    {"name": "Transwatch", "focus": "check transitive dependencies of internal libraries"},
+    {"name": "Pinwatch", "focus": "check submodules pinned to reviewed commits"},
+    {"name": "Artefactly", "focus": "check build artefacts not mistaken for reviewable source"},
+    {"name": "Ingresswatch", "focus": "check service-mesh and ingress configs at fleet scale"},
+    {"name": "Stresswatch", "focus": "check what exhausts first under sustained concurrency"},
+    {"name": "Soakwatch", "focus": "check unbounded buffers during long-running sessions"},
+    {"name": "Burstlane", "focus": "check sudden traffic bursts shed load gracefully"},
+    {"name": "Presswatch", "focus": "check shared mutable state under parallel requests"},
+    {"name": "Jammerford", "focus": "check failure mode when the connection pool is exhausted"},
+    {"name": "Cascadia", "focus": "check timeouts cascade correctly between services under load"},
+    {"name": "Postgate", "focus": "check authenticated endpoints enforce per-object ownership"},
+    {"name": "Rolecheck", "focus": "check role checks inside handlers, not only at login"},
+    {"name": "Sessionwatch", "focus": "check password change revokes other live sessions"},
+    {"name": "Downgrader", "focus": "check privilege retained after role downgrade or logout"},
+    {"name": "Adminpath", "focus": "check admin actions reachable by ordinary signed-in users"},
+    {"name": "Exportscope", "focus": "check sensitive exports scoped to the requesting account"},
+]
+
 # Combine all waves. The roster count is the real number shown in the UI.
-SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS
+SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS + WAVE8_SUBAGENTS
 
 AGENT_ROSTER: list[dict] = []
-for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS):
+for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS):
     _item = dict(_role)
     _item["subagents"] = [
         SUBAGENTS[(_i * 2) % len(SUBAGENTS)],

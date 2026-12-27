@@ -1516,6 +1516,54 @@ RULES = [
      {'.htm', '.html'},
      "Without autocomplete=\"current-password\" (or new-password on signup), browsers and password managers guess — autofilling credentials into the wrong form or storing them under the wrong origin.",
      "Set autocomplete=\"current-password\" on login forms and \"new-password\" on signup/change-password forms."),
+    ("phpinfo-exposed", "phpinfo() shipped in production code", "high", "CWE-200",
+     re.compile('\\bphpinfo\\s*\\('), {".php"},
+     "phpinfo() dumps the full PHP configuration: paths, loaded modules, environment variables and server variables. It is a recon goldmine and proves nothing about your app that an attacker needs to know.",
+     "Remove the call. If diagnostics are truly needed, gate them behind authentication and an environment check that can never be true in production."),
+    ("spring-actuator-exposure-all", "Spring Actuator exposes every endpoint", "high", "CWE-200",
+     re.compile('(?i)exposure\\.include\\s*=\\s*[^\\n]*(\\*|\\ball\\b)'), {".properties", ".yml", ".yaml", ".conf"},
+     "Exposing all Actuator endpoints publishes heap dumps, environment values, configprops and thread dumps to anyone who can reach the port — credentials in env values included.",
+     "Expose only the endpoints operations needs (health, info, prometheus), and protect them with authentication and network restrictions."),
+    ("directory-listing-enabled", "Directory listing enabled on a web root", "medium", "CWE-200",
+     re.compile('(?i)Options\\s+[^\\n]*\\+\\s*Indexes|Options\\s+Indexes\\b|autoindex\\s*[:=]\\s*(on|true)|\\blist_directory\\s*[:=]\\s*(true|on)|directory_listing\\s*[:=]\\s*(true|on)'),
+     {".conf", ".yml", ".yaml", ".py", ".js", ".ts", ".properties"},
+     "A live directory listing hands attackers a map of your files, backups and hidden paths for free. It is almost never intended in production.",
+     "Disable indexes/autoindex and serve a 404 for directory requests; keep listings behind authentication on internal diagnostics hosts only."),
+    ("js-session-cookie-no-samesite", "Session cookie set from JavaScript without SameSite", "low", "CWE-614",
+     re.compile('document\\.cookie\\s*=\\s*(?![^\\n]*[Ss]ame[Ss]ite)[^\\n]*(?:session|token|jwt|auth)'),
+     {".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte"},
+     "A JS-set session cookie carries no SameSite attribute on this line, so browsers may attach it to cross-site requests, and it cannot be HttpOnly — any XSS reads it.",
+     "Set session cookies server-side with HttpOnly, Secure and SameSite=Lax or Strict."),
+    ("php-move-uploaded-file", "Uploaded file stored via move_uploaded_file", "medium", "CWE-434",
+     re.compile('move_uploaded_file\\s*\\('), {".php"},
+     "move_uploaded_file stores whatever the client sent under a server-chosen name. Without explicit size, MIME and extension validation first, uploads become stored payloads or disk-fill attacks.",
+     "Validate size, extension allowlist and MIME (fgetinfo) before moving, store outside the web root with a random name, and serve downloads through a controller."),
+    ("go-http-server-no-timeouts", "Go ListenAndServe with no server timeouts (Slowloris)", "medium", "CWE-400",
+     re.compile('http\\.ListenAndServe(?:TLS)?\\s*\\('), {".go"},
+     "http.ListenAndServe uses a bare Server with no ReadHeaderTimeout/ReadTimeout/WriteTimeout: slow-loris clients can hold connections open indefinitely and exhaust the server.",
+     "Use an &http.Server{ Addr: ..., ReadHeaderTimeout: ..., ReadTimeout: ..., WriteTimeout: ..., IdleTimeout: ... } and call ListenAndServe on it."),
+    ("java-unbounded-thread-pool", "Java cached thread pool grows without bound", "medium", "CWE-400",
+     re.compile('Executors\\.newCachedThreadPool\\s*\\('), {".java", ".kt"},
+     "newCachedThreadPool creates threads as demand arrives and never caps them: a traffic spike - accidental or hostile - turns request load into thread/memory exhaustion.",
+     "Use newFixedThreadPool(n) (or a ThreadPoolExecutor) with a bounded queue and a sensible maximum pool size."),
+    ("python-unbounded-queue", "Python queue with no maxsize bound", "low", "CWE-400",
+     re.compile('\\b(?:Queue|PriorityQueue|LifoQueue)\\s*\\(\\s*\\)'), {".py"},
+     "An unbounded in-memory queue grows until the process runs out of memory whenever producers outrun consumers, even slightly, for long enough.",
+     "Pass maxsize= and apply backpressure (blocking put with timeout, or drop/coalesce policy) when the queue is full."),
+    ("graphql-batched-queries-allowed", "GraphQL batched queries enabled", "medium", "CWE-770",
+     re.compile('(?i)allowBatchedHttpRequests\\s*:\\s*true|batchedQueries\\s*[:=]\\s*true|enableBatching\\s*[:=]\\s*true'),
+     {".js", ".ts", ".jsx", ".tsx", ".py"},
+     "Batching lets one HTTP request carry hundreds of operations, multiplying the cost of every abuse pattern (credential stuffing, scraping, expensive queries) per request.",
+     "Disable batched queries unless a client truly needs them; if enabled, cap batch size and apply per-operation rate limits."),
+    ("node-http-server-no-timeout", "Node HTTP server with no request timeouts configured", "medium", "CWE-400",
+     re.compile('http\\.createServer\\s*\\([^)]*\\)(?![\\s\\S]*\\b(?:requestTimeout|headersTimeout|keepAliveTimeout|server\\.timeout)\\b)'),
+     {".js", ".ts", ".mjs", ".cjs"},
+     "No requestTimeout/headersTimeout/keepAliveTimeout appears near this server: slow-drip clients can pin connections and workers indefinitely (Slowloris).",
+     "Set server.requestTimeout, server.headersTimeout and server.keepAliveTimeout to values your slowest legitimate client can meet."),
+    ("express-trust-proxy-all", "Express trusts all proxies (trust proxy = true)", "medium", "CWE-348",
+     re.compile('\\.set\\s*\\(\\s*[\'\\"]trust proxy[\'\\"]\\s*,\\s*true\\s*\\)'), {".js", ".ts", ".mjs", ".cjs"},
+     "trust proxy true makes Express believe X-Forwarded-For from anyone, so rate limits, IP allowlists and audit logs key off attacker-controlled addresses.",
+     "Set trust proxy to the exact hop count or your proxy addresses, never blanket true when the app is reachable directly."),
 ]
 
 
@@ -1551,13 +1599,50 @@ def _dangerous_filename(rel_posix: str) -> bool:
     return False
 
 
+def _scope_priority(rel_posix: str, suffix: str) -> int:
+    """Enterprise triage order: when a giant tree exceeds the file cap, the
+    files most likely to hide auth, entry-point and API-surface risk are
+    examined first and the cap falls on tests/docs/data at the tail."""
+    low = rel_posix.lower()
+    name = low.rsplit("/", 1)[-1]
+    stem = name.rsplit(".", 1)[0]
+    if (stem in ("main", "app", "server", "index", "run", "wsgi", "asgi")
+            or "auth" in name or "login" in name or "session" in name or "token" in name
+            or "/api/" in low or "routes" in name or "handler" in name
+            or "controller" in name or "middleware" in low):
+        return 0
+    if any(part in low for part in ("test", "spec", "__tests__", "fixtures", "examples")):
+        return 2
+    if suffix in (".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".lock", ".xml"):
+        return 3
+    return 1
+
+
+def _looks_minified(path: Path, size: int) -> bool:
+    """Bundled/minified assets are skipped: they are build output, not source
+    a reviewer (or an attacker target worth reporting) would act on."""
+    if size < 65536 or path.suffix.lower() not in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".json"):
+        return False
+    try:
+        with path.open("rb") as fh:
+            sample = fh.read(16384)
+    except OSError:
+        return False
+    if not sample:
+        return False
+    return sample.count(b"\n") < max(4, len(sample) // 200)
+
+
+LAST_SCOPE_STATS: dict = {}
+
+
 def source_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
-    files: list[Path] = []
+    candidates: list[tuple[int, str, Path]] = []
+    skipped_generated = 0
+    skipped_minified = 0
     for path in sorted(root.rglob("*")):
-        if len(files) >= MAX_FILES:
-            break
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -1568,6 +1653,7 @@ def source_files(root: Path) -> list[Path]:
             continue
         lname = path.name.lower()
         if lname in GENERATED_FILES or lname.endswith(GENERATED_SUFFIX):
+            skipped_generated += 1
             continue
         if path.suffix.lower() not in TEXT_EXT and path.name not in {
             "Dockerfile", "Makefile", ".env", "Procfile",
@@ -1580,8 +1666,23 @@ def source_files(root: Path) -> list[Path]:
         if size > MAX_FILE_BYTES:
             log(f"  skipped {path.name}: {size // 1024} KB is above the {MAX_FILE_BYTES // 1024} KB limit")
             continue
-        files.append(path)
-    return files
+        if _looks_minified(path, size):
+            skipped_minified += 1
+            continue
+        rel = "/".join(rel_parts)
+        candidates.append((_scope_priority(rel, path.suffix.lower()), rel, path))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    picked = candidates[:MAX_FILES]
+    LAST_SCOPE_STATS.clear()
+    LAST_SCOPE_STATS.update({
+        "candidates": len(candidates),
+        "examined": len(picked),
+        "capped": len(candidates) > MAX_FILES,
+        "skipped_generated": skipped_generated,
+        "skipped_minified": skipped_minified,
+    })
+    return [path for _prio, _rel, path in picked]
+
 
 
 # One scan reads every file several times (rules, lenses, legal, slop, test

@@ -3529,6 +3529,37 @@ class Handler(BaseHTTPRequestHandler):
         payload["mcp"] = [c for c in payload["connectors"] if c.get("kind") in {"mcp", "http"}]
         return payload
 
+    def _target_creds_save(self) -> None:
+        body = self._body()
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._rate_user(10, 60, "target-creds"):
+            self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many sign-in changes. Wait a minute."})
+            return
+        if not self._step_up():
+            return
+        username = str(body.get("username") or "").strip()[:200]
+        secret = str(body.get("secret") or "")[:500]
+        label = str(body.get("label") or "").strip()[:120]
+        if not username or not secret:
+            self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Both the sign-in username/email and its password are required."})
+            return
+        store.save_target_creds(uid, username, secret, label)
+        store.activity_add(uid, "", "target-creds", "Saved a target-app sign-in for authenticated-surface scans.")
+        self._json(HTTPStatus.OK, {"ok": True, **store.target_creds_status(uid)})
+
+    def _target_creds_delete(self) -> None:
+        uid = self._uid()
+        if not uid:
+            self._json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Open the app first."})
+            return
+        if not self._step_up():
+            return
+        store.delete_target_creds(uid)
+        self._json(HTTPStatus.OK, {"ok": True, "configured": False})
+
     def _connector_add(self) -> None:
         body = self._body()
         uid = self._uid()
@@ -3816,6 +3847,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/connectors":
                 self._json(HTTPStatus.OK, self._connectors_payload())
+                return
+            if path == "/api/target-creds":
+                uid = self._uid()
+                if not uid:
+                    self._json(HTTPStatus.OK, {"configured": False, "detail": "Open the app first."})
+                    return
+                _tc = store.target_creds_status(uid)
+                _tc["ok"] = True
+                self._json(HTTPStatus.OK, _tc)
                 return
             if path == "/api/backend/supabase":
                 uid = self._uid()
@@ -4141,6 +4181,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/connectors/run":
                 self._connector_run()
+                return
+            if path == "/api/target-creds":
+                self._target_creds_save()
+                return
+            if path == "/api/target-creds/delete":
+                self._target_creds_delete()
                 return
             if path == "/api/connectors/delete":
                 self._connector_delete()

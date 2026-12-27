@@ -369,6 +369,36 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                              "Flatten wrapper-only containers; style the element that carries content, not its grandparents.", lines=lines))
 
 
+        inline_styles = len(re.findall(r"\sstyle\s*=", text, re.I))
+        if inline_styles >= 8:
+            sigs.append(_sig("inline-style-flood", min(8, inline_styles - 4), rel,
+                             first_line(re.compile(r"\sstyle\s*=", re.I)), "low",
+                             f"{inline_styles} inline style= attributes in one file",
+                             "A flood of inline styles cannot be themed, reused or overridden — the signature of markup generated in one pass and never put into a stylesheet.",
+                             "Move shared styling into classes in your stylesheet; keep inline styles only for truly one-off dynamic values.", lines=lines))
+        tables = len(re.findall(r"<table\b", text, re.I))
+        if tables >= 1 and not re.search(r"<th\b", text, re.I) and len(re.findall(r"<td\b", text, re.I)) >= 4:
+            sigs.append(_sig("layout-tables", min(8, 2 * tables), rel,
+                             first_line(re.compile(r"<table\b", re.I)), "low",
+                             f"{tables} layout <table>(s) with no header cells",
+                             "Tables built for layout (no <th>) are announced as data grids to screen readers and collapse badly on small screens — a generated-markup tell.",
+                             "Use CSS grid/flex for layout; reserve real <table> for tabular data with proper headers.", lines=lines))
+        emoji_headings = sum(1 for m in re.finditer(r"<h[1-6]\b[^>]*>(.*?)</h[1-6]>", text, re.I | re.S) if _EMOJI.search(m.group(1)))
+        if emoji_headings >= 2:
+            sigs.append(_sig("emoji-in-headings", min(8, 3 * emoji_headings), rel,
+                             first_line(re.compile(r"<h[1-6]\b", re.I)), "low",
+                             f"{emoji_headings} headings decorated with emoji",
+                             "Emoji stuffed into headings is a hallmark of generated copy; it also reads unpredictably across screen readers and platforms.",
+                             "Keep headings text-only; use a proper icon with an accessible name where decoration is needed.", lines=lines))
+        generic_cta = len(re.findall(r"(?i)>\s*(click here|learn more|read more|more info|view more|see more)\s*<", text))
+        if generic_cta >= 3:
+            sigs.append(_sig("generic-cta-text", min(8, 2 * generic_cta), rel,
+                             first_line(re.compile(r"(?i)>\s*(click here|learn more|read more|more info|view more|see more)\s*<")), "low",
+                             f"{generic_cta} generic call-to-action labels ('click here', 'learn more'...)",
+                             "Generic CTA text tells screen-reader and keyboard users nothing about the destination — links out of context must stand alone.",
+                             "Name the destination or action: 'Read the pricing guide', 'Download the API reference'.", lines=lines))
+
+
     if suffix in _CSS:
         important = len(re.findall(r"!important", text))
         if important > 12:

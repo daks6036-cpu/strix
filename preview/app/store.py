@@ -256,6 +256,14 @@ CREATE TABLE IF NOT EXISTS user_2fa (
     created_at REAL NOT NULL,
     enabled_at REAL
 );
+
+CREATE TABLE IF NOT EXISTS target_creds (
+    owner_id TEXT PRIMARY KEY,
+    username TEXT NOT NULL DEFAULT '',
+    secret TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS security_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL,
@@ -888,6 +896,7 @@ def delete_account(user_id: str | None) -> None:
         db.execute("DELETE FROM user_settings WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM user_2fa WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM target_creds WHERE owner_id = ?", (user_id,))
         db.execute("DELETE FROM security_alerts WHERE user_id = ?", (user_id,))
         db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
@@ -1351,3 +1360,46 @@ def token_revoke(user_id: str, tid: str) -> bool:
             "UPDATE api_tokens SET revoked = 1 WHERE id = ? AND user_id = ?", (tid, user_id)
         ).rowcount
     return bool(changed)
+
+
+# ------------------------------------------------------- target-app sign-in
+# Credentials an account owner saves for THEIR OWN app so scans can analyse
+# the authenticated surface (object-level access behind the sign-in wall).
+# Stored only server-side for that account; the secret is never returned to
+# the browser after saving and never appears in reports.
+
+
+def save_target_creds(owner_id: str, username: str, secret: str, label: str = "") -> None:
+    with _LOCK, conn() as db:
+        db.execute(
+            "INSERT INTO target_creds (owner_id, username, secret, label, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(owner_id) DO UPDATE SET username = excluded.username,"
+            " secret = excluded.secret, label = excluded.label,"
+            " updated_at = excluded.updated_at",
+            (owner_id, username, secret, label, time.time()))
+
+
+def target_creds_status(owner_id: str) -> dict:
+    """Public status only - never the secret itself."""
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT username, label, updated_at FROM target_creds WHERE owner_id = ?",
+            (owner_id,)).fetchone()
+    if not row:
+        return {"configured": False}
+    return {"configured": True, "username": row["username"], "label": row["label"],
+            "updated_at": row["updated_at"]}
+
+
+def target_creds_present(owner_id: str) -> bool:
+    with _LOCK, conn() as db:
+        row = db.execute(
+            "SELECT 1 FROM target_creds WHERE owner_id = ? LIMIT 1",
+            (owner_id,)).fetchone()
+    return row is not None
+
+
+def delete_target_creds(owner_id: str) -> None:
+    with _LOCK, conn() as db:
+        db.execute("DELETE FROM target_creds WHERE owner_id = ?", (owner_id,))

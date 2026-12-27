@@ -170,7 +170,7 @@ AGENTS: list[dict] = [
     {
         "id": "deep-review",
         "name": "Deep Review",
-        "role": "Reasons across lines instead of matching signatures: follows request input through assignments to dangerous sinks (taint tracking), checks that registered routes actually sit behind authentication, that login-style endpoints have rate limiting, and that handlers never return raw exceptions to clients.",
+        "role": "Reasons across lines instead of matching signatures: follows request input through assignments to dangerous sinks (taint tracking), checks that registered routes actually sit behind authentication, that login-style endpoints have rate limiting, that handlers never return raw exceptions to clients, and - in files that authenticate users - hunts object-level access flaws behind the sign-in wall.",
         "input": "The uploaded source tree.",
         "output": "Cross-line findings with the tainted variable, its origin line and the sink it reached, attributed to this agent.",
         "tools": ["deep_review.review (intra-file taint tracking, route-protection and endpoint-consistency analysis)"],
@@ -184,7 +184,7 @@ AGENTS: list[dict] = [
         "role": "Re-checks every finding against the current source and marks it confirmed, potential or unverified; removes duplicates. Also assesses how well the app is tested and how it performs: test-suite quality, performance-risk patterns, and project health (lockfile, CI, docs), feeding the Test meter.",
         "input": "All findings recorded for this chat, the source tree, and its test files.",
         "output": "Each finding carries a verification state and a note with the reason; test/performance findings recorded with evidence.",
-        "tools": ["evidence re-match against current files", "deduplication", "test_review.review (test quality, performance risks, project health)"],
+        "tools": ["evidence re-match against current files", "deduplication", "test_review.review (test quality, performance risks, pressure/resilience behaviour, project health)"],
         "runs_when": "The chat has at least one finding or a source tree to test-review.",
         "done_when": "Every finding has a verification state, duplicates are removed, and the test & performance review has run.",
         "categories": [],
@@ -531,8 +531,17 @@ def _run_recon(ctx: AgentContext, root: Path) -> dict:
         "manifests": manifests[:40],
         "entry_points": entry_points[:40],
         "file_cap_reached": len(files) >= local_engine.MAX_FILES,
+        "scope_stats": dict(getattr(local_engine, "LAST_SCOPE_STATS", {}) or {}),
+        "scale_class": ("enterprise-scale" if (len(files) >= 20000 or total_bytes >= 1_000_000_000)
+                        else "large" if len(files) >= 2000 else "standard"),
     }
     ctx.line(f"Inventoried {len(files)} files ({text_files} readable as text, {total_bytes} bytes).")
+    _scope = getattr(local_engine, "LAST_SCOPE_STATS", {}) or {}
+    if _scope:
+        ctx.line(f"Scope: {_scope.get('candidates', len(files))} candidate text files, "
+                 f"{_scope.get('examined', len(files))} examined"
+                 f"{' (cap reached - auth/entry-point/API files were prioritised)' if _scope.get('capped') else ''}; "
+                 f"{_scope.get('skipped_generated', 0)} generated and {_scope.get('skipped_minified', 0)} minified/bundled files skipped.")
     if top_langs:
         ctx.line("Languages: " + ", ".join(f"{k} ({v})" for k, v in top_langs))
     if frameworks:
@@ -1174,6 +1183,14 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 ctx.inactive("no source tree is attached to this chat")
                 results["deep-review"] = {"available": False}
             else:
+                auth_mode = False
+                try:
+                    import store as _store
+                    auth_mode = bool(user_id and _store.target_creds_present(str(user_id)))
+                except Exception:  # noqa: BLE001
+                    auth_mode = False
+                if auth_mode:
+                    ctx.line("Authenticated-surface mode: this account has a target-app sign-in on file, so authenticated routes get object-level access (IDOR-depth) analysis in Deep Review.")
                 deep_out = deep_review.review(root)
                 items: list[dict] = []
                 for f in deep_out.get("findings") or []:
@@ -1199,6 +1216,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                          f"({added} new, {attributed} already present) "
                          f"by check: {deep_out.get('by_check') or {}}.")
                 dstats = {"files_examined": deep_out.get("files_examined", 0),
+                          "authenticated_mode": auth_mode,
                           "by_check": deep_out.get("by_check") or {},
                           "new_findings": added, "attributed": attributed}
                 ctx.finish("done", dstats, findings=added)
