@@ -1335,3 +1335,76 @@ body {
   .laptop { max-width: 380px; }
   .lap-screen .term-body { font-size: 9.5px; }
 }
+
+/* ------------------------------------------- wave 10b: photo fan rebuild
+   Laptop seen front-and-above (deck + trackpad visible); inside the
+   screen, nine tall vivid cards fan right in an arc from a pivot, each
+   rotated a step further and lifted on translateZ — the composition of
+   the reference photo, with our own content. --fan opens the fan on
+   scroll (rest 0.8, like the photo; 1.0 fully spread). */
+.hero { --fan: 0.8; }
+.device-stage { padding: 30px 4px 0; perspective: 1200px; }
+.laptop { max-width: 604px; transform: rotateX(8deg) rotateY(-5deg); }
+.lap-screen { padding: 9px; border-radius: 15px; }
+.screen-ui { position: relative; overflow: hidden; border-radius: 8px; aspect-ratio: 16 / 10.2;
+  background:
+    radial-gradient(120% 90% at 88% 8%, rgba(var(--accent-rgb), 0.28), transparent 55%),
+    linear-gradient(150deg, #150b2b, #070b14 62%); }
+.screen-head { position: absolute; top: 10px; left: 14px; right: 14px; display: flex; align-items: center; gap: 6px;
+  font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.55); z-index: 3; }
+.screen-head i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
+.screen-head i:first-child { background: var(--bad); }
+.screen-head i:nth-child(2) { background: var(--ok); }
+.screen-copy { position: absolute; left: 18px; bottom: 16px; z-index: 3; color: #fff; max-width: 42%; }
+.screen-copy h3 { margin: 0 0 5px; font-size: 23px; line-height: 1.12; font-weight: 800; letter-spacing: -0.01em; }
+.screen-copy p { margin: 0 0 9px; font-size: 9.5px; line-height: 1.5; color: rgba(255, 255, 255, 0.62); }
+.screen-btn { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #fff; color: #141021;
+  font-size: 10px; font-weight: 700; }
+.fan { position: absolute; left: 35%; top: 63%; width: 0; height: 0; z-index: 2; }
+.fan-card { width: 108px; height: 198px; padding: 10px; border-radius: 12px; gap: 0;
+  background: var(--g); border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 18px 34px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transform-origin: 0% 100%;
+  transform: translateZ(var(--z, 0px)) rotateZ(calc(var(--fan, 0.8) * var(--a, 0deg))) translateX(calc(var(--fan, 0.8) * var(--x, 0px)));
+}
+.fan-card .fc-lab { font-size: 9px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255, 255, 255, 0.92); }
+.fan-card .fv { margin-top: auto; }
+.fan-card .fv-rows i { background: linear-gradient(90deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.3)); }
+.fan-card .fv-dots i { background: rgba(255, 255, 255, 0.85); }
+.fan-card .fv-dots i:nth-child(3n+1) { background: rgba(255, 255, 255, 0.55); }
+.fan-card .fv-dots i:nth-child(5) { background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.9); }
+.fan-card .fv-bars i { background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.35)); }
+.fc-light .fc-lab { color: rgba(15, 23, 42, 0.85); }
+.fc-light .fv-rows i { background: linear-gradient(90deg, rgba(15, 23, 42, 0.75), rgba(15, 23, 42, 0.2)); }
+.fc-light .fv-dots i { background: rgba(15, 23, 42, 0.7); }
+.fc-light .fv-dots i:nth-child(3n+1) { background: rgba(15, 23, 42, 0.45); }
+.fc-light .fv-dots i:nth-child(5) { background: #0f172a; box-shadow: none; }
+.fc-light .fv-bars i { background: linear-gradient(180deg, rgba(15, 23, 42, 0.85), rgba(15, 23, 42, 0.3)); }
+.fv-shield-w { background: linear-gradient(165deg, #fff, rgba(255, 255, 255, 0.45)); box-shadow: 0 0 14px rgba(255, 255, 255, 0.35); }
+.fv-ring-w { background: conic-gradient(#fff 0 84%, rgba(255, 255, 255, 0.25) 84%); }
+.fv-score-w { background: none; -webkit-background-clip: initial; background-clip: initial; color: #fff; }
+.lap-base { width: 108%; margin: 10px 0 0 -4%; height: 172px; border-radius: 6px 6px 18px 18px;
+  background: linear-gradient(180deg, #171e2e, #0a0e18 70%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transform: rotateX(60deg); transform-origin: 50% 0;
+  box-shadow: 0 30px 50px -20px rgba(0, 0, 0, 0.8); }
+.lap-keys { position: absolute; left: 5%; right: 5%; top: 9%; height: 50%; border-radius: 8px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.17) 0 25px, transparent 25px 31px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.17) 0 16px, transparent 16px 22px),
+    rgba(255, 255, 255, 0.05); }
+.lap-track { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); width: 36%; height: 30%;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px; background: rgba(255, 255, 255, 0.05); }
+.art-panel { display: none; }
+@media (max-width: 1080px) {
+  .device-stage { padding-top: 18px; }
+  .fan-card { width: 92px; height: 172px; }
+}
+@media (max-width: 640px) {
+  .fan-card { width: 74px; height: 142px; padding: 8px; border-radius: 9px; }
+  .fan { left: 34%; top: 58%; }
+  .screen-copy h3 { font-size: 15px; }
+  .screen-copy p { display: none; }
+  .lap-base { height: 120px; }
+  .laptop { max-width: 430px; }
+}

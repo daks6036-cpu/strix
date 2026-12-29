@@ -133,7 +133,7 @@ function check(name, ok, detail = "") {
   check("landing has both scrolling marquees (stack + personas)",
     (await lpage.locator(".marquee-track .mq-group").count()) === 4, "marquee missing");
   check("landing device scene has fanned cards and no canvas",
-    (await lpage.locator(".fan-card").count()) === 5 && (await lpage.locator(".laptop .lap-screen .terminal").count()) === 1 && (await lpage.locator("#hero-canvas").count()) === 0,
+    (await lpage.locator(".fan-card").count()) === 9 && (await lpage.locator(".laptop .lap-screen .screen-ui").count()) === 1 && (await lpage.locator("#hero-canvas").count()) === 0,
     "scene/canvas missing");
   const tiltBox = await lpage.locator(".device-tilt[data-tilt]").boundingBox();
   if (tiltBox) {

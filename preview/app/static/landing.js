@@ -187,7 +187,7 @@
 
   (function initTilt() {
     if (reducedMotion || !finePointer) return;
-    var live = null, raf = 0;
+    var live = null, raf = 0, lastX = 0, lastY = 0;
     function apply(el, x, y) {
       var r = el.getBoundingClientRect();
       var px = (x - r.left) / Math.max(1, r.width);
@@ -203,6 +203,7 @@
     }
     document.addEventListener("pointermove", function (ev) {
       if (ev.pointerType && ev.pointerType !== "mouse") return;
+      lastX = ev.clientX; lastY = ev.clientY;
       var el = ev.target && ev.target.closest ? ev.target.closest("[data-tilt]") : null;
       if (el !== live) {
         if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; }
@@ -213,26 +214,41 @@
       var x = ev.clientX, y = ev.clientY, target = live;
       raf = requestAnimationFrame(function () { raf = 0; apply(target, x, y); });
     }, { passive: true });
-    document.addEventListener("pointerleave", function () {
-      if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; live = null; }
+    function overLiveLayout() {
+      // True when the last pointer position is inside live's layout box
+      // (offset chain — unaffected by the tilt transform itself, which
+      // would otherwise rotate the element out from under the pointer
+      // and fire the very leave events that cancel the tilt).
+      var x = lastX + window.scrollX, y = lastY + window.scrollY;
+      var el = live, ox = 0, oy = 0;
+      while (el) { ox += el.offsetLeft; oy += el.offsetTop; el = el.offsetParent; }
+      return x >= ox && x <= ox + live.offsetWidth && y >= oy && y <= oy + live.offsetHeight;
+    }
+    document.addEventListener("pointerleave", function (ev) {
+      // Only clear when the pointer has genuinely left the tilted element:
+      // leave events for its children (or the synthetic chain a fast jump
+      // produces) must not cancel a tilt that is still under the pointer.
+      if (!live || ev.target !== live) return;
+      if (overLiveLayout()) return;
+      live.classList.remove("tilt-live"); live.style.transform = ""; live = null;
     }, true);
   })();
 
   /* ------------------------------------------------- fanned device cards:
-     --fan on .hero goes 0.45 -> 1 as the hero scrolls away, opening the
+     --fan on .hero goes 0.8 -> 1 as the hero scrolls away, opening the
      hand of readout cards behind the laptop screen; the stage parallaxes
      up. One static pose under reduced motion. */
   (function initFan() {
     var hero = document.querySelector(".hero");
     var par = document.querySelector(".device-par");
     if (!hero || !par) return;
-    if (reducedMotion) { hero.style.setProperty("--fan", "0.65"); return; }
+    if (reducedMotion) { hero.style.setProperty("--fan", "0.8"); return; }
     var ticking = false;
     function update() {
       ticking = false;
       var rect = hero.getBoundingClientRect();
       var p = Math.min(1, Math.max(0, -rect.top / Math.max(1, rect.height)));
-      hero.style.setProperty("--fan", (0.45 + 0.55 * p).toFixed(3));
+      hero.style.setProperty("--fan", (0.8 + 0.2 * p).toFixed(3));
       par.style.transform = "translateY(" + (p * 46).toFixed(1) + "px)";
     }
     function onScroll() {

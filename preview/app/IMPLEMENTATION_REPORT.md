@@ -1288,3 +1288,42 @@ terminal tilt, 13/48/334 — all still pass).
   temp tree.
 - Screenshots: `.shots/wave10-hero-rest.png`, `.shots/wave10-hero-fullfan.png`,
   `.shots/wave10-hero-tilt.png`, `.shots/wave10-mobile.png`.
+
+## Addendum 15 — wave 10b: hero rebuilt to the reference photo's device-and-cards composition
+
+The wave-10 hero (small dim cards floating above a sliver of a laptop)
+missed the reference: a laptop seen front-and-above with its full keyboard
+deck and trackpad, and inside the screen a fan of tall, vivid,
+phone-shaped cards bursting rightward in an arc.
+
+- **Laptop**: bezel screen plus a real deck (key grid + trackpad) at
+  `rotateX(60deg)`, whole device tilted `rotateX(8deg) rotateY(-5deg)` so
+  screen and deck read together like the photo.
+- **Cards**: nine portrait cards (108×198px), each a different saturated
+  gradient (violet, green, silver, cyan, amber, lime, rose, indigo,
+  slate) with a mini readout (bars, dot swarm, rows, shield, score ring)
+  and an honest label (342 rules, 905 swarm, 48 lenses, 13 agents,
+  critical, 70 legal, verified, 94 score, scan done). They hinge from a
+  pivot inside the screen (`transform-origin: 0% 100%`) and fan right:
+  angle −2° → 70°, arc distance 0 → 168px, `translateZ` layering so the
+  rightmost cards sit frontmost, exactly the photo's cascade. The screen
+  also carries the photo's left-side headline + pill button. `--fan`
+  rests at 0.8 (the photo's spread) and completes to 1.0 on scroll.
+- The findings art-panel is removed from the hero (the photo composition
+  is clean device + fan); the terminal leaves the screen.
+- **Tilt handler bug found by the rebuilt-hero test**: the capture-phase
+  `pointerleave` cleared any tilt on any child's leave event, and the
+  tilt transform itself rotated the device out from under a stationary
+  pointer — a fast flick killed the tilt until the next move. The handler
+  now only clears when the pointer has genuinely left the element's
+  layout box (offset-chain test, immune to the transform). Test unchanged.
+
+### Evidence (executed this run)
+- Screenshots: `.shots/wave10-hero-rest.png` (fan at rest, deck + keys +
+  trackpad visible), `.shots/wave10-hero-fullfan.png` (fan fully spread),
+  `.shots/wave10-mobile.png` (no overflow; copy 354px at 390px).
+- Tilt probe: single-jump pointer move now holds `matrix3d` + `tilt-live`
+  at 350ms and 1550ms (previously cleared by the synthetic leave chain).
+- Full suite: **271 executed, 271 passed, 0 failed**, browser section
+  included (9 fan cards, screen-ui present, device tilt), zero console
+  errors.
