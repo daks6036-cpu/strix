@@ -218,242 +218,34 @@
     }, true);
   })();
 
-  (function initParallax() {
-    var scene = document.getElementById("hero-scene");
-    if (!scene || reducedMotion) return;
+  /* ------------------------------------------------- fanned device cards:
+     --fan on .hero goes 0.45 -> 1 as the hero scrolls away, opening the
+     hand of readout cards behind the laptop screen; the stage parallaxes
+     up. One static pose under reduced motion. */
+  (function initFan() {
+    var hero = document.querySelector(".hero");
+    var par = document.querySelector(".device-par");
+    if (!hero || !par) return;
+    if (reducedMotion) { hero.style.setProperty("--fan", "0.65"); return; }
     var ticking = false;
+    function update() {
+      ticking = false;
+      var rect = hero.getBoundingClientRect();
+      var p = Math.min(1, Math.max(0, -rect.top / Math.max(1, rect.height)));
+      hero.style.setProperty("--fan", (0.45 + 0.55 * p).toFixed(3));
+      par.style.transform = "translateY(" + (p * 46).toFixed(1) + "px)";
+    }
     function onScroll() {
       if (ticking) return;
       ticking = true;
-      requestAnimationFrame(function () {
-        ticking = false;
-        var y = window.scrollY || 0;
-        if (y < 900) scene.style.transform = "translateY(" + (y * 0.22).toFixed(1) + "px)";
-      });
+      requestAnimationFrame(update);
     }
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    update();
   })();
 
-  /* ------------------------------------------------- WebGL hero aurora:
-     domain-warped fbm flow field in the theme's three accent colours,
-     pointer-reactive, paused off-screen. Falls back to the 2D sphere
-     below when WebGL is unavailable; one static frame under reduced
-     motion. Colours re-read on theme change. */
-  (function initWebGLHero() {
-    var canvas = document.getElementById("hero-canvas");
-    if (!canvas) return;
-    var gl = null;
-    try {
-      gl = canvas.getContext("webgl", { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
-    } catch (e) { gl = null; }
-    if (!gl) return;
-    var VERT = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }";
-    var FRAG = [
-      "precision highp float;",
-      "uniform vec2 uRes;",
-      "uniform float uTime;",
-      "uniform vec2 uPtr;",
-      "uniform vec3 uA;",
-      "uniform vec3 uB;",
-      "uniform vec3 uC;",
-      "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }",
-      "float noise(vec2 p){",
-      "  vec2 i = floor(p); vec2 f = fract(p);",
-      "  vec2 u = f * f * (3.0 - 2.0 * f);",
-      "  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),",
-      "             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);",
-      "}",
-      "float fbm(vec2 p){",
-      "  float v = 0.0; float a = 0.5;",
-      "  mat2 m = mat2(1.6, 1.2, -1.2, 1.6);",
-      "  for (int i = 0; i < 5; i++){ v += a * noise(p); p = m * p; a *= 0.5; }",
-      "  return v;",
-      "}",
-      "void main(){",
-      "  vec2 uv = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;",
-      "  float t = uTime * 0.045;",
-      "  vec2 p = uv * 1.35;",
-      "  vec2 warp = uPtr * 0.35;",
-      "  vec2 q = vec2(fbm(p + vec2(0.0, t * 1.7) + warp),",
-      "                fbm(p + vec2(5.2, 1.3) - vec2(t * 1.3, 0.0) - warp));",
-      "  vec2 r = vec2(fbm(p + 2.3 * q + vec2(1.7, 9.2) + vec2(t * 0.9, -t * 0.6) + warp * 0.6),",
-      "                fbm(p + 2.6 * q + vec2(8.3, 2.8) - vec2(t * 0.7, t * 0.5) - warp * 0.5));",
-      "  float f = fbm(p + 2.8 * r);",
-      "  vec3 col = mix(uA * 0.30, uB * 0.52, clamp(f * 1.55, 0.0, 1.0));",
-      "  col = mix(col, uC * 0.65, smoothstep(0.62, 0.98, f) * 0.38);",
-      "  col *= 0.42 + 0.5 * f;",
-      "  vec2 sp = (uv + uPtr * 0.15) * 46.0;",
-      "  float h = hash(floor(sp));",
-      "  float star = smoothstep(0.10, 0.0, length(fract(sp) - 0.5)) * step(0.94, h) * (0.55 + 0.45 * sin(uTime * 2.6 + h * 43.7));",
-      "  col += star * vec3(0.5, 0.55, 0.65);",
-      "  float mask = smoothstep(1.85, 0.25, length((uv - vec2(0.62, 0.5)) * vec2(0.85, 1.1)));",
-      "  float a = clamp(mask * 1.15, 0.0, 1.0) * 0.5;",
-      "  gl_FragColor = vec4(col, a);",
-      "}"
-    ].join("\n");
-    function sh(type, src) {
-      var s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { gl.deleteShader(s); return null; }
-      return s;
-    }
-    var vs = sh(gl.VERTEX_SHADER, VERT);
-    var fs = sh(gl.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) return;
-    var prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-    gl.useProgram(prog);
-    var buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    var loc = gl.getAttribLocation(prog, "p");
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    var U = {};
-    ["uRes", "uTime", "uPtr", "uA", "uB", "uC"].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
-    function rgbVar(name, fb) {
-      var v = "";
-      try { v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } catch (e) { v = ""; }
-      var m = v.match(/([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
-      if (m) return [parseFloat(m[1]) / 255, parseFloat(m[2]) / 255, parseFloat(m[3]) / 255];
-      if (/^#([0-9a-f]{6})$/i.test(v)) {
-        return [parseInt(v.substr(1, 2), 16) / 255, parseInt(v.substr(3, 2), 16) / 255, parseInt(v.substr(5, 2), 16) / 255];
-      }
-      return fb;
-    }
-    function readColours() {
-      gl.uniform3fv(U.uA, rgbVar("--accent-rgb", [0.13, 0.83, 0.93]));
-      gl.uniform3fv(U.uB, rgbVar("--accent-2-rgb", [0.65, 0.55, 0.98]));
-      gl.uniform3fv(U.uC, rgbVar("--warn-rgb", [0.98, 0.75, 0.14]));
-    }
-    var W = 0, H = 0, SCALE = 0.55;
-    var px = 0, py = 0, tx = 0, ty = 0, tNow = 8.0, running = false, visible = true;
-    function draw() {
-      if (!W || !H) return;
-      px += (tx - px) * 0.06;
-      py += (ty - py) * 0.06;
-      gl.uniform1f(U.uTime, tNow);
-      gl.uniform2f(U.uPtr, px, py);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
-    function resize() {
-      var r = canvas.parentElement.getBoundingClientRect();
-      var dpr = Math.min(2, window.devicePixelRatio || 1);
-      W = Math.max(2, Math.round(r.width * SCALE * dpr));
-      H = Math.max(2, Math.round(r.height * SCALE * dpr));
-      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-      gl.viewport(0, 0, W, H);
-      gl.uniform2f(U.uRes, W, H);
-      draw();
-    }
-    function frame(ts) {
-      if (!running) return;
-      tNow = ts * 0.001;
-      draw();
-      requestAnimationFrame(frame);
-    }
-    function start() { if (!running && visible && !reducedMotion) { running = true; requestAnimationFrame(frame); } }
-    function stop() { running = false; }
-    window.__heroGL = true;
-    readColours();
-    resize();
-    if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas.parentElement);
-    window.addEventListener("resize", resize);
-    if (window.IntersectionObserver) {
-      new IntersectionObserver(function (entries) {
-        visible = entries[0].isIntersecting;
-        if (visible) { start(); draw(); } else { stop(); }
-      }, { threshold: 0.02 }).observe(canvas);
-    }
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) { stop(); } else { start(); }
-    });
-    new MutationObserver(function () { readColours(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    var hero = document.querySelector(".hero");
-    if (hero) {
-      hero.addEventListener("pointermove", function (e) {
-        var r = hero.getBoundingClientRect();
-        tx = ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 2;
-        ty = -((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 2;
-      }, { passive: true });
-    }
-    canvas.addEventListener("webglcontextlost", function (e) { e.preventDefault(); stop(); window.__heroGL = false; });
-    if (reducedMotion) { tNow = 8.0; draw(); return; }
-    start();
-  })();
 
-  (function initSphere() {
-    var canvas = document.getElementById("hero-canvas");
-    if (window.__heroGL || !canvas || !canvas.getContext) return;
-    var ctx = canvas.getContext("2d");
-    var W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
-    var N = 150, pts = [], i;
-    for (i = 0; i < N; i++) {
-      var yy = 1 - (i / (N - 1)) * 2;
-      var rad = Math.sqrt(Math.max(0, 1 - yy * yy));
-      var th = i * 2.399963;
-      pts.push([Math.cos(th) * rad, yy, Math.sin(th) * rad]);
-    }
-    var rot = 0, running = false, visible = true, lastAccent = "";
-    function accent() {
-      var c = getComputedStyle(document.documentElement).getPropertyValue("--accent-rgb").trim();
-      return c || "34, 211, 238";
-    }
-    function resize() {
-      var r = canvas.parentElement.getBoundingClientRect();
-      W = Math.max(300, r.width); H = Math.max(320, r.height);
-      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw();
-    }
-    function draw() {
-      ctx.clearRect(0, 0, W, H);
-      var rgb = accent();
-      var cx = W * 0.72, cy = H * 0.42, R = Math.min(W, H) * 0.34;
-      var ca = Math.cos(rot), sa = Math.sin(rot);
-      var cb = Math.cos(0.42), sb = Math.sin(0.42);
-      var focal = 2.6;
-      for (var j = 0; j < pts.length; j++) {
-        var x = pts[j][0], y = pts[j][1], z = pts[j][2];
-        var x1 = x * ca - z * sa, z1 = x * sa + z * ca;
-        var y2 = y * cb - z1 * sb, z2 = y * sb + z1 * cb;
-        var s = focal / (focal + z2);
-        var px = cx + x1 * R * s, py = cy + y2 * R * s;
-        var depth = (z2 + 1) / 2;
-        ctx.beginPath();
-        ctx.arc(px, py, 0.7 + depth * 1.7, 0, 6.2832);
-        ctx.fillStyle = "rgba(" + rgb + "," + (0.12 + depth * 0.5).toFixed(3) + ")";
-        ctx.fill();
-      }
-    }
-    function frame() {
-      if (!running) return;
-      rot += 0.0035;
-      draw();
-      requestAnimationFrame(frame);
-    }
-    function start() { if (!running && visible && !reducedMotion) { running = true; requestAnimationFrame(frame); } }
-    function stop() { running = false; }
-    if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas.parentElement);
-    window.addEventListener("resize", resize);
-    if (window.IntersectionObserver) {
-      new IntersectionObserver(function (entries) {
-        visible = entries[0].isIntersecting;
-        if (visible) start(); else stop();
-      }, { threshold: 0.05 }).observe(canvas);
-    }
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) stop(); else start();
-    });
-    new MutationObserver(function () { draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    resize();
-    if (reducedMotion) { draw(); return; }
-    start();
-  })();
 
   /* ------------------------------------------- motion: typewriter terminal
      lines, animated stat counters, scroll-reveal for below-fold rises. */

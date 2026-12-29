@@ -30,6 +30,7 @@ import time
 import uuid
 from pathlib import Path
 
+import contexts  # noqa: E402
 from envcompat import env_value, runtime_data_dir
 
 APP_DIR = Path(__file__).resolve().parent
@@ -65,6 +66,11 @@ SEED_DIR = APP_DIR / "seed"
 
 _LOCK = threading.Lock()
 _READY = False
+# The shared in-memory guest database is created by init() and held open
+# here so the memory database survives for the life of the process. Its
+# URI lives on the contexts module so conn() can route guest contexts to
+# it without importing server code.
+_MEMORY_KEEPALIVE = None
 
 
 def ensure_seed() -> None:
@@ -305,7 +311,29 @@ CREATE INDEX IF NOT EXISTS tasks_claim ON swarm_tasks(chat_id, status, id);
 """
 
 
+def _guest_conn() -> sqlite3.Connection:
+    uri = contexts.MEMORY_DB_URI
+    db = sqlite3.connect(uri, uri=True, timeout=15)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=MEMORY")
+    db.execute("PRAGMA synchronous=OFF")
+    db.execute("PRAGMA busy_timeout=15000")
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA trusted_schema=OFF")
+    db.execute("PRAGMA secure_delete=ON")
+    return db
+
+
 def conn() -> sqlite3.Connection:
+    """Open a connection to the app database.
+
+    A guest request (contexts.CURRENT_GUEST) joins the shared in-memory
+    database instead: every guest row exists only in this process's
+    memory, can never be read by any other identity, and is destroyed
+    with the process. Real accounts always use the persistent database.
+    """
+    if contexts.is_guest() and contexts.MEMORY_DB_URI:
+        return _guest_conn()
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH, timeout=15)
     db.row_factory = sqlite3.Row
@@ -318,28 +346,27 @@ def conn() -> sqlite3.Connection:
     return db
 
 
-def init() -> None:
-    global _READY
-    if _READY:
-        return
-    with _LOCK:
-        with conn() as db:
-            db.executescript(SCHEMA)
-            # A database made by an older version has no connector columns in
-            # swarm_runs. Add them in place, so existing swarms keep their rows.
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
-            for name, ddl in (("connector", "TEXT"), ("connector_name", "TEXT")):
-                if name not in columns:
-                    db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
-            user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
-            for name, ddl in (("uses", "INTEGER NOT NULL DEFAULT 0"),
-                              ("rating_dismissed", "INTEGER NOT NULL DEFAULT 0"),
-                              ("password_hash", "TEXT"), ("age", "INTEGER")):
-                if name not in user_columns:
-                    db.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
-            # Row-level ownership guards for SQLite. SQLite has no native RLS,
-            # so triggers refuse rows with no owner and refuse owner changes.
-            db.executescript("""
+def _migrate(db: sqlite3.Connection) -> None:
+    """Add the columns/triggers older databases are missing (idempotent).
+
+    Applied to the persistent database and to the ephemeral in-memory
+    guest database alike, so guest queries see the same schema.
+    """
+    # A database made by an older version has no connector columns in
+    # swarm_runs. Add them in place, so existing swarms keep their rows.
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
+    for name, ddl in (("connector", "TEXT"), ("connector_name", "TEXT")):
+        if name not in columns:
+            db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
+    user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+    for name, ddl in (("uses", "INTEGER NOT NULL DEFAULT 0"),
+                      ("rating_dismissed", "INTEGER NOT NULL DEFAULT 0"),
+                      ("password_hash", "TEXT"), ("age", "INTEGER")):
+        if name not in user_columns:
+            db.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+    # Row-level ownership guards for SQLite. SQLite has no native RLS,
+    # so triggers refuse rows with no owner and refuse owner changes.
+    db.executescript("""
 CREATE TRIGGER IF NOT EXISTS connectors_owner_insert BEFORE INSERT ON connectors
 WHEN NEW.owner_id IS NULL OR NEW.owner_id = ''
 BEGIN SELECT RAISE(ABORT, 'connectors need an owner'); END;
@@ -356,35 +383,59 @@ CREATE TRIGGER IF NOT EXISTS alerts_owner_update BEFORE UPDATE OF user_id ON sec
 WHEN NEW.user_id != OLD.user_id
 BEGIN SELECT RAISE(ABORT, 'alert owner cannot change'); END;
 """)
-            # Files next to the database must stay private too.
-            try:
-                for suffix in ("-wal", "-shm"):
-                    side = Path(str(DB_PATH) + suffix)
-                    if side.exists():
-                        os.chmod(side, 0o600)
-            except OSError:
-                pass
-            # Owner columns isolate every chat and connector by account.
-            for table in ("connectors", "connector_runs"):
-                cols = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
-                if "owner_id" not in cols:
-                    db.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
-            run_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
-            for name, ddl in (("auto_size", "INTEGER NOT NULL DEFAULT 0"),
-                              ("combined", "INTEGER NOT NULL DEFAULT 0"),
-                              ("mcp_name", "TEXT"), ("power", "TEXT")):
-                if name not in run_cols:
-                    db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
-            find_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_findings)")}
-            for name, ddl in (("fixed_at", "REAL"), ("source", "TEXT"), ("old_text", "TEXT")):
-                if name not in find_cols:
-                    db.execute(f"ALTER TABLE swarm_findings ADD COLUMN {name} {ddl}")
-            agent_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_agents)")}
-            if "role" not in agent_cols:
-                db.execute("ALTER TABLE swarm_agents ADD COLUMN role TEXT NOT NULL DEFAULT ''")
-            auto_cols = {row["name"] for row in db.execute("PRAGMA table_info(autopilot)")}
-            if "skill" not in auto_cols:
-                db.execute("ALTER TABLE autopilot ADD COLUMN skill TEXT NOT NULL DEFAULT 'general'")
+    # Files next to the database must stay private too.
+    try:
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(DB_PATH) + suffix)
+            if side.exists():
+                os.chmod(side, 0o600)
+    except OSError:
+        pass
+    # Owner columns isolate every chat and connector by account.
+    for table in ("connectors", "connector_runs"):
+        cols = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+        if "owner_id" not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+    run_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_runs)")}
+    for name, ddl in (("auto_size", "INTEGER NOT NULL DEFAULT 0"),
+                      ("combined", "INTEGER NOT NULL DEFAULT 0"),
+                      ("mcp_name", "TEXT"), ("power", "TEXT")):
+        if name not in run_cols:
+            db.execute(f"ALTER TABLE swarm_runs ADD COLUMN {name} {ddl}")
+    find_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_findings)")}
+    for name, ddl in (("fixed_at", "REAL"), ("source", "TEXT"), ("old_text", "TEXT")):
+        if name not in find_cols:
+            db.execute(f"ALTER TABLE swarm_findings ADD COLUMN {name} {ddl}")
+    agent_cols = {row["name"] for row in db.execute("PRAGMA table_info(swarm_agents)")}
+    if "role" not in agent_cols:
+        db.execute("ALTER TABLE swarm_agents ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+    auto_cols = {row["name"] for row in db.execute("PRAGMA table_info(autopilot)")}
+    if "skill" not in auto_cols:
+        db.execute("ALTER TABLE autopilot ADD COLUMN skill TEXT NOT NULL DEFAULT 'general'")
+
+
+def init() -> None:
+    global _READY, _MEMORY_KEEPALIVE
+    if _READY:
+        return
+    if contexts.MEMORY_DB_URI is None:
+        contexts.MEMORY_DB_URI = (
+            f"file:strix-guest-{uuid.uuid4().hex[:12]}?mode=memory&cache=shared"
+        )
+    try:
+        _MEMORY_KEEPALIVE = sqlite3.connect(
+            contexts.MEMORY_DB_URI, uri=True, timeout=15)
+        _MEMORY_KEEPALIVE.row_factory = sqlite3.Row
+        _MEMORY_KEEPALIVE.execute("PRAGMA foreign_keys=ON")
+        _MEMORY_KEEPALIVE.executescript(SCHEMA)
+        _migrate(_MEMORY_KEEPALIVE)
+        _MEMORY_KEEPALIVE.commit()
+    except Exception:  # noqa: BLE001
+        _MEMORY_KEEPALIVE = None
+    with _LOCK:
+        with conn() as db:
+            db.executescript(SCHEMA)
+            _migrate(db)
             try:
                 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
                 os.chmod(DB_PATH.parent, 0o700)
@@ -631,8 +682,13 @@ def operator_vids() -> set[str]:
 
 
 def guest_user(vid: str) -> dict:
-    """One isolated account per browser. Two visitors never share chats,
-    uploads, settings or keys, even without signing in."""
+    """The app's guest identity for one visitor (ephemeral).
+
+    The caller sets the guest context first, so this row lives in the
+    shared in-memory database — never the persistent one. A guest's
+    chats, uploads and scan results exist only in this process's memory
+    and are destroyed with the process; nothing a guest does is ever
+    saved or readable by anyone else."""
     init()
     now = time.time()
     subject = str(vid)[:64] or uuid.uuid4().hex
@@ -1268,6 +1324,8 @@ def autopilot_delete(chat_id: str) -> None:
 
 def activity_add(user_id: str | None, chat_id: str | None, kind: str, text: str) -> None:
     """One real event for the activity feed. Nothing is added unless work ran."""
+    if contexts.is_guest():
+        return  # guests are ephemeral: no activity is ever recorded for them
     init()
     with _LOCK, conn() as db:
         db.execute(

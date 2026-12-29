@@ -443,6 +443,38 @@ def run_all() -> None:
     check("two guests are different users", b1.get("me", {}).get("id") != b2.get("me", {}).get("id"), "same user id")
     check("guest bootstrap shows no chats", len(b1.get("chats") or []) == 0, str(b1.get("chats"))[:80])
 
+    # ---- wave-10: guests are fully ephemeral (nothing is ever saved) ----
+    section("guest mode is ephemeral")
+    status, gchat = guest1.post("/api/chats", {"title": "Guest ephemeral probe"})
+    gchat_id = gchat.get("id") if isinstance(gchat, dict) else None
+    check("guest can create a chat", status == 200 and bool(gchat_id), f"{status} {str(gchat)[:120]}")
+    status, gfull = guest1.get(f"/api/chats/{gchat_id}")
+    check("guest can read its own chat", status == 200 and gfull.get("title") == "Guest ephemeral probe", f"{status} {str(gfull)[:120]}")
+    status, _other = guest2.get(f"/api/chats/{gchat_id}")
+    check("another guest cannot read the guest chat", status in {403, 404}, f"{status}")
+    _db = sqlite3.connect(str(DATA_DIR / "smartoai.db"))
+    _guests = _db.execute("SELECT COUNT(*) FROM users WHERE provider = 'guest'").fetchone()[0]
+    _gacts = _db.execute("SELECT COUNT(*) FROM activity WHERE user_id = ?",
+                         (str(gfull.get("owner_id") or ""),)).fetchone()[0]
+    _db.close()
+    check("guest identity never reaches the persistent database",
+          _guests == 0 and _gacts == 0, f"guests={_guests} activity={_gacts}")
+    check("guest chat files stay out of the persistent chats/sources dirs",
+          not (DATA_DIR / "chats" / f"{gchat_id}.json").exists()
+          and not (DATA_DIR / "sources" / str(gchat_id)).exists(),
+          "guest files found in the persistent tree")
+    status, zip_res = guest1.upload(gchat_id, "probe.zip", make_zip({"a.js": "module.exports = 1;\n"}))
+    check("guest upload accepted", status == 200, f"{status} {str(zip_res)[:120]}")
+    check("guest upload stays out of the persistent sources dir",
+          not (DATA_DIR / "sources" / str(gchat_id)).exists(), "guest sources persisted")
+    status, sw = guest1.post("/api/swarm/start", {"chat_id": gchat_id})
+    check("guest swarm launch is refused (ephemeral guarantee)",
+          "Guest" in str((sw or {}).get("error") or ""), f"{status} {str(sw)[:160]}")
+    status, del_res = guest1.delete(f"/api/chats/{gchat_id}")
+    _, gboot = guest1.get("/api/bootstrap")
+    check("deleting the guest chat destroys it",
+          status == 200 and len(gboot.get("chats") or []) == 0, f"{status} {str(del_res)[:100]}")
+
     # ---- new assessment: chat + upload + auto scan -----------------------
     section("new assessment (chat, upload, scan)")
     def chat_id_of(payload):
@@ -1035,6 +1067,130 @@ def run_all() -> None:
               str(sorted(stypes)))
 
     # ---- supabase backend -----------------------------------------------------
+    # ---- wave-10: deeper engines (rules, legal, slop, test review) ----
+    section("wave-10: deeper cyber/legal/slop/test engines")
+    import legal_review as _lr10  # noqa: PLC0415
+    import local_engine as _le10  # noqa: PLC0415
+    import slop_review as _slop10  # noqa: PLC0415
+    import test_review as _tr10  # noqa: PLC0415
+    _W10_RULES = {"node-vm-user-code", "php-include-user-input", "cors-origin-reflection",
+                  "debug-header-auth-bypass", "forwarded-host-poisoning", "xpath-injection",
+                  "ldap-injection", "log-injection-user-input"}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "vm.js").write_text("const vm = require('vm');\nfunction runSnippet(code) { return vm.runInNewContext(code); }\nconst script = new vm.Script(userInput);\n", encoding="utf-8")
+        (root / "include.php").write_text("<?php\ninclude $_GET['page'];\nrequire_once($_POST['mod']);\n", encoding="utf-8")
+        (root / "cors.php").write_text("<?php\nheader('Access-Control-Allow-Origin: ' . $_SERVER['HTTP_ORIGIN']);\nheader('Access-Control-Allow-Credentials: true');\n", encoding="utf-8")
+        (root / "debug.js").write_text("function skipAuth(req) { return req.headers['x-debug'] === '1'; }\n", encoding="utf-8")
+        (root / "host.js").write_text("function resetLink(req, token) {\n  const host = req.headers['x-forwarded-host'];\n  return 'https://' + host + '/password-reset?token=' + token;\n}\n", encoding="utf-8")
+        (root / "xpath.py").write_text("def find_user(tree, name):\n    return tree.xpath(f\"//user[name='{name}']\")\n", encoding="utf-8")
+        (root / "ldap.py").write_text("def find_user(conn, uid):\n    return conn.search(BASE, f\"(&(uid={uid})(objectClass=*))\")\n", encoding="utf-8")
+        (root / "log.js").write_text("logger.info(\"login attempt \" + req.query.user);\n", encoding="utf-8")
+        hits10 = {f.get("fix_rule") for f in _le10.rule_scan(_le10.source_files(root), root)}
+        check("wave-10 security rules fire on attack patterns",
+              _W10_RULES <= hits10, f"missing={sorted(_W10_RULES - hits10)}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "vm.js").write_text("const vm = require('vm');\nconst out = vm.runInNewContext('1 + 1');\n", encoding="utf-8")
+        (root / "app.php").write_text("<?php\n$pages = ['home' => 'home.php', 'about' => 'about.php'];\ninclude $pages[$_GET['page']] ?? 'home.php';\n", encoding="utf-8")
+        (root / "cors.js").write_text("res.setHeader('Access-Control-Allow-Origin', 'https://app.example.com');\n", encoding="utf-8")
+        (root / "host.js").write_text("const APP_URL = 'https://app.example.com';\nfunction resetLink(token) { return APP_URL + '/password-reset?token=' + token; }\n", encoding="utf-8")
+        (root / "xpath.py").write_text("def find_user(tree, name):\n    return tree.xpath(\"//user[name=$name]\", name=name)\n", encoding="utf-8")
+        (root / "ldap.py").write_text("from ldap3.utils.conv import escape_filter_chars\ndef find_user(conn, uid):\n    filt = \"(&(uid=%s)(objectClass=*))\" % escape_filter_chars(uid)\n    return conn.search(BASE, filt)\n", encoding="utf-8")
+        (root / "log.js").write_text("logger.info(\"login attempt recorded\");\n", encoding="utf-8")
+        hits10c = {f.get("fix_rule") for f in _le10.rule_scan(_le10.source_files(root), root)}
+        check("wave-10 security rules stay silent on clean patterns",
+              not (hits10c & _W10_RULES), f"false positives={sorted(hits10c & _W10_RULES)}")
+    _W10_LEGAL = ["data-controller-roles", "encryption-stated",
+                  "subprocessor-change-notice", "data-return-on-termination"]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "index.html").write_text("<html><head><title>Acme</title></head><body><a href='/privacy'>Privacy</a> <a href='/terms'>Terms</a></body></html>", encoding="utf-8")
+        (root / "privacy.html").write_text("<html><head><title>Privacy Policy</title></head><body>\n<h1>Privacy Policy</h1>\n<p>Last updated: 1 December 2026. <a href=\"/terms\">Terms</a></p>\n<p>We act as a data controller for account data. Where we provide services to business customers, we act as a data processor and process personal data on behalf of those customers as controllers, only on their documented instructions.</p>\n<p>All traffic is encrypted in transit with TLS 1.3, and stored data is encrypted at rest using AES-256.</p>\n<p>We use sub-processors to run the service. We will notify customers at least 30 days before adding a new sub-processor, and customers may object during that notice period.</p>\n<p>On termination of your contract, we return your data to you and delete any remaining copies within 30 days.</p>\n<p>Contact privacy@example.com with questions, or write to 1 Example Street.</p>\n</body></html>", encoding="utf-8")
+        (root / "terms.html").write_text("<html><head><title>Terms</title></head><body>Terms of service.</body></html>", encoding="utf-8")
+        by10 = {c["id"]: c for c in _lr10.review(root)["checks"]}
+        check("wave-10 legal checks pass on a complete privacy policy",
+              all(by10[i]["status"] == "pass" for i in _W10_LEGAL),
+              str({i: by10[i]["status"] for i in _W10_LEGAL}))
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "index.html").write_text("<html><head><title>Acme</title></head><body><a href='/privacy'>Privacy</a> <a href='/terms'>Terms</a></body></html>", encoding="utf-8")
+        (root / "privacy.html").write_text("<html><head><title>Privacy Policy</title></head><body><h1>Privacy Policy</h1><p>We care about your privacy. This page describes, in general terms, how information is handled when you use Acme. Questions? Email hello@example.com.</p></body></html>", encoding="utf-8")
+        (root / "terms.html").write_text("<html><head><title>Terms</title></head><body>Terms of service.</body></html>", encoding="utf-8")
+        by10b = {c["id"]: c for c in _lr10.review(root)["checks"]}
+        check("wave-10 legal checks need review without the statements",
+              all(by10b[i]["status"] == "needs-review" for i in _W10_LEGAL),
+              str({i: by10b[i]["status"] for i in _W10_LEGAL}))
+    _W10_SLOP = {"missing-meta-description", "missing-page-title",
+                 "generic-alt-text", "target-blank-noopener"}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "page.html").write_text("<!DOCTYPE html>\n<html><head><script src=\"app.js\"></script></head>\n<body>\n<img src=\"a.png\" alt=\"image\">\n<img src=\"b.png\" alt=\"photo\">\n<a href=\"https://x.example\" target=\"_blank\">Partner</a>\n<a href=\"https://y.example\" target=\"_blank\">Docs</a>\n</body></html>\n", encoding="utf-8")
+        types10 = {s["type"] for s in _slop10.review(root)["signals"]}
+        check("wave-10 slop signals fire on a bare generated page",
+              _W10_SLOP <= types10, f"missing={sorted(_W10_SLOP - types10)}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "page.html").write_text("<!DOCTYPE html>\n<html><head><title>Acme Billing Dashboard</title>\n<meta name=\"description\" content=\"Track invoices, usage and revenue in the Acme billing dashboard.\">\n<script src=\"app.js\"></script></head>\n<body>\n<img src=\"a.png\" alt=\"Bar chart of quarterly revenue by region\">\n<img src=\"b.png\" alt=\"Team collaborating around a whiteboard sketch\">\n<a href=\"https://x.example\" target=\"_blank\" rel=\"noopener noreferrer\">Partner site</a>\n<a href=\"https://y.example\" target=\"_blank\" rel=\"noopener noreferrer\">Documentation</a>\n</body></html>\n", encoding="utf-8")
+        types10c = {s["type"] for s in _slop10.review(root)["signals"]}
+        check("wave-10 slop signals stay silent on a finished page",
+              not (types10c & _W10_SLOP), f"false positives={sorted(types10c & _W10_SLOP)}")
+    _W10_TEST = {"routes-untested", "server-boot-in-tests",
+                 "database-flush-in-tests", "clock-dependent-tests"}
+
+    def _w10_project(root: Path, test_body: str) -> None:
+        (root / "server.js").write_text("const express = require('express');\nconst app = express();\napp.get('/health', (req, res) => res.json({ ok: true }));\napp.post('/api/login', (req, res) => res.json({ user: 'u1' }));\napp.post('/api/orders', (req, res) => res.json({ id: 42 }));\napp.get('/api/users/:id', (req, res) => res.json({ id: req.params.id }));\nmodule.exports = app;\n", encoding="utf-8")
+        (root / "util.js").write_text("function total(xs) { return xs.reduce((a, b) => a + b, 0); }\nmodule.exports = { total };\n", encoding="utf-8")
+        lib = root / "lib"
+        lib.mkdir(exist_ok=True)
+        for name in ("store", "validate", "format"):
+            lines = "\n".join(f"function {name}{i}(x) {{ return x + {i}; }}" for i in range(12))
+            (lib / f"{name}.js").write_text(lines + f"\nmodule.exports = {{ {name}0 }};\n", encoding="utf-8")
+        tests = root / "tests"
+        tests.mkdir(exist_ok=True)
+        (tests / "app.test.js").write_text(test_body, encoding="utf-8")
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _w10_project(root, "const { createServer } = require('http');\nconst { total } = require('../util');\nasync function resetDb(db) { await db.collection('users').deleteMany({}); }\ntest('total sums values', () => {\n  expect(total([1, 2, 3])).toBe(6);\n  const day = new Date().toISOString();\n  expect(day.length).toBeGreaterThan(0);\n});\ntest('server boots', async () => {\n  const server = createServer(() => {});\n  expect(server).toBeTruthy();\n  const now = Date.now();\n  expect(now).toBeGreaterThan(0);\n});\n")
+        types10t = {s["type"] for s in _tr10.review(root)["signals"]}
+        check("wave-10 test-review signals fire on a weak suite",
+              _W10_TEST <= types10t, f"missing={sorted(_W10_TEST - types10t)}")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _w10_project(root, "const request = require('supertest');\nconst app = require('../server');\nconst { total } = require('../util');\ntest('total sums values', () => {\n  expect(total([1, 2, 3])).toBe(6);\n});\ntest('login returns a user', async () => {\n  const res = await request(app).post('/api/login').send({ user: 'a@b.c' });\n  expect(res.status).toBe(200);\n  expect(res.body.user).toBe('u1');\n});\ntest('health is ok', async () => {\n  const res = await request(app).get('/health');\n  expect(res.body.ok).toBe(true);\n});\n")
+        types10tc = {s["type"] for s in _tr10.review(root)["signals"]}
+        check("wave-10 test-review signals stay silent on a routed suite",
+              not (types10tc & _W10_TEST), f"false positives={sorted(types10tc & _W10_TEST)}")
+
+    section("wave-10: spawning specialists with inherited knowledge")
+    import swarm_engine as _sw10  # noqa: PLC0415
+    _before_n = len(_sw10.AGENT_ROSTER)
+    _parent = next(a for a in _sw10.AGENT_ROSTER if a.get("name") == "Vmwardminster")
+    _child = _sw10.spawn_specialist(parent_name="Vmwardminster",
+                                    specialty="graphql depth and complexity attacks")
+    check("spawned specialist inherits parent tools and lens knowledge",
+          _child.get("parent") == "Vmwardminster"
+          and set(_parent.get("tools") or []) <= set(_child.get("tools") or [])
+          and _child.get("inherited", {}).get("lens_checks", 0) > 0
+          and "graphql" in (_child.get("inherited", {}).get("categories") or []),
+          str(_child)[:240])
+    _child2 = _sw10.spawn_specialist(parent_name="Vmwardminster",
+                                     specialty="graphql depth and complexity attacks")
+    check("repeated spawns get unique roster names and grow the roster",
+          _child2["name"] != _child["name"]
+          and len(_sw10.AGENT_ROSTER) == _before_n + 2
+          and _child["name"] in {a["name"] for a in _sw10.roster_public()},
+          f"{_child['name']} / {_child2['name']}")
+    _sw10.ensure_specialists()
+    _tally: dict[str, int] = {}
+    for _a in _sw10.AGENT_ROSTER:
+        for _cat in _sw10.vuln_lenses.classify_lens(_a.get("lens") or ""):
+            _tally[_cat] = _tally.get(_cat, 0) + 1
+    _thin = {c: _tally.get(c, 0) for c in _sw10.vuln_lenses.category_keys() if _tally.get(c, 0) < 2}
+    check("every lens category has at least two specialists after ensure",
+          not _thin, str(_thin))
+
     section("supabase backend (real PostgREST endpoint)")
     _, me_alice = alice.get("/api/auth/me")
     alice_uid = (me_alice.get("user") or {}).get("id")

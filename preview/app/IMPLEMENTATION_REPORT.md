@@ -1221,3 +1221,70 @@ terminal tilt, 13/48/334 — all still pass).
 - Screenshots: `.shots/wave9-hero2.png`, `.shots/wave9-platform.png`,
   `.shots/wave9-arsenal.png`, `.shots/wave9-meters.png`,
   `.shots/wave9-cta.png`, `.shots/wave9-mobile3.png`.
+
+## Addendum 14 — wave 10: device + fanned-card hero, deeper engines, specialist spawning, ephemeral guest mode
+
+- **Hero rebuilt (no more cube/sphere/shader)**: the wave-9 WebGL aurora
+  canvas, the CSS cube scene, mini-cubes and floating chips are removed
+  outright. In their place: a CSS laptop whose screen shows the live
+  terminal, with five readout cards (342 rules, 905 swarm agents, 48
+  lenses, a confirmed-critical shield, the 94 security score) fanning out
+  from behind the screen in 3D. `--fan` (0.45 → 1) is driven by scroll
+  progress across the hero, so the hand of cards opens as the hero leaves
+  while the stage parallaxes up; the device tilts under the pointer.
+  Transform-only, static pose under reduced motion, no horizontal overflow
+  on phones (390px: document width == viewport, copy column 354px).
+- **Deeper cybersecurity**: 8 new static rules (Node vm user code, PHP
+  include of user input, CORS origin reflection, debug-header auth bypass,
+  forwarded-host poisoning, XPath injection, LDAP injection, log
+  injection) — 334 → **342 rules**, each verified to fire on an attack
+  fixture and stay silent on its clean twin.
+- **Deeper legal**: 4 new checks (data controller/processor roles,
+  encryption stated, sub-processor change notice, data return on
+  termination) — 66 → **70 checks**, pass on a complete policy,
+  `needs-review` on a policy that lacks the statements.
+- **Deeper AI-slop**: 4 new interface signals (missing meta description,
+  missing page title, generic alt text, `target="_blank"` without
+  `rel="noopener"`) — interface signals 18 → **22**.
+- **Deeper testing review**: 4 new signals (routes never exercised by any
+  test, real servers booted inside test suites, whole-database flushes in
+  tests, live-clock assertions that flip at midnight).
+- **Specialist spawning with inherited knowledge**: `spawn_specialist()`
+  creates a new named agent that inherits its parent's tool list plus the
+  lens checks for its categories (the parent's trained knowledge books),
+  joins the live roster immediately (counts, `roster_public()`, category
+  routing all see it), and `ensure_specialists()` guarantees every lens
+  category has at least two specialists at swarm start and before counts
+  are reported. 24 new wave-10 specialists and 24 sub-agents join the
+  roster: **905 agents / 898 sub-agents**.
+- **Fully ephemeral guest mode**: guests now live only in memory — their
+  identity row sits in a shared-cache in-memory SQLite database created
+  (and held open) by `store.init()`, their chat JSON, uploads, engine run
+  directories and reports live under a per-guest temp tree, visits and
+  activity analytics are never recorded for them, cloud sync and swarm
+  launches are refused (a separate worker process cannot honour the
+  guarantee; the in-app scan, pipeline and report all still work), and
+  deleting the last guest chat destroys the session tree. `store.conn()`
+  routes by a request contextvar (`contexts.py`); the agents pipeline and
+  the scan worker inherit it via `contextvars.copy_context`. Verified
+  end-to-end live: guest chat + zip upload + completed scan + report all
+  produced zero rows in the persistent database and zero files in the
+  persistent chats/sources/reports trees.
+
+### Evidence (executed this run)
+- Full suite: **271 executed, 271 passed, 0 failed**, browser section
+  included, zero console errors. New checks: 8 wave-10 rules fire/silent,
+  4 legal checks pass/needs-review, 4 slop signals fire/silent, 4
+  test-review signals fire/silent, spawned-specialist inheritance +
+  unique names + roster growth, ≥2 specialists per lens category, and 9
+  ephemeral-guest assertions (identity absent from the persistent DB,
+  files absent from persistent trees, upload contained, swarm refused,
+  delete destroys).
+- Probes: fan `--fan` 0.45 → 0.82 while scrolling, device tilt
+  `matrix3d` under the pointer, terminal inside the laptop screen, zero
+  `#hero-canvas`/`.cube` elements; `/api/stats` reports 13 / 48 / 342 /
+  905 / 898. A guest end-to-end run (chat → upload → sweep → pipeline →
+  report → delete) left the persistent store untouched and destroyed the
+  temp tree.
+- Screenshots: `.shots/wave10-hero-rest.png`, `.shots/wave10-hero-fullfan.png`,
+  `.shots/wave10-hero-tilt.png`, `.shots/wave10-mobile.png`.

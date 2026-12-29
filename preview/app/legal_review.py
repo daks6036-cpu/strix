@@ -1122,6 +1122,60 @@ def review(root: str | Path | None) -> dict:
                              "No privacy policy was found, so no certification statement is expected."))
 
 
+    roles_hit = _hit(r"(?i)data controllers?|data processors?|processor.{0,40}on behalf of|controller.{0,40}(determin|decide).{0,40}purposes?", texts)
+    if roles_hit:
+        checks.append(_check("data-controller-roles", "Controller/processor roles are named (who decides, who processes)", "pass", "info",
+                             f"Data controller/processor roles are described at {_ev(roles_hit)}.",
+                             "", _ev(roles_hit)))
+    elif privacy_page:
+        checks.append(_check("data-controller-roles", "Controller/processor roles are named (who decides, who processes)", "needs-review", "medium",
+                             "A privacy policy exists but never says whether you act as data controller or processor for each service — that distinction decides which GDPR duties (and contracts) apply to you.",
+                             "Name the controller/processor role per service, and link the DPA that governs processing on behalf of customers."))
+    else:
+        checks.append(_check("data-controller-roles", "Controller/processor roles are named (who decides, who processes)", "not-applicable", "info",
+                             "No privacy policy was found, so role statements are not expected."))
+
+    encryption_hit = _hit(r"(?i)encrypt\w*[^\n]{0,70}(in transit|at rest|TLS|AES)|TLS\s*1\.[23]|AES-?256|encrypted (in transit|at rest)", texts)
+    if encryption_hit:
+        checks.append(_check("encryption-stated", "Encryption in transit/at rest is stated", "pass", "info",
+                             f"Encryption practices are described at {_ev(encryption_hit)}.",
+                             "", _ev(encryption_hit)))
+    elif privacy_page:
+        checks.append(_check("encryption-stated", "Encryption in transit/at rest is stated", "needs-review", "low",
+                             "The legal pages never mention encryption in transit or at rest; enterprise security questionnaires ask this verbatim, and silence reads as 'no'.",
+                             "State the encryption standards you actually use (TLS versions in transit, AES-256 or equivalent at rest) once verified with engineering."))
+    else:
+        checks.append(_check("encryption-stated", "Encryption in transit/at rest is stated", "not-applicable", "info",
+                             "No privacy policy was found, so encryption statements are not expected."))
+
+    subnotice_hit = _hit(r"(?i)sub-?processors?[^\n]{0,110}(notice|notify|inform|advance|at least \d+)", texts) \
+        or _hit(r"(?i)(notify|inform|notice)[^\n]{0,70}sub-?processors?", texts)
+    if subnotice_hit:
+        checks.append(_check("subprocessor-change-notice", "Advance notice promised before sub-processors change", "pass", "info",
+                             f"Advance notice for sub-processor changes is promised at {_ev(subnotice_hit)}.",
+                             "", _ev(subnotice_hit)))
+    elif privacy_page:
+        checks.append(_check("subprocessor-change-notice", "Advance notice promised before sub-processors change", "needs-review", "low",
+                             "No promise to notify customers before adding or changing sub-processors was found; enterprise DPAs usually require advance notice with an objection window.",
+                             "Commit to advance notice (a stated number of days) before new sub-processors process customer data, with an objection route."))
+    else:
+        checks.append(_check("subprocessor-change-notice", "Advance notice promised before sub-processors change", "not-applicable", "info",
+                             "No privacy policy was found, so sub-processor notice commitments are not expected."))
+
+    datareturn_hit = _hit(r"(?i)(return|provide|hand over|export)[^\n]{0,70}(your |the )?(data|records|content)[^\n]{0,90}(terminat|contract end|end of the|expir)", texts) \
+        or _hit(r"(?i)(on|upon) terminat\w*[^\n]{0,90}(return|delete|provide)[^\n]{0,50}data", texts)
+    if datareturn_hit:
+        checks.append(_check("data-return-on-termination", "Customer data return/deletion on termination is stated", "pass", "info",
+                             f"What happens to customer data at termination is described at {_ev(datareturn_hit)}.",
+                             "", _ev(datareturn_hit)))
+    elif privacy_page:
+        checks.append(_check("data-return-on-termination", "Customer data return/deletion on termination is stated", "needs-review", "low",
+                             "Nothing says whether customer data is returned or deleted when the contract ends — exit clauses are a standard enterprise procurement question.",
+                             "State the termination handling: export window for the customer, then certified deletion, with timelines in days."))
+    else:
+        checks.append(_check("data-return-on-termination", "Customer data return/deletion on termination is stated", "not-applicable", "info",
+                             "No privacy policy was found, so termination data handling is not expected."))
+
     license_file = next((n for n in sorted(root_names)
                          if n.startswith(("license", "licence", "copying"))), None)
     if license_file:

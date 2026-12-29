@@ -29,6 +29,7 @@ and every finding is attributed to the agent that actually produced it.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import threading
@@ -209,7 +210,12 @@ AGENT_COUNT = len(AGENTS)
 # --------------------------------------------------------------- small helpers
 
 def _chat_path(chat_id: str) -> Path:
-    return CHATS_DIR / f"{chat_id}.json"
+    # Routed through contexts: a guest's chat files live in its temp tree;
+    # everyone else's in the persistent chats directory.
+    import contexts
+
+    owner = contexts.current_user_id()
+    return Path(contexts.chats_dir_for(owner, str(CHATS_DIR))) / f"{chat_id}.json"
 
 
 def _read_chat(chat_id: str) -> dict | None:
@@ -228,7 +234,7 @@ def _write_chat(chat: dict) -> None:
     tmp.replace(path)
     # Let the server's chat-summary cache know a chat changed outside it.
     try:
-        (CHATS_DIR / ".bump").write_text(str(time.time()), encoding="utf-8")
+        (path.parent / ".bump").write_text(str(time.time()), encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass
 
@@ -244,7 +250,10 @@ def _update_chat(chat_id: str, mutator) -> dict | None:
 
 
 def source_dir_for(chat: dict) -> Path | None:
-    stored = SOURCES_DIR / str(chat.get("id") or "")
+    import contexts
+
+    stored = Path(contexts.sources_dir_for(chat.get("owner_id") or chat.get("user_id"),
+                                            str(SOURCES_DIR))) / str(chat.get("id") or "")
     if stored.is_dir():
         return stored
     source = chat.get("source") or {}
@@ -931,7 +940,16 @@ def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
     _prune_live()
     _prune_agent_runs(chat_id)
     _live_init(chat_id, run_id)
-    thread = threading.Thread(target=_pipeline, args=(chat_id, user_id, run_id),
+    # The pipeline runs on its own thread; carry the request context (guest
+    # routing) into it explicitly so it reads/writes the same ephemeral tree.
+    import contexts
+
+    _ctx = contextvars.copy_context() if contexts.is_guest() else None
+    if _ctx is not None:
+        target = lambda *a, **kw: _ctx.run(_pipeline, *a, **kw)  # noqa: E731
+    else:
+        target = _pipeline
+    thread = threading.Thread(target=target, args=(chat_id, user_id, run_id),
                               name=f"agents-{chat_id}", daemon=True)
     thread.start()
     return {"ok": True, "run_id": run_id}

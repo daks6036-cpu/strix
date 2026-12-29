@@ -399,6 +399,37 @@ def _file_signals(rel: str, text: str, suffix: str) -> list[dict]:
                              "Name the destination or action: 'Read the pricing guide', 'Download the API reference'.", lines=lines))
 
 
+        if re.search(r"<head\b", text, re.I) and not re.search(r"<meta\b[^>]*name\s*=\s*['\"]description['\"]", text, re.I):
+            sigs.append(_sig("missing-meta-description", 3, rel,
+                             first_line(re.compile(r"<head\b", re.I)), "low",
+                             "Page has a <head> but no meta description",
+                             "A missing meta description leaves search results and link previews to whatever scraped text comes first — generated pages routinely ship without one, so every share and result snippet is an accident.",
+                             "Add a concise, honest <meta name=\"description\"> per page describing its actual content.", lines=lines))
+        if re.search(r"<head\b", text, re.I) and not re.search(r"<title\b[^>]*>\s*\S", text, re.I):
+            sigs.append(_sig("missing-page-title", 4, rel,
+                             first_line(re.compile(r"<head\b", re.I)), "low",
+                             "Page has a <head> but no <title> text",
+                             "An empty or missing <title> shows as 'Untitled' in tabs, history and search results, and screen readers announce nothing useful — a generated-page tell.",
+                             "Give every page a specific <title> naming the page and promise.", lines=lines))
+        generic_alts = [a for a in re.findall(r"<img\b[^>]*\balt\s*=\s*['\"]([^'\"]*)['\"]", text, re.I)
+                        if a.strip().lower() in {"image", "photo", "picture", "img", "placeholder", "alt text", "image placeholder", "icon"}]
+        if len(generic_alts) >= 2:
+            sigs.append(_sig("generic-alt-text", min(8, 2 * len(generic_alts)), rel,
+                             first_line(re.compile(r"<img\b", re.I)), "low",
+                             f"{len(generic_alts)} images carry generic alt text like 'image' or 'photo'",
+                             "Alt text of 'image' tells assistive-tech users nothing the tag name didn't; generated markup fills alt attributes with filler instead of describing the picture.",
+                             "Describe what the image shows (or mark it decorative with alt=\"\").", lines=lines))
+        _blank_noopener = 0
+        for _tag in re.findall(r"<a\b[^>]*>", text, re.I):
+            if re.search(r"target\s*=\s*['\"]_blank['\"]", _tag, re.I) and not re.search(r"rel\s*=\s*['\"][^'\"]*noopener", _tag, re.I):
+                _blank_noopener += 1
+        if _blank_noopener >= 2:
+            sigs.append(_sig("target-blank-noopener", min(8, 2 * _blank_noopener), rel,
+                             first_line(re.compile(r"target\s*=\s*['\"]_blank['\"]", re.I)), "low",
+                             f"{_blank_noopener} target=\"_blank\" links without rel=\"noopener\"",
+                             "New-tab links without rel=\"noopener\" hand the opened page a window.opener handle back to yours (reverse tabnabbing) and are a generated-markup staple.",
+                             "Add rel=\"noopener noreferrer\" to target=\"_blank\" links.", lines=lines))
+
     if suffix in _CSS:
         important = len(re.findall(r"!important", text))
         if important > 12:

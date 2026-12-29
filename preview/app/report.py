@@ -33,6 +33,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
+import contexts  # noqa: E402
 from envcompat import runtime_data_dir
 
 APP_DIR = Path(__file__).resolve().parent
@@ -51,9 +52,19 @@ def _iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _chat_file(chat_id: str) -> Path:
+    owner = contexts.current_user_id()
+    return Path(contexts.chats_dir_for(owner, str(CHATS_DIR))) / f"{chat_id}.json"
+
+
+def _reports_root() -> Path:
+    guest = contexts.guest_reports_dir(contexts.current_user_id())
+    return guest if guest is not None else REPORTS_DIR
+
+
 def _read_chat(chat_id: str) -> dict | None:
     try:
-        data = json.loads((CHATS_DIR / f"{chat_id}.json").read_text(encoding="utf-8"))
+        data = json.loads(_chat_file(chat_id).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
     except Exception:  # noqa: BLE001
         return None
@@ -624,13 +635,13 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
 
 
 def _report_dir(chat_id: str) -> Path:
-    path = REPORTS_DIR / chat_id
+    path = _reports_root() / chat_id
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def _load_existing_json(chat_id: str) -> dict | None:
-    path = REPORTS_DIR / chat_id / "report.json"
+    path = _reports_root() / chat_id / "report.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
@@ -648,7 +659,7 @@ def _store_report(chat_id: str, report: dict) -> dict:
         json_path.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
         md_path.write_text(render_markdown(report), encoding="utf-8")
     # Remember on the chat so the dashboard can link it.
-    chat_path = CHATS_DIR / f"{chat_id}.json"
+    chat_path = _chat_file(chat_id)
     try:
         chat = json.loads(chat_path.read_text(encoding="utf-8"))
         history = [h for h in (chat.get("reports") or []) if isinstance(h, dict)]

@@ -439,8 +439,10 @@ def review(root: str | Path | None) -> dict:
     total_lines = 0
     cases = asserts = skipped = trivial = 0
     sleeps = networks = snapshots = body_mentions = 0
+    boots = flushes = clocks = route_mentions = 0
     perf_signals: list[dict] = []
     server_seen = False
+    route_paths = 0
     health_seen = False
     largest_rel, largest_lines, largest_first = "", 0, ""
     _files, names = _collect(root)
@@ -470,11 +472,16 @@ def review(root: str | Path | None) -> dict:
             networks += len(re.findall(r"\brequests\.(?:get|post|put|delete|request)\s*\(|\bfetch\s*\(|\baxios\.|\burlopen\s*\(", text))
             snapshots += len(re.findall(r"toMatch(?:Inline)?Snapshot|assertMatchSnapshot|matchSnapshot", text))
             body_mentions += len(re.findall(r"\.body\b|response\.json|\.json\(\)|textContent", text))
+            boots += len(re.findall(r"subprocess\.(?:Popen|run)\s*\([^)]*(?:uvicorn|flask|gunicorn|runserver|node\s+server)|uvicorn\.run\s*\(|createServer\s*\(", text))
+            flushes += len(re.findall(r"\.objects\.all\(\)\.delete\(\)|deleteMany\s*\(|flushdb|TRUNCATE\s+TABLE|\.flush\s*\(", text))
+            clocks += len(re.findall(r"datetime\.now\s*\(|date\.today\s*\(|Date\.now\s*\(|new Date\s*\(\s*\)", text))
+            route_mentions += len(re.findall(r"['\"]/(?:api|auth|users|orders|login|register|payments|admin|checkout|health)\b", text))
         else:
             code_files += 1
             perf_signals.extend(_perf_signals(rel, text, suffix, lines))
             if re.search(r"\.listen\s*\(|@app\.|FastAPI\s*\(|Flask\s*\(|app\.run\s*\(|createServer\s*\(|uvicorn", text):
                 server_seen = True
+            route_paths += len(re.findall(r"@(?:app|router)\.(?:get|post|put|delete|patch|route)\b|\bapp\.(?:get|post|put|delete|use|all)\s*\(|\brouter\.(?:get|post|put|delete|use)\s*\(", text))
             if re.search(r"(?i)['\"]/(health|ready|healthz|readyz|livez)\b|health[_-]?check|actuator/health", text):
                 health_seen = True
 
@@ -552,6 +559,30 @@ def review(root: str | Path | None) -> dict:
                                 "Tests never assert on response bodies/values",
                                 "Assertions only check that things ran (status/truthiness) without verifying returned data - whole classes of bugs sail through green.",
                                 "Assert on payloads and side effects, not just status codes.",
+                                largest_rel, 1, "", 0))
+        if route_paths >= 2 and test_files >= 1 and route_mentions == 0:
+            signals.append(_sig("routes-untested", "medium",
+                                "Tests never call the routes the app exposes",
+                                f"{route_paths} route registrations were found in the app code, but no test references an API path - endpoints can break without a single red test.",
+                                "Exercise each route (or at least each critical one: auth, payments, data) from the test suite.",
+                                largest_rel, 1, "", 0))
+        if boots >= 1:
+            signals.append(_sig("server-boot-in-tests", "low",
+                                f"{boots} server-boot call(s) inside tests",
+                                "Booting a real server per test module is slow, port-flaky and usually unnecessary; most suites can exercise the app in-process.",
+                                "Use an in-process test client; reserve real server boots for a small smoke suite.",
+                                largest_rel, 1, "", 0))
+        if flushes >= 1:
+            signals.append(_sig("database-flush-in-tests", "medium",
+                                f"{flushes} whole-database flush/delete call(s) inside tests",
+                                "Tests that truncate or delete everything are order-coupled, and will destroy real data if ever pointed at the wrong database.",
+                                "Isolate data per test (factories/transactions) and guard any flush behind an explicit test-environment check.",
+                                largest_rel, 1, "", 0))
+        if clocks >= 2:
+            signals.append(_sig("clock-dependent-tests", "low",
+                                f"{clocks} live-clock call(s) inside tests",
+                                "Assertions built on datetime.now()/Date.now() flip results at midnight, month ends and leap days - classic intermittent CI failures.",
+                                "Inject or freeze the clock in tests instead of reading the live one.",
                                 largest_rel, 1, "", 0))
 
     # ---- performance subscore ----

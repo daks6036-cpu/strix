@@ -52,6 +52,9 @@ from envcompat import env_value, runtime_data_dir  # noqa: E402
 
 import auth  # noqa: E402
 import agents as agent_pipeline  # noqa: E402
+import contextvars
+
+import contexts  # noqa: E402
 import report as report_engine  # noqa: E402
 import cloud  # noqa: E402
 import connectors  # noqa: E402
@@ -297,8 +300,24 @@ def me_payload(user: dict | None) -> dict:
             }}
 
 
-def chat_path(chat_id: str) -> Path:
-    return CHATS_DIR / f"{chat_id}.json"
+def chat_path(chat_id: str, owner_id: str | None = None) -> Path:
+    # Guest chats live under the guest's temp root; real chats in CHATS_DIR.
+    owner = owner_id or contexts.current_user_id()
+    return Path(contexts.chats_dir_for(owner, str(CHATS_DIR))) / f"{chat_id}.json"
+
+
+def _chat_sources(chat_id: str, owner_id: str | None = None) -> Path:
+    owner = owner_id or contexts.current_user_id()
+    return Path(contexts.sources_dir_for(owner, str(SOURCES_DIR))) / chat_id
+
+
+def _maybe_drop_guest(uid: str | None) -> None:
+    """Destroy a guest's ephemeral session once its last chat is gone."""
+    try:
+        if uid and contexts.is_guest_user(uid) and not chat_summaries(uid):
+            contexts.GUESTS.discard(uid)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def valid_id(chat_id: str) -> bool:
@@ -314,7 +333,7 @@ def load_chat(chat_id: str, owner_id: str | None = None) -> dict | None:
     code, findings or messages."""
     if not valid_id(chat_id):
         return None
-    data = _read_json(chat_path(chat_id), None)
+    data = _read_json(chat_path(chat_id, owner_id), None)
     if not isinstance(data, dict):
         return None
     if owner_id is not None and str(data.get("owner_id") or "") != str(owner_id):
@@ -324,7 +343,8 @@ def load_chat(chat_id: str, owner_id: str | None = None) -> dict | None:
 
 def save_chat(chat: dict) -> None:
     chat["updated_at"] = time.time()
-    _write_json(chat_path(chat["id"]), chat)
+    owner = chat.get("user_id") or chat.get("owner_id") or contexts.current_user_id()
+    _write_json(chat_path(chat["id"], owner), chat)
     _CHAT_SUMMARY_CACHE["at"] = 0.0
     # When this account turned Supabase auto-sync on, push the change in the
     # background. The hook itself is cheap and silent when not configured.
@@ -334,6 +354,29 @@ def save_chat(chat: dict) -> None:
 
 
 def chat_summaries(owner_id: str | None = None) -> list[dict]:
+    if owner_id is not None and contexts.is_guest_user(owner_id):
+        items = []
+        found = contexts.guest_dirs(owner_id)
+        gdir = Path(found[0]) if found else None
+        if gdir is not None and gdir.is_dir():
+            for path in gdir.glob("*.json"):
+                data = _read_json(path, None)
+                if not isinstance(data, dict):
+                    continue
+                run = data.get("run") or {}
+                items.append(
+                    {
+                        "id": data.get("id"),
+                        "title": data.get("title") or "New scan",
+                        "updated_at": data.get("updated_at") or 0,
+                        "target": data.get("target") or (data.get("source") or {}).get("path"),
+                        "files": int((data.get("source") or {}).get("files") or 0),
+                        "status": run.get("status") or "idle",
+                        "findings": len(data.get("findings") or []),
+                    }
+                )
+        items.sort(key=lambda item: item["updated_at"], reverse=True)
+        return items
     now = time.time()
     cached = _CHAT_SUMMARY_CACHE["items"]
     try:
@@ -397,7 +440,7 @@ def prune_empty_chats(keep: str | None = None) -> None:
         if time.time() - float(data.get("created_at") or 0) < 3600:
             continue
         path.unlink(missing_ok=True)
-        shutil.rmtree(SOURCES_DIR / path.stem, ignore_errors=True)
+        shutil.rmtree(_chat_sources(path.stem, str(data.get("owner_id") or "")), ignore_errors=True)
 
 
 def new_chat(title: str = "New scan", owner_id: str = "") -> dict:
@@ -563,7 +606,7 @@ def _display_path(path: Path) -> str:
 
 def refresh_source(chat: dict) -> None:
     """Add the files of one upload to the chat counters, with no second walk."""
-    dest = SOURCES_DIR / chat["id"]
+    dest = _chat_sources(chat["id"], str(chat.get("owner_id") or chat.get("user_id") or ""))
     source = chat.get("source") or {}
     files = [str(n) for n in (source.get("names") or [])]
     try:
@@ -593,7 +636,7 @@ def add_source_files(chat: dict, added: dict) -> None:
         if rel not in names and len(names) < 400:
             names.append(rel)
     chat["source"] = {
-        "path": _display_path(SOURCES_DIR / chat["id"]),
+        "path": _display_path(_chat_sources(chat["id"], str(chat.get("owner_id") or chat.get("user_id") or ""))),
         "files": int(source.get("files") or 0) + int(added.get("files") or 0),
         "bytes": int(source.get("bytes") or 0) + int(added.get("bytes") or 0),
         "names": names,
@@ -882,10 +925,16 @@ def read_fixes(run_dir: Path) -> list[dict]:
     return [item for item in data if isinstance(item, dict)]
 
 
-def run_snapshot() -> set[str]:
-    if not RUNS_DIR.is_dir():
+def run_snapshot(base: Path = RUNS_DIR) -> set[str]:
+    if not base.is_dir():
         return set()
-    return {p.name for p in RUNS_DIR.iterdir() if p.is_dir()}
+    return {p.name for p in base.iterdir() if p.is_dir()}
+
+
+def _runs_base(owner: str | None) -> Path:
+    """Where this owner's engine run directories live (temp dir for guests)."""
+    guest = contexts.guest_runs_dir(owner)
+    return guest if guest is not None else RUNS_DIR
 
 
 TARGET_RE = re.compile(r"^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,600}$")
@@ -959,6 +1008,11 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
     # No API key is required: without a provider the rules-only local engine
     # runs, so an upload can always start a real scan.
     mode = run_mode(owner) if route is not None else "local"
+    if contexts.is_guest_user(owner):
+        # Guests never leave the process: sandbox/host/swarm workers run
+        # elsewhere and could not honour the ephemeral guarantee.
+        mode = "local"
+    runs_base = _runs_base(owner)
 
     source = chat.get("source") or {}
     safe, problem = clean_target(target)
@@ -1024,14 +1078,15 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
         if python is None or not LOCAL_ENGINE.is_file():
             return {"ok": False, "reason": "no-uv"}
         run_name = f"local-{chat_id}-{time.strftime('%Y%m%d-%H%M%S')}"
+        runs_base.mkdir(parents=True, exist_ok=True)
         cmd = [
             python, str(LOCAL_ENGINE),
             "--source", chosen,
-            "--run-dir", str(RUNS_DIR / run_name),
+            "--run-dir", str(runs_base / run_name),
             "--instruction", instruction,
         ]
 
-    before = run_snapshot()
+    before = run_snapshot(runs_base)
     chat["run"] = {
         "status": "running",
         "started_at": time.time(),
@@ -1062,7 +1117,7 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
                 start_new_session=True,
             )
         except Exception as exc:  # noqa: BLE001
-            _finish(chat_id, 1, f"could not start the engine: {exc}", None)
+            _finish(chat_id, 1, f"could not start the engine: {exc}", None, runs_base)
             return
         with LOCK:
             LIVE[chat_id] = {"proc": proc}
@@ -1081,14 +1136,15 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
                     save_chat(current)
             if time.time() - last_probe > 2.0:
                 last_probe = time.time()
-                _probe_run(chat_id, before)
+                _probe_run(chat_id, before, runs_base)
         code = proc.wait()
-        _probe_run(chat_id, before)
+        _probe_run(chat_id, before, runs_base)
         with LOCK:
             LIVE.pop(chat_id, None)
-        _finish(chat_id, code, None, before)
+        _finish(chat_id, code, None, before, runs_base)
 
-    threading.Thread(target=worker, name=f"scan-{chat_id}", daemon=True).start()
+    _ctx = contextvars.copy_context()
+    threading.Thread(target=lambda: _ctx.run(worker), name=f"scan-{chat_id}", daemon=True).start()
     return {"ok": True}
 
 
@@ -1100,12 +1156,12 @@ def _findings_sig(findings: list[dict]) -> tuple:
     )
 
 
-def _probe_run(chat_id: str, before: set[str]) -> None:
+def _probe_run(chat_id: str, before: set[str], runs_base: Path = RUNS_DIR) -> None:
     """Find the run directory the engine created and copy its results in."""
-    new_dirs = [p for p in run_snapshot() - before if (p and (RUNS_DIR / p).is_dir())]
+    new_dirs = [p for p in run_snapshot(runs_base) - before if (p and (runs_base / p).is_dir())]
     if not new_dirs:
         return
-    newest = max((RUNS_DIR / name for name in new_dirs), key=lambda p: p.stat().st_mtime)
+    newest = max((runs_base / name for name in new_dirs), key=lambda p: p.stat().st_mtime)
     record = _read_json(newest / "run.json", {})
     with LOCK:
         chat = load_chat(chat_id)
@@ -1131,7 +1187,7 @@ def _probe_run(chat_id: str, before: set[str]) -> None:
             save_chat(chat)
 
 
-def _finish(chat_id: str, code: int, error: str | None, before: set[str] | None) -> None:
+def _finish(chat_id: str, code: int, error: str | None, before: set[str] | None, runs_base: Path = RUNS_DIR) -> None:
     with LOCK:
         chat = load_chat(chat_id)
         if chat is None:
@@ -1454,7 +1510,7 @@ def swarm_fix_prompt_text(chat_id: str) -> str:
 
 def swarm_patches_text(chat_id: str) -> str:
     """A unified diff between the uploaded source and the patched working copy."""
-    source = SOURCES_DIR / chat_id
+    source = _chat_sources(chat_id)
     work = SWARM_DIR / chat_id / "patched"
     if not source.is_dir() or not work.is_dir():
         return ""
@@ -1550,6 +1606,7 @@ def _roster() -> list[dict]:
     try:
         import swarm_engine  # noqa: PLC0415
 
+        swarm_engine.ensure_specialists()
         return swarm_engine.roster_public()
     except Exception:  # noqa: BLE001
         return []
@@ -1663,7 +1720,7 @@ def skill_text(skill_id: str, instruction: str) -> str:
 
 def _project_shape(chat_id: str) -> dict:
     """Measure the real source tree. The result picks the agent count."""
-    source = SOURCES_DIR / chat_id
+    source = _chat_sources(chat_id)
     files = 0
     total = 0
     chunks = 0
@@ -2347,7 +2404,9 @@ def _launch_swarm(chat_id: str, size: int = 0, connector_id: str = "",
     chat = load_chat(chat_id)
     if chat is None:
         return {"ok": False, "error": "The chat is not there."}
-    source = SOURCES_DIR / chat["id"]
+    if contexts.is_guest_user(str(chat.get("owner_id") or "")):
+        return {"ok": False, "error": "Guest mode never saves anything, so the swarm (a separate worker process) is off for guests. Sign in to run one — the in-app scan still works."}
+    source = _chat_sources(chat["id"], str(chat.get("owner_id") or ""))
     if not source.is_dir():
         cloud.restore_source(chat["id"], source)
     if not source.is_dir():
@@ -2540,7 +2599,7 @@ def autopilot_loop() -> None:
                             last_finish + interval * 60,
                         )
                         continue
-                    if not (SOURCES_DIR / chat_id).is_dir():
+                    if not _chat_sources(chat_id).is_dir():
                         store.autopilot_mark(chat_id, "waiting for source", now + max(60, interval * 30))
                         continue
                     result = _launch_swarm(
@@ -2629,8 +2688,9 @@ def _delete_account_data(uid: str) -> None:
             _kill_swarm(chat_id)
         except Exception:  # noqa: BLE001
             pass
-        chat_path(chat_id).unlink(missing_ok=True)
-        shutil.rmtree(SOURCES_DIR / chat_id, ignore_errors=True)
+        chat_path(chat_id, uid).unlink(missing_ok=True)
+        shutil.rmtree(_chat_sources(chat_id, uid), ignore_errors=True)
+        _maybe_drop_guest(uid)
         shutil.rmtree(SWARM_DIR / chat_id, ignore_errors=True)
         store.init()
         store.autopilot_delete(chat_id)
@@ -2710,7 +2770,8 @@ class Handler(BaseHTTPRequestHandler):
         if pending and not any(c.startswith(VISITOR_COOKIE + "=") for c in out):
             out.append(self._cookie_header(VISITOR_COOKIE, pending))
             try:
-                store.note_visit(pending, urlsplit(self.path).path)
+                if not contexts.is_guest():
+                    store.note_visit(pending, urlsplit(self.path).path)
             except Exception:  # noqa: BLE001
                 pass
         return out
@@ -2851,18 +2912,35 @@ class Handler(BaseHTTPRequestHandler):
         """Who is asking. A signed-in session always wins. Without one, each
         browser gets its own isolated identity: the owner's own browsers
         keep the operator account of this installation, and every
-        other browser gets a private guest account. Two visitors never share
-        chats, uploads, settings or API keys."""
+        other browser gets a private guest identity.
+
+        Guests are fully ephemeral: their row lives in the shared
+        in-memory database, their chats and uploads in a per-guest temp
+        tree, and no visit/activity analytics are recorded for them.
+        Nothing a guest does is ever saved to the persistent store, can
+        never be read by anyone else, and is destroyed with the process.
+        """
         user = store.session_user(self._cookie(SESSION_COOKIE))
         if user and user.get("provider") == "guest":
             # A session should never belong to a guest identity; ignore it.
             user = None
         if user:
+            contexts.set_current(user["id"], False)
             return user
         vid = self._vid()
         if vid and vid in store.operator_vids():
-            return store.local_user()
-        return store.guest_user(vid or "")
+            user = store.local_user()
+            contexts.set_current(user["id"], False)
+            return user
+        contexts.set_current(None, True)
+        guest = dict(store.guest_user(vid or ""))
+        guest["is_guest"] = True
+        contexts.set_current(guest["id"], True)
+        try:
+            contexts.GUESTS.get_or_create(guest["id"])
+        except Exception:  # noqa: BLE001
+            pass
+        return guest
 
     def _vid(self) -> str | None:
         """The visitor id of this browser. A browser without one is given a
@@ -2973,7 +3051,11 @@ class Handler(BaseHTTPRequestHandler):
         cookies: list[str] = []
         vid = self._cookie(VISITOR_COOKIE)
         if vid is None or path in {"/", "/welcome"}:
-            vid = store.note_visit(vid, path)
+            if self._cookie(SESSION_COOKIE) or (vid and vid in store.operator_vids()):
+                vid = store.note_visit(vid, path)
+            else:
+                # Guest visit: mint/keep the cookie, record nothing.
+                vid = vid or uuid.uuid4().hex
             cookies.append(self._cookie_header(VISITOR_COOKIE, vid))
         if path == "/app":
             self._serve("index.html", cookies)
@@ -3326,7 +3408,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._step_up():
             return
-        if not (SOURCES_DIR / chat_id).is_dir():
+        if not _chat_sources(chat_id).is_dir():
             self._json(HTTPStatus.OK, {"ok": False, "error": "Add the source code first."})
             return
         ids = body.get("finding_ids")
@@ -3669,7 +3751,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not prompt:
             self._json(HTTPStatus.OK, {"ok": False, "error": "Write what you want the connector to do."})
             return
-        source = SOURCES_DIR / chat["id"]
+        source = _chat_sources(chat["id"], str(chat.get("owner_id") or ""))
         result = connectors.run_on_chat(cid, chat["id"], source, prompt, tool=tool, args=args)
         name = str(result.get("connector") or row["name"])
         if result.get("ok") or result.get("output"):
@@ -3706,6 +3788,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- routes
     def do_GET(self) -> None:  # noqa: N802
+        _tok = contexts.set_current(None, False)
+        try:
+            self._do_GET()
+        finally:
+            contexts.CURRENT_USER_ID.reset(_tok[0])
+            contexts.CURRENT_GUEST.reset(_tok[1])
+
+    def _do_GET(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         try:
             if not self._rate_ok(1800):
@@ -3797,6 +3887,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload["local_model"] = True
                 try:
                     import swarm_engine as _swarm_mod  # noqa: PLC0415
+                    _swarm_mod.ensure_specialists()
                     payload["swarm_agents"] = len(_swarm_mod.AGENT_ROSTER)
                     payload["swarm_subagents"] = len(_swarm_mod.SUBAGENTS)
                 except Exception:  # noqa: BLE001
@@ -3976,6 +4067,14 @@ class Handler(BaseHTTPRequestHandler):
             self._server_error(exc)
 
     def do_POST(self) -> None:  # noqa: N802
+        _tok = contexts.set_current(None, False)
+        try:
+            self._do_POST()
+        finally:
+            contexts.CURRENT_USER_ID.reset(_tok[0])
+            contexts.CURRENT_GUEST.reset(_tok[1])
+
+    def _do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         try:
             if not self._rate_ok(360):
@@ -4196,7 +4295,10 @@ class Handler(BaseHTTPRequestHandler):
                 if chat is None:
                     self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown chat"})
                     return
-                result = cloud.sync_source(chat["id"], SOURCES_DIR / chat["id"])
+                if contexts.is_guest_user(str(chat.get("owner_id") or "")):
+                    self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Guest data is never saved or synced. Sign in to use cloud sync."})
+                    return
+                result = cloud.sync_source(chat["id"], _chat_sources(chat["id"], str(chat.get("owner_id") or "")))
                 self._json(HTTPStatus.OK, result)
                 return
             if path == "/api/chats":
@@ -4261,6 +4363,14 @@ class Handler(BaseHTTPRequestHandler):
         self.do_POST()
 
     def do_DELETE(self) -> None:  # noqa: N802
+        _tok = contexts.set_current(None, False)
+        try:
+            self._do_DELETE()
+        finally:
+            contexts.CURRENT_USER_ID.reset(_tok[0])
+            contexts.CURRENT_GUEST.reset(_tok[1])
+
+    def _do_DELETE(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         self._raw_body = self._read_raw_body(MAX_JSON_BODY)
         # Its own bucket: sharing "http:all" with GET/POST would let ordinary
@@ -4284,8 +4394,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         stop_scan(chat_id)
         _kill_swarm(chat_id)
-        chat_path(chat_id).unlink(missing_ok=True)
-        shutil.rmtree(SOURCES_DIR / chat_id, ignore_errors=True)
+        chat_path(chat_id, uid).unlink(missing_ok=True)
+        shutil.rmtree(_chat_sources(chat_id, uid), ignore_errors=True)
+        _maybe_drop_guest(uid)
         shutil.rmtree(SWARM_DIR / chat_id, ignore_errors=True)
         store.init()
         store.autopilot_delete(chat_id)
@@ -4588,7 +4699,7 @@ class Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             if remaining:
                 raise ValueError(f"the upload stopped {remaining} bytes short")
-            dest = SOURCES_DIR / chat["id"]
+            dest = _chat_sources(chat["id"], str(chat.get("owner_id") or chat.get("user_id") or ""))
             added = extract_upload(tmp, dest, full_name or name)
         except Exception as exc:  # noqa: BLE001
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"could not unpack {name}: {exc}"})
@@ -4627,7 +4738,7 @@ class Handler(BaseHTTPRequestHandler):
         user = self._user()
         store.bump_use(user["id"] if user else None)
         store.activity_add(user["id"] if user else None, chat["id"], "upload", text[:500])
-        if cloud.configured():
+        if cloud.configured() and not contexts.is_guest():
             threading.Thread(
                 target=cloud.sync_source, args=(chat["id"], dest), name=f"cloud-{chat['id'][:6]}", daemon=True
             ).start()
@@ -4698,8 +4809,9 @@ class Handler(BaseHTTPRequestHandler):
         if name not in {"fixes.diff", "FIXES.md", "report.md"}:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown file"})
             return
-        run_dir = (RUNS_DIR / run_name).resolve()
-        if RUNS_DIR.resolve() not in run_dir.parents:
+        runs_base = _runs_base(str(chat.get("owner_id") or ""))
+        run_dir = (runs_base / run_name).resolve()
+        if runs_base.resolve() not in run_dir.parents:
             self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
             return
         path = run_dir / name

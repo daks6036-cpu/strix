@@ -1885,11 +1885,65 @@ WAVE8_SUBAGENTS = [
     {"name": "Exportscope", "focus": "check sensitive exports scoped to the requesting account"},
 ]
 
+WAVE10_AGENTS = [
+    {"name": "Vmwardminster", "lens": "Code injection and remote code execution via Node vm: runInNewContext, Script compilation and evaluating untrusted strings as code in a sandbox.", "tools": ["vuln_lenses:injection-code", "vm-context code execution scan", "rule:node-vm-user-code"]},
+    {"name": "Hosttrustwick", "lens": "Host header trust and open redirect: X-Forwarded-Host and Host values used to build password-reset and verification links, account takeover by link poisoning.", "tools": ["vuln_lenses:open-redirect", "forwarded-host poisoning scan", "rule:forwarded-host-poisoning"]},
+    {"name": "Corsreflectthorpe", "lens": "CORS headers misconfiguration: Access-Control-Allow-Origin reflecting the request Origin with credentials, headers and CORS policy review.", "tools": ["vuln_lenses:headers-cors", "origin reflection scan", "rule:cors-origin-reflection"]},
+    {"name": "Debugbypassborough", "lens": "Authentication bypass by debug header: X-Debug and X-Admin headers that skip session checks, privilege doors left in production code.", "tools": ["vuln_lenses:auth-session", "debug bypass scan", "rule:debug-header-auth-bypass"]},
+    {"name": "Xpathguardchester", "lens": "XPath injection and XML query code injection: concatenated XPath expressions and evaluator calls built from user input.", "tools": ["vuln_lenses:injection-code", "xpath injection scan", "rule:xpath-injection"]},
+    {"name": "Ldapwatchminster", "lens": "LDAP injection: search filters built by interpolation, wildcard enumeration and authentication filter rewrite through code injection of filter metacharacters.", "tools": ["vuln_lenses:injection-code", "ldap filter scan", "rule:ldap-injection"]},
+    {"name": "Loginjectwick", "lens": "Log injection and log forging: raw request values written to logs, forged entries and poisoned evidence trails in logging output.", "tools": ["vuln_lenses:logging", "log injection scan", "rule:log-injection-user-input"]},
+    {"name": "Phpincludemere", "lens": "PHP file inclusion and path traversal: include and require paths built from user input, local file inclusion to code execution.", "tools": ["vuln_lenses:path-traversal", "php inclusion scan", "rule:php-include-user-input"]},
+    {"name": "Roleledgerford", "lens": "Legal compliance: data controller and processor roles per service, privacy law duties, GDPR accountability for who decides purposes.", "tools": ["legal:data-controller-roles", "controller/processor roles scan"]},
+    {"name": "Encryptledgerwick", "lens": "Legal and security statements: encryption in transit (TLS) and at rest (AES) described for enterprise security questionnaires.", "tools": ["legal:encryption-stated", "encryption statement scan"]},
+    {"name": "Subnoticechester", "lens": "Legal compliance: sub-processor change notice, advance notification commitments and objection windows in data processing agreements.", "tools": ["legal:subprocessor-change-notice", "sub-processor notice scan"]},
+    {"name": "Exitdatathorpe", "lens": "Legal compliance: customer data return and deletion on contract termination, export windows and exit clauses for enterprise buyers.", "tools": ["legal:data-return-on-termination", "termination data scan"]},
+    {"name": "Dpawatchminster", "lens": "Legal compliance: data processing agreements, processor contracts, transfer safeguards and customer breach duties.", "tools": ["legal:dpa-available", "dpa coverage scan"]},
+    {"name": "Prenoticeborough", "lens": "Legal compliance: notice periods before privacy policy or terms materially change, policy change notification commitments.", "tools": ["legal:policy-change-notification", "policy notice scan"]},
+    {"name": "Metadescwick", "lens": "UI quality and accessibility: missing meta descriptions, generated head sections with empty search and social metadata.", "tools": ["vuln_lenses:ui-quality", "meta description scan", "slop:missing-meta-description"]},
+    {"name": "Altnameschester", "lens": "Accessibility alt text quality: generic alt filler like 'image' or 'photo', aria labels and screen-reader meaningful descriptions.", "tools": ["vuln_lenses:ui-quality", "generic alt audit", "slop:generic-alt-text"]},
+    {"name": "Blanktargetthorpe", "lens": "UI quality link hygiene: target blank without rel noopener, reverse tabnabbing and generated external link patterns.", "tools": ["vuln_lenses:ui-quality", "target-blank audit", "slop:target-blank-noopener"]},
+    {"name": "Titlecheckminster", "lens": "Accessibility headings and titles: missing or empty page title elements, Untitled tabs and heading order in generated documents.", "tools": ["vuln_lenses:ui-quality", "page title audit", "slop:missing-page-title"]},
+    {"name": "Relnooperwick", "lens": "UI quality: noopener and noreferrer discipline on new-tab links, accessible link names and focus order across templates.", "tools": ["vuln_lenses:ui-quality", "link rel audit"]},
+    {"name": "Routecheckborough", "lens": "Test quality: routes exercised end-to-end or never called, endpoint coverage measured from the tester bench against production load paths.", "tools": ["test_review:routes-untested", "route coverage audit"]},
+    {"name": "Bootwatchchester", "lens": "Test performance under pressure: real servers booted inside test modules, slow port-bound suites, in-process test clients preferred.", "tools": ["test_review:server-boot-in-tests", "server boot scan"]},
+    {"name": "Flushguardwick", "lens": "Test isolation: whole-database flushes and delete-all calls in tests, order coupling and destroyed-data hazards.", "tools": ["test_review:database-flush-in-tests", "flush guard audit"]},
+    {"name": "Clocktestminster", "lens": "Flaky test hunting: live-clock assertions with Date.now and datetime.now that flip at midnight, month ends and leap days.", "tools": ["test_review:clock-dependent-tests", "clock dependence scan"]},
+    {"name": "Isofixthorpe", "lens": "Tester discipline: isolated fixtures, deterministic data, one reason per failing test and behaviour under repeated runs.", "tools": ["test_review:status-only-assertions", "test isolation audit"]},
+]
+
+WAVE10_SUBAGENTS = [
+    {"name": "Vmling", "focus": "check vm.Script and runInNewContext never receive variable code"},
+    {"name": "Hostling", "focus": "check reset and verify links use a configured canonical base URL"},
+    {"name": "Corsling", "focus": "check allow-origin never echoes arbitrary request origins"},
+    {"name": "Debugling", "focus": "check no x-debug or x-admin header reaches an auth decision"},
+    {"name": "Xpathling", "focus": "check XPath expressions use bound variables, never concatenation"},
+    {"name": "Ldapling", "focus": "check LDAP filter values pass through escape_filter_chars"},
+    {"name": "Logling", "focus": "check request values are sanitised before they reach log lines"},
+    {"name": "Incling", "focus": "check include paths resolve through fixed allow-list maps"},
+    {"name": "Roleling", "focus": "check controller and processor roles are named per service"},
+    {"name": "Cryptling", "focus": "check TLS and at-rest encryption claims match the real configuration"},
+    {"name": "Subnotling", "focus": "check sub-processor notice periods are stated in days"},
+    {"name": "Exitling", "focus": "check termination export windows and deletion timelines are stated"},
+    {"name": "Dpaling", "focus": "check a DPA exists wherever customer data is processed"},
+    {"name": "Prenotling", "focus": "check material policy changes carry an advance notice commitment"},
+    {"name": "Metaling", "focus": "check every public page ships a real meta description"},
+    {"name": "Altling", "focus": "check image alt text describes the picture or marks it decorative"},
+    {"name": "Blankling", "focus": "check new-tab links carry noopener protection"},
+    {"name": "Titleling", "focus": "check every document has a specific non-empty title"},
+    {"name": "Relling", "focus": "check noreferrer accompanies noopener on external links"},
+    {"name": "Routeling", "focus": "check each critical route is called from at least one test"},
+    {"name": "Bootling", "focus": "check suites use in-process clients instead of booting servers"},
+    {"name": "Flushling", "focus": "check no test truncates shared or production-adjacent databases"},
+    {"name": "Clockling", "focus": "check date assertions freeze or inject the clock"},
+    {"name": "Isoling", "focus": "check fixtures are isolated and data is deterministic per test"},
+]
+
 # Combine all waves. The roster count is the real number shown in the UI.
-SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS + WAVE8_SUBAGENTS
+SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS + WAVE8_SUBAGENTS + WAVE10_SUBAGENTS
 
 AGENT_ROSTER: list[dict] = []
-for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS):
+for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS + WAVE10_AGENTS):
     _item = dict(_role)
     _item["subagents"] = [
         SUBAGENTS[(_i * 2) % len(SUBAGENTS)],
@@ -1930,8 +1984,119 @@ def roster_public() -> list[dict]:
                       "subagents": [s["name"] for s in r.get("subagents") or []]}
         if r.get("tools"):
             item["tools"] = list(r["tools"])
+        if r.get("spawned"):
+            item["spawned"] = True
+            item["parent"] = r.get("parent")
+            item["inherited"] = r.get("inherited")
         out.append(item)
     return out
+
+
+# ------------------------------------------------- spawning: agents that
+# teach new agents. A spawned specialist inherits its parent's tools and the
+# lens checks for its categories (the parent's trained knowledge), gets a
+# unique roster name, and joins the roster for every later pass — stats,
+# dashboard and category routing included, because AGENT_ROSTER and
+# build_category_agents both pick it up.
+
+SPAWNED_AGENTS: list[dict] = []
+_SPAWN_LOCK = threading.Lock()
+_SPAWN_PLACES = ["minster", "chester", "wick", "thorpe", "borough", "fieldgate",
+                 "portway", "bridgewell", "kirkgate", "strand"]
+
+
+def _all_agent_names() -> set:
+    return {a.get("name") for a in AGENT_ROSTER} | {a.get("name") for a in SPAWNED_AGENTS}
+
+
+def spawn_specialist(parent_name: str | None = None, specialty: str = "",
+                     lens_id: str | None = None) -> dict:
+    """Create a new specialist inheriting its parent's trained knowledge.
+
+    The child receives the parent's tool list plus the lens checks for every
+    category it will work (``vuln_lenses`` checks are the knowledge books),
+    a lens sentence recording its provenance, and a unique name. It is
+    appended to the live roster, so counts, category routing and the next
+    run's seeding all include it immediately.
+    """
+    with _SPAWN_LOCK:
+        parent = next((a for a in AGENT_ROSTER if a.get("name") == parent_name), None)
+        if parent is None:
+            parent = next((a for a in AGENT_ROSTER if a.get("tools")), AGENT_ROSTER[0])
+        cats: list[str] = []
+        if lens_id and vuln_lenses is not None and lens_id in vuln_lenses.category_keys():
+            cats = [lens_id]
+        elif specialty and vuln_lenses is not None:
+            cats = vuln_lenses.classify_lens(specialty)
+        if not cats and vuln_lenses is not None:
+            cats = vuln_lenses.classify_lens(parent.get("lens") or "")
+        if not cats:
+            cats = ["injection-code"]
+        tools = list(parent.get("tools") or [])
+        for cat in cats:
+            tag = f"vuln_lenses:{cat}"
+            if tag not in tools:
+                tools.append(tag)
+        if specialty:
+            tag = f"spawn scan: {specialty[:60]}"
+            if tag not in tools:
+                tools.append(tag)
+        checks = 0
+        if vuln_lenses is not None:
+            for cat in cats:
+                entry = vuln_lenses.CATEGORIES.get(cat) or {}
+                checks += len(entry.get("checks") or [])
+        words = [w for w in re.findall(r"[A-Za-z]+", specialty or cats[0]) if w]
+        stem = "".join(w.capitalize() for w in words[:2]) or "Spawn"
+        taken = _all_agent_names()
+        name = stem
+        place_i = 0
+        while name in taken:
+            name = stem + _SPAWN_PLACES[place_i % len(_SPAWN_PLACES)]
+            place_i += 1
+            if place_i > 500:
+                name = f"{stem}spawn{place_i}"
+                break
+        inherited = {"from": parent.get("name"), "categories": list(cats),
+                     "lens_checks": checks, "tools": len(tools)}
+        agent = {"name": name,
+                 "lens": (f"Spawned specialist ({specialty or cats[0]}) trained by "
+                          f"{parent.get('name')}: inherits its tools and the "
+                          f"{', '.join(cats)} lens checks ({checks} checks) to work "
+                          f"that ground independently."),
+                 "tools": tools, "spawned": True,
+                 "parent": parent.get("name"), "inherited": inherited}
+        AGENT_ROSTER.append(agent)
+        SPAWNED_AGENTS.append(agent)
+        return {"name": name, "lens": agent["lens"], "tools": list(tools),
+                "spawned": True, "parent": parent.get("name"),
+                "inherited": inherited, "subagents": []}
+
+
+def ensure_specialists(categories: list[str] | None = None, min_per_cat: int = 2) -> list[str]:
+    """Guarantee every category has at least ``min_per_cat`` specialists.
+
+    Any thin category spawns a new agent inheriting a covering parent's
+    knowledge. Returns the names spawned. Called at swarm run start (in
+    every process that runs the swarm) and before launches in the server.
+    """
+    if vuln_lenses is None:
+        return []
+    cats = categories or vuln_lenses.category_keys()
+    tally: dict[str, int] = {}
+    parents: dict[str, str] = {}
+    for agent in AGENT_ROSTER:
+        for cat in vuln_lenses.classify_lens(agent.get("lens") or ""):
+            tally[cat] = tally.get(cat, 0) + 1
+            parents.setdefault(cat, agent.get("name"))
+    spawned: list[str] = []
+    for cat in cats:
+        while tally.get(cat, 0) < min_per_cat:
+            child = spawn_specialist(parent_name=parents.get(cat), lens_id=cat,
+                                     specialty=f"{cat} coverage")
+            spawned.append(child["name"])
+            tally[cat] = tally.get(cat, 0) + 1
+    return spawned
 
 
 def role_for(agent: int | None) -> dict:
@@ -3780,6 +3945,7 @@ def main() -> int:
 
     role = args.instruction.strip()[:2000]
     AGENT_ROLE_BY_ID.clear()
+    ensure_specialists()
     id_by_index: dict[int, int] = {}
     now = time.time()
     with store._LOCK, store.conn() as db:  # noqa: SLF001

@@ -132,27 +132,29 @@ function check(name, ok, detail = "") {
     await lpage.evaluate(() => document.documentElement.dataset.theme || "none"));
   check("landing has both scrolling marquees (stack + personas)",
     (await lpage.locator(".marquee-track .mq-group").count()) === 4, "marquee missing");
-  check("landing has the 3D hero scene + canvas",
-    (await lpage.locator("#hero-canvas").count()) === 1 && (await lpage.locator(".hero-scene .cube .face").count()) === 6,
+  check("landing device scene has fanned cards and no canvas",
+    (await lpage.locator(".fan-card").count()) === 5 && (await lpage.locator(".laptop .lap-screen .terminal").count()) === 1 && (await lpage.locator("#hero-canvas").count()) === 0,
     "scene/canvas missing");
-  const tiltBox = await lpage.locator(".terminal[data-tilt]").boundingBox();
+  const tiltBox = await lpage.locator(".device-tilt[data-tilt]").boundingBox();
   if (tiltBox) {
     await lpage.mouse.move(tiltBox.x + tiltBox.width * 0.82, tiltBox.y + tiltBox.height * 0.3);
     await lpage.waitForTimeout(350);
   }
-  check("landing terminal tilts in 3D under the pointer",
+  check("landing device tilts in 3D under the pointer",
     await lpage.evaluate(() => {
-      const el = document.querySelector(".terminal[data-tilt]");
+      const el = document.querySelector(".device-tilt[data-tilt]");
       return !!el && getComputedStyle(el).transform !== "none" && getComputedStyle(el).transform.includes("matrix3d");
     }),
     "no 3D transform after mouse move");
   await lpage.waitForFunction(() => {
     const r = document.getElementById("st-rules");
-    return r && r.textContent === "334";
+    return r && r.textContent === "342";
   }, undefined, { timeout: 4000 }).catch(() => {});
   check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "13" &&
     (await lpage.locator("#st-lenses").textContent()) === "48" &&
-    (await lpage.locator("#st-rules").textContent()) === "334",
+    (await lpage.locator("#st-rules").textContent()) === "342" &&
+    (await lpage.locator("#st-swarm").textContent()) === "905" &&
+    (await lpage.locator("#st-legal").textContent()) === "70",
     `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
   await lpage.locator("#nav-signin").click();
   await lpage.waitForTimeout(250);
