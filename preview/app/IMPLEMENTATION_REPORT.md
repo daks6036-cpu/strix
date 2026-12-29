@@ -1156,3 +1156,68 @@ reason about apps under pressure and load, and agents must be able to work
 - Screenshots: `.shots/wave8-hero.png`, `.shots/wave8-platform.png` (new
   enterprise + sign-in cards), `.shots/wave8-dash-tools.png`,
   `.shots/wave8-target-signin.png` (vault card with saved-status line).
+
+## Addendum 13 — wave 9: landing rebuilt on a 12-column grid with a WebGL hero and per-card 3D visuals
+
+The feedback was blunt: the landing looked flat and template-grade. This wave
+rebuilds its presentation layer from the tokens up (no counts, engine or copy
+changes; the pinned browser assertions — hero, both marquees, cube scene,
+terminal tilt, 13/48/334 — all still pass).
+
+- **12-column grid system** (`.wrap12` + `.s2`–`.s8` spans, fluid gaps via
+  `clamp()`): the hero runs 7/5, section heads split title 8 / lede 4, the
+  platform cards become an asymmetric bento (5/7, 4/4/4, 6/3/3), the five
+  meters sit at 2/2/2/2 with the featured Overall at 4, the stat strip gains
+  swarm (881) and legal (66) cells at span 2, and security/foundation use
+  7/5 and 8/4 splits. A faint 12-column guide field is drawn behind the hero.
+  Responsive rules collapse spans at 1020px and 620px; a gap-starvation bug
+  found by probing (36px gaps × 11 > a 354px container) is fixed with fluid
+  gaps.
+- **Formal type scale**: display `clamp(38px, 6.2vw, 84px)` at 0.98 leading,
+  h2 up to 54px, lead text to 20px, stat numerals to 44px, Space Grotesk
+  display face throughout.
+- **Three-accent system**: `--acc1/--acc2/--acc3` alias the theme's accent,
+  accent-2 and warn, and drive the gradient headline text, stat numerals,
+  scroll-progress hairline, a third body wash, the feature-icon colour cycle
+  (1-2-3 rhythm), security heading colours, and the WebGL shader (below).
+  All 11 themes restyle the page consistently.
+- **WebGL hero**: the 2D canvas sphere is replaced by a fullscreen fragment
+  shader — domain-warped fbm aurora in the theme's three accent colours with
+  a twinkling starfield, pointer-reactive warp, radial mask. Colours are read
+  live from `--accent-rgb`/`--accent-2-rgb`/`--warn-rgb` and re-read on theme
+  change; rendering pauses off-screen or when the tab is hidden, renders one
+  static frame under reduced motion, and falls back to the 2D sphere when
+  WebGL is unavailable. First pass was too bright (washed-out cyan flood);
+  re-tuned to a deep, subordinate glow after screenshot review.
+- **A 3D visual in every card**: 21 CSS-3D scenes (animated bars, orbits with
+  satellites, spinning cubes, floating stacks, scan planes, counter-rotating
+  rings, helixes) across platform, how-it-works, security and the new Arsenal
+  bento. The existing pointer-tilt handler now also writes unitless
+  `--mxp/--myp`, and `.viz-inner` rotates in 3D from them while its card is
+  hovered; card titles/icons/numbers lift on translateZ for layered depth.
+  Agent chips gain a tiny orbiting satellite glyph.
+- **New Arsenal section** (04): six large engine cards with count-up numerals
+  (334 rules, 48 lenses, 66 legal, pressure suite, 881 swarm, Deep Review
+  taint) in a 7/5 alternating bento; eyebrow numbering shifts downstream.
+- **Hierarchy & motion**: every band gets a giant outlined ghost word
+  (EXECUTE, ROSTER, CONSOLE, ARSENAL, METERS, HARDENED, SOURCE) that drifts
+  horizontally with scroll progress (`--sp` per band, rAF-throttled);
+  staggered reveals now write per-child `--sd` delays (85ms steps) inside
+  `.stagger` groups on top of the existing scroll-arming; nav gains a
+  scrollspy active state with underline sweeps, buttons gain arrow nudges,
+  footer links slide, and the CTA sits inside counter-rotating orbital rings.
+  Everything still collapses under `prefers-reduced-motion`.
+
+### Evidence (executed this run)
+- Probes: WebGL active (`__heroGL`), canvas sized; tilt verified live —
+  card `tilt-live`, `--mxp 0.820`, viz-inner computed `matrix3d`; scrollspy
+  sets `#meters` active; stat count-ups land on 13/881/66; 21 card visuals
+  present; zero console errors.
+- Mobile 390px: initial probe caught the copy column at 396px (grid gap
+  starvation); after the fluid-gap fix the column measures exactly 354px
+  and the full lede wraps inside the viewport.
+- Full suite: **251 executed, 251 passed, 0 failed**, browser section
+  included, zero console errors.
+- Screenshots: `.shots/wave9-hero2.png`, `.shots/wave9-platform.png`,
+  `.shots/wave9-arsenal.png`, `.shots/wave9-meters.png`,
+  `.shots/wave9-cta.png`, `.shots/wave9-mobile3.png`.

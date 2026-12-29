@@ -55,8 +55,8 @@
   <section class="hero">
     <canvas id="hero-canvas" aria-hidden="true"></canvas>
     <div class="floor-wrap" aria-hidden="true"><div class="grid-floor"></div></div>
-    <div class="hero-in">
-      <div class="hero-copy rise">
+    <div class="hero-in wrap12">
+      <div class="hero-copy rise s7">
         <p class="eyebrow"><span class="live-dot"></span>Application security, executed</p>
         <h1>Your code has holes.<br /><span class="accent-grad">Find them</span><br />before they do.</h1>
         <p class="lede">
@@ -68,13 +68,13 @@
           and your code never leaves your server.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary btn-lg" href="/app">Start a security scan</a>
+          <a class="btn btn-primary btn-lg" href="/app">Start a security scan <span class="arr">→</span></a>
           <button class="btn btn-ghost btn-lg" id="hero-register" type="button">Create an account</button>
         </div>
         <p class="hero-note">Private per-browser workspace · files never leave your server · Apache-2.0 foundation</p>
       </div>
 
-      <figure class="hero-art rise rise-2" aria-hidden="true">
+      <figure class="hero-art rise rise-2 s5" aria-hidden="true">
         <div class="hero-scene" id="hero-scene" aria-hidden="true">
           <div class="scene-tilt">
           <div class="cube">
@@ -130,11 +130,13 @@
       </figure>
     </div>
 
-    <dl class="stat-strip rise rise-3" id="stats">
-      <div class="stat" data-tilt="5"><dt>Specialist agents</dt><dd id="st-agents">13</dd></div>
-      <div class="stat" data-tilt="5"><dt>Detection lenses</dt><dd id="st-lenses">48</dd></div>
-      <div class="stat" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">334</dd></div>
-      <div class="stat" data-tilt="5"><dt>API keys required</dt><dd>0</dd></div>
+    <dl class="stat-strip wrap12 rise rise-3" id="stats">
+      <div class="stat s2" data-tilt="5"><dt>Specialist agents</dt><dd id="st-agents">13</dd></div>
+      <div class="stat s2" data-tilt="5"><dt>Detection lenses</dt><dd id="st-lenses">48</dd></div>
+      <div class="stat s2" data-tilt="5"><dt>Static rules</dt><dd id="st-rules">334</dd></div>
+      <div class="stat s2" data-tilt="5"><dt>Swarm agents</dt><dd id="st-swarm">881</dd></div>
+      <div class="stat s2" data-tilt="5"><dt>Legal checks</dt><dd id="st-legal">66</dd></div>
+      <div class="stat s2" data-tilt="5"><dt>API keys required</dt><dd>0</dd></div>
     </dl>
 
     <p class="mq-label">Scans code written in</p>
@@ -154,27 +156,36 @@
 
   <!-- ========================================================= how it works -->
   <section class="band" id="how">
+    <div class="ghost-word" aria-hidden="true">EXECUTE</div>
     <div class="band-in">
-      <p class="eyebrow rise"><span class="eyebrow-num">01</span>How it works</p>
-      <h2 class="rise">Three steps. Real results.</h2>
-      <div class="how-grid">
-        <div class="how-card tilt-glare rise rise-1" data-tilt="4">
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">01</span>How it works</p>
+          <h2 class="rise">Three steps. Real results.</h2>
+        </div>
+        <p class="sec-lede s4 rise">Three moves from zip to verdict — each one logged, and every finding traceable to the exact line that produced it.</p>
+      </div>
+      <div class="how-grid wrap12 stagger">
+        <div class="how-card tilt-glare rise rise-1 s4" data-tilt="4">
           <span class="how-num">01</span>
+          <div class="viz sm v-stack" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i></div></div>
           <h3>Upload your code</h3>
           <p>Drop a zip, a tarball or a whole source folder. It lands in your
           private workspace and the scan starts immediately — no sign-in wall,
           no configuration ritual.</p>
         </div>
-        <div class="how-card tilt-glare rise rise-2" data-tilt="4">
+        <div class="how-card tilt-glare rise rise-2 s4" data-tilt="4">
           <span class="how-num">02</span>
+          <div class="viz sm v-orbit" aria-hidden="true"><div class="viz-inner"><div class="orbit"><div class="spin"><i class="sat"></i></div></div><div class="orbit orbit-2"><div class="spin rev"><i class="sat sat2"></i></div></div><div class="core-dot"></div></div></div>
           <h3>The pipeline executes</h3>
           <p>The reconnaissance agent inventories your stack. Six domain
           agents run the rule engine and the lens engine over the files they
           own. Every step is logged; every finding names the agent that
           produced it.</p>
         </div>
-        <div class="how-card tilt-glare rise rise-3" data-tilt="4">
+        <div class="how-card tilt-glare rise rise-3 s4" data-tilt="4">
           <span class="how-num">03</span>
+          <div class="viz sm v-scan" aria-hidden="true"><div class="viz-inner"><div class="plane"></div><i class="scanline"></i></div></div>
           <h3>Verified report, honest states</h3>
           <p>The verification agent re-reads the matched line in your current
           source and marks each finding confirmed, potential or unverified.
@@ -187,89 +198,108 @@
 
   <!-- ============================================================= agents -->
   <section class="band band-alt" id="agents">
+    <div class="ghost-word" aria-hidden="true">ROSTER</div>
     <div class="band-in">
-      <p class="eyebrow rise"><span class="eyebrow-num">02</span>The roster — every name is real</p>
-      <h2 class="rise">Thirteen agents. Defined jobs. Visible work.</h2>
-      <p class="band-lede rise">This platform does not claim hundreds of agents
-      that do nothing. These thirteen exist, execute and log every run. When one
-      cannot run — no frontend files, no findings to verify — it reports
-      itself inactive instead of pretending.</p>
-      <div class="agent-grid">
-        <div class="agent-chip rise rise-1" data-tilt="4"><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
-        <div class="agent-chip rise rise-1" data-tilt="4"><b>Reconnaissance</b><span>files, stack, entry points</span></div>
-        <div class="agent-chip rise rise-2" data-tilt="4"><b>Static Analysis</b><span>334 rules + 48 lenses</span></div>
-        <div class="agent-chip rise rise-2" data-tilt="4"><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
-        <div class="agent-chip rise rise-3" data-tilt="4"><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
-        <div class="agent-chip rise rise-3" data-tilt="4"><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
-        <div class="agent-chip rise rise-4"><b>Frontend Security</b><span>XSS, client secrets, headers</span></div>
-        <div class="agent-chip rise rise-4"><b>Backend Security</b><span>injection, SSRF, uploads</span></div>
-        <div class="agent-chip rise rise-4"><b>Legal &amp; Compliance</b><span>privacy, consent, deletion, billing</span></div>
-        <div class="agent-chip rise rise-5"><b>UI &amp; Accessibility</b><span>alt text, labels, focus, headings</span></div>
-        <div class="agent-chip rise rise-5"><b>Deep Review</b><span>taint tracking, route protection, beyond the rules</span></div>
-        <div class="agent-chip rise rise-5"><b>Verification &amp; Testing</b><span>re-checks every evidence line, reviews tests &amp; performance</span></div>
-        <div class="agent-chip rise rise-5"><b>Report Generation</b><span>structured, honest reports</span></div>
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">02</span>The roster — every name is real</p>
+          <h2 class="rise">Thirteen agents. Defined jobs. Visible work.</h2>
+        </div>
+        <p class="sec-lede s4 rise">This platform does not claim hundreds of agents
+        that do nothing. These thirteen exist, execute and log every run. When one
+        cannot run — no frontend files, no findings to verify — it reports
+        itself inactive instead of pretending.</p>
+      </div>
+      <div class="agent-grid stagger">
+        <div class="agent-chip rise rise-1" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Orchestrator</b><span>plans, schedules, aggregates</span></div>
+        <div class="agent-chip rise rise-1" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Reconnaissance</b><span>files, stack, entry points</span></div>
+        <div class="agent-chip rise rise-2" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Static Analysis</b><span>334 rules + 48 lenses</span></div>
+        <div class="agent-chip rise rise-2" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Authentication</b><span>session, JWT, privilege, CSRF</span></div>
+        <div class="agent-chip rise rise-3" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>API Security</b><span>GraphQL, mass assignment, CORS</span></div>
+        <div class="agent-chip rise rise-3" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Dependency Analysis</b><span>supply chain + manifests</span></div>
+        <div class="agent-chip rise rise-4" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Frontend Security</b><span>XSS, client secrets, headers</span></div>
+        <div class="agent-chip rise rise-4" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Backend Security</b><span>injection, SSRF, uploads</span></div>
+        <div class="agent-chip rise rise-4" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Legal &amp; Compliance</b><span>privacy, consent, deletion, billing</span></div>
+        <div class="agent-chip rise rise-5" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>UI &amp; Accessibility</b><span>alt text, labels, focus, headings</span></div>
+        <div class="agent-chip rise rise-5" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Deep Review</b><span>taint tracking, route protection, beyond the rules</span></div>
+        <div class="agent-chip rise rise-5" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Verification &amp; Testing</b><span>re-checks every evidence line, reviews tests &amp; performance</span></div>
+        <div class="agent-chip rise rise-5" data-tilt="4"><span class="orb" aria-hidden="true"><i></i></span><b>Report Generation</b><span>structured, honest reports</span></div>
       </div>
     </div>
   </section>
 
   <!-- =========================================================== platform -->
   <section class="band" id="platform">
+    <div class="ghost-word" aria-hidden="true">CONSOLE</div>
     <div class="band-in">
-      <p class="eyebrow rise"><span class="eyebrow-num">03</span>The platform</p>
-      <h2 class="rise">A working console, not a demo.</h2>
-      <div class="feat-grid">
-        <div class="feat-card rise rise-1" data-tilt="4">
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">03</span>The platform</p>
+          <h2 class="rise">A working console, not a demo.</h2>
+        </div>
+        <p class="sec-lede s4 rise">Not a report generator with a login page: the console in the live preview below is the product itself, running on this server.</p>
+      </div>
+      <div class="wrap12 stagger">
+        <div class="feat-card rise rise-1 s5" data-tilt="4">
           <div class="feat-ico">◈</div>
+          <div class="viz v-stack" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i></div></div>
           <h3>Dashboard first</h3>
           <p>The app opens on a real dashboard — security score, severity
           overview, recent assessments, agent activity. Never a stranger's
           loaded conversation.</p>
         </div>
-        <div class="feat-card rise rise-2" data-tilt="4">
+        <div class="feat-card rise rise-2 s7" data-tilt="4">
           <div class="feat-ico">▤</div>
+          <div class="viz v-scan" aria-hidden="true"><div class="viz-inner"><div class="plane"></div><i class="scanline"></i></div></div>
           <h3>Findings with evidence</h3>
           <p>Every finding shows the matched line, file and number from your
           code, the CWE, why it matters and exactly how to fix it. Expandable
           details, copy buttons, clear severity.</p>
         </div>
-        <div class="feat-card rise rise-3" data-tilt="4">
+        <div class="feat-card rise rise-3 s4" data-tilt="4">
           <div class="feat-ico">⎙</div>
+          <div class="viz v-bars" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i><i></i><i></i></div></div>
           <h3>Professional reports</h3>
           <p>Executive summary, scope, methodology, findings by severity,
           evidence, remediation, verification results and limitations.
           Markdown and JSON, downloadable.</p>
         </div>
-        <div class="feat-card rise rise-1" data-tilt="4">
+        <div class="feat-card rise rise-1 s4" data-tilt="4">
           <div class="feat-ico">⚙</div>
+          <div class="viz v-cube" aria-hidden="true"><div class="viz-inner"><div class="viz-cube3d"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div></div></div>
           <h3>Enterprise-scale input</h3>
           <p>Drop in a monorepo the size of a big-tech tree: generated and
           minified bundles are triaged out, auth / entry-point / API files are
           examined first when caps bite, and the exact scope examined is
           reported — never silently truncated.</p>
         </div>
-        <div class="feat-card rise rise-2" data-tilt="4">
+        <div class="feat-card rise rise-2 s4" data-tilt="4">
           <div class="feat-ico">◉</div>
+          <div class="viz v-orbit" aria-hidden="true"><div class="viz-inner"><div class="orbit"><div class="spin"><i class="sat"></i></div></div><div class="orbit orbit-2"><div class="spin rev"><i class="sat sat2"></i></div></div><div class="core-dot"></div></div></div>
           <h3>Behind the sign-in wall</h3>
           <p>Save a test sign-in for your own app and Deep Review analyses the
           authenticated surface: object-level access (IDOR), role boundaries
           and session handling that anonymous scans never reach.</p>
         </div>
-        <div class="feat-card rise rise-1" data-tilt="4">
+        <div class="feat-card rise rise-1 s6" data-tilt="4">
           <div class="feat-ico">⚡</div>
+          <div class="viz v-helix" aria-hidden="true"><div class="viz-inner"><div class="helix"><i class="axis"></i><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span><span style="--i:11"></span></div></div></div>
           <h3>Your AI key, optional</h3>
           <p>Bring your own provider — OpenAI, Anthropic, Gemini, local
           Ollama and more. Keys are validated against the provider, stored
           server-side for your account only, and can be deleted at any time.</p>
         </div>
-        <div class="feat-card rise rise-2" data-tilt="4">
+        <div class="feat-card rise rise-2 s3" data-tilt="4">
           <div class="feat-ico">◔</div>
+          <div class="viz v-ring" aria-hidden="true"><div class="viz-inner"><div class="rr rr1"></div><div class="rr rr2"></div><div class="core-dot"></div></div></div>
           <h3>AI that cannot invent</h3>
           <p>When configured, the AI explains and prioritises the real
           findings — and its answer is validated against them. A finding it
           invents is discarded before it ever reaches the report.</p>
         </div>
-        <div class="feat-card rise rise-3" data-tilt="4">
+        <div class="feat-card rise rise-3 s3" data-tilt="4">
           <div class="feat-ico">☾</div>
+          <div class="viz v-bars" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i><i></i><i></i></div></div>
           <h3>Themes, not glare</h3>
           <p>Ultraviolet — deep violet with a cyan edge — opens by default.
           Midnight Cyber, Graphite and Light Professional join Ink, Carbon,
@@ -303,17 +333,81 @@
   </section>
 
 
+
+  <!-- ============================================================= arsenal -->
+  <section class="band" id="arsenal">
+    <div class="ghost-word" aria-hidden="true">ARSENAL</div>
+    <div class="band-in">
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">04</span>The arsenal</p>
+          <h2 class="rise">Engines, not adjectives.</h2>
+        </div>
+        <p class="sec-lede s4 rise">Every number on this page counts working machinery in this server — rules that fire, lenses that route, checks that grade. Start a scan and watch them run.</p>
+      </div>
+      <div class="wrap12 stagger">
+        <article class="ars-card s7 rise" data-tilt="5">
+          <div class="viz v-bars" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i><i></i><i></i></div></div>
+          <div class="ars-num" data-count="334">334</div>
+          <h3>Static rule engine</h3>
+          <p>334 pattern rules across Python, JavaScript, TypeScript, Go, Java, PHP, Rust, C#, Solidity and shell. Every hit lands on the exact line, with the CWE and the fix written out.</p>
+          <span class="ars-tag">334 rules · CWE-mapped</span>
+        </article>
+        <article class="ars-card s5 rise" data-tilt="5">
+          <div class="viz v-orbit" aria-hidden="true"><div class="viz-inner"><div class="orbit"><div class="spin"><i class="sat"></i></div></div><div class="orbit orbit-2"><div class="spin rev"><i class="sat sat2"></i></div></div><div class="core-dot"></div></div></div>
+          <div class="ars-num" data-count="48">48</div>
+          <h3>Detection lenses</h3>
+          <p>Threat-class lenses that reason past signatures: timing attacks, ReDoS, SSRF host-string checks, OAuth state, postMessage origins — the patterns a grep cannot see.</p>
+          <span class="ars-tag">48 lenses</span>
+        </article>
+        <article class="ars-card s5 rise" data-tilt="5">
+          <div class="viz v-ring" aria-hidden="true"><div class="viz-inner"><div class="rr rr1"></div><div class="rr rr2"></div><div class="core-dot"></div></div></div>
+          <div class="ars-num" data-count="66">66</div>
+          <h3>Legal &amp; compliance</h3>
+          <p>Privacy policy, consent, breach-notice windows, DSAR deadlines, deletion rights, license attribution — the enterprise procurement questions, answered from your actual pages and code.</p>
+          <span class="ars-tag">66 checks</span>
+        </article>
+        <article class="ars-card s7 rise" data-tilt="5">
+          <div class="viz v-helix" aria-hidden="true"><div class="viz-inner"><div class="helix"><i class="axis"></i><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span><span style="--i:11"></span></div></div></div>
+          <div class="ars-num">LOAD</div>
+          <h3>Pressure suite</h3>
+          <p>The tester reads your code for breaking points before load finds them: unbounded pools and queues, missing timeouts, retries without backoff, mail sent inline in handlers, no graceful shutdown, no health endpoint.</p>
+          <span class="ars-tag">Tester · static pressure</span>
+        </article>
+        <article class="ars-card s7 rise" data-tilt="5">
+          <div class="viz v-stack" aria-hidden="true"><div class="viz-inner"><i></i><i></i><i></i></div></div>
+          <div class="ars-num" data-count="881">881</div>
+          <h3>Swarm specialists</h3>
+          <p>881 agents and 874 sub-agents across load-resilience, IDOR-ownership, monorepo triage and behind-login analysis — each carrying real tools in this codebase, not a name in a list.</p>
+          <span class="ars-tag">881 + 874</span>
+        </article>
+        <article class="ars-card s5 rise" data-tilt="5">
+          <div class="viz v-scan" aria-hidden="true"><div class="viz-inner"><div class="plane"></div><i class="scanline"></i></div></div>
+          <div class="ars-num">TAINT</div>
+          <h3>Deep Review</h3>
+          <p>Follows request input across assignments all the way to the sink it reaches — SQL, shell, filesystem — and checks that routes actually sit behind authentication. The findings signatures miss.</p>
+          <span class="ars-tag">Beyond the rules</span>
+        </article>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================================================== meters -->
   <section class="band meters-band" id="meters">
+    <div class="ghost-word" aria-hidden="true">METERS</div>
     <div class="band-in">
-      <p class="eyebrow rise"><span class="eyebrow-num">04</span>Five meters, one honest scorecard</p>
-      <h2 class="rise">Every scan ends in five numbers.</h2>
-      <p class="band-lede rise">Not one vague grade — five meters computed from real
-      evidence in your upload: what an attacker could do, what the law requires,
-      how much AI slop is showing, whether tests actually guard the code, and the
-      honest blend of all four.</p>
-      <div class="meter-grid">
-        <article class="meter-card rise" style="--mfill: var(--accent); --fill: 100" data-tilt="7" data-value="100">
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">05</span>Five meters, one honest scorecard</p>
+          <h2 class="rise">Every scan ends in five numbers.</h2>
+        </div>
+        <p class="sec-lede s4 rise">Not one vague grade — five meters computed from real
+        evidence in your upload: what an attacker could do, what the law requires,
+        how much AI slop is showing, whether tests actually guard the code, and the
+        honest blend of all four.</p>
+      </div>
+      <div class="meter-grid wrap12 stagger">
+        <article class="meter-card rise s2" style="--mfill: var(--accent); --fill: 100" data-tilt="7" data-value="100">
           <div class="meter-ringwrap">
             <svg class="meter-ring" viewBox="0 0 84 84" aria-hidden="true"><circle class="meter-track" cx="42" cy="42" r="34"></circle><circle class="meter-prog" cx="42" cy="42" r="34"></circle></svg>
             <div class="meter-num"><span class="meter-val">0</span></div>
@@ -323,7 +417,7 @@
           <p>API keys out of client code and into server-side env, XSS sinks closed,
           every security header on, user data never leaked.</p>
         </article>
-        <article class="meter-card rise" style="--mfill: var(--accent-2); --fill: 100" data-tilt="7" data-value="100">
+        <article class="meter-card rise s2" style="--mfill: var(--accent-2); --fill: 100" data-tilt="7" data-value="100">
           <div class="meter-ringwrap">
             <svg class="meter-ring" viewBox="0 0 84 84" aria-hidden="true"><circle class="meter-track" cx="42" cy="42" r="34"></circle><circle class="meter-prog" cx="42" cy="42" r="34"></circle></svg>
             <div class="meter-num"><span class="meter-val">0</span></div>
@@ -333,7 +427,7 @@
           <p>Privacy policy, consent and cookies, breach-notification timelines,
           DSAR deadlines, deletion rights, license attribution.</p>
         </article>
-        <article class="meter-card rise" style="--mfill: var(--ok); --fill: 100" data-tilt="7" data-value="0">
+        <article class="meter-card rise s2" style="--mfill: var(--ok); --fill: 100" data-tilt="7" data-value="0">
           <div class="meter-ringwrap">
             <svg class="meter-ring" viewBox="0 0 84 84" aria-hidden="true"><circle class="meter-track" cx="42" cy="42" r="34"></circle><circle class="meter-prog" cx="42" cy="42" r="34"></circle></svg>
             <div class="meter-num"><span class="meter-val">0</span></div>
@@ -343,7 +437,7 @@
           <p>Placeholder links, missing alt text, clickable divs, generic link
           text, inline-style floods — the slop your users can see.</p>
         </article>
-        <article class="meter-card rise" style="--mfill: var(--warn); --fill: 100" data-tilt="7" data-value="100">
+        <article class="meter-card rise s2" style="--mfill: var(--warn); --fill: 100" data-tilt="7" data-value="100">
           <div class="meter-ringwrap">
             <svg class="meter-ring" viewBox="0 0 84 84" aria-hidden="true"><circle class="meter-track" cx="42" cy="42" r="34"></circle><circle class="meter-prog" cx="42" cy="42" r="34"></circle></svg>
             <div class="meter-num"><span class="meter-val">0</span></div>
@@ -353,7 +447,7 @@
           <p>Real automated tests, coverage of auth and payment flows, no secrets
           in fixtures, no security tests quietly skipped. Plus pressure behaviour — pools, timeouts, backoff, shutdown — checked statically before load finds them for you.</p>
         </article>
-        <article class="meter-card featured rise" style="--mfill: var(--accent); --fill: 100" data-tilt="9" data-value="100">
+        <article class="meter-card featured rise s4" style="--mfill: var(--accent); --fill: 100" data-tilt="9" data-value="100">
           <div class="meter-ringwrap">
             <svg class="meter-ring" viewBox="0 0 84 84" aria-hidden="true"><circle class="meter-track" cx="42" cy="42" r="34"></circle><circle class="meter-prog" cx="42" cy="42" r="34"></circle></svg>
             <div class="meter-num"><span class="meter-val">0</span></div>
@@ -372,31 +466,45 @@
 
   <!-- =========================================================== security -->
   <section class="band band-alt" id="security">
+    <div class="ghost-word" aria-hidden="true">HARDENED</div>
     <div class="band-in">
-      <p class="eyebrow rise"><span class="eyebrow-num">05</span>Security of the platform itself</p>
-      <h2 class="rise">Built to survive its own threat model.</h2>
-      <div class="sec-grid">
-        <div class="sec-item rise rise-1" data-tilt="4">
+      <div class="sec-head wrap12">
+        <div class="s8">
+          <p class="eyebrow rise"><span class="eyebrow-num">06</span>Security of the platform itself</p>
+          <h2 class="rise">Built to survive its own threat model.</h2>
+        </div>
+        <p class="sec-lede s4 rise">The scanner threat-models itself first: isolation, authentication and secrets handling are enforced server-side on every request — never merely suggested.</p>
+      </div>
+      <div class="sec-grid wrap12 stagger">
+        <div class="sec-item rise rise-1 s7" data-tilt="4">
+          <span class="sec-num">S.01</span>
+          <div class="viz sm v-ring" aria-hidden="true"><div class="viz-inner"><div class="rr rr1"></div><div class="rr rr2"></div><div class="core-dot"></div></div></div>
           <h3>Per-account isolation</h3>
           <p>Every browser gets its own private identity. Conversations,
           projects, uploads, findings, reports, agent logs and API keys are
           scoped to the owning account and verified server-side on every
           request. Cross-account access returns 404.</p>
         </div>
-        <div class="sec-item rise rise-2" data-tilt="4">
+        <div class="sec-item rise rise-2 s5" data-tilt="4">
+          <span class="sec-num">S.02</span>
+          <div class="viz sm v-helix" aria-hidden="true"><div class="viz-inner"><div class="helix"><i class="axis"></i><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span><span style="--i:11"></span></div></div></div>
           <h3>Real authentication</h3>
           <p>Email + password accounts with scrypt hashing, rate-limited
           attempts, optional TOTP two-factor with backup codes, server-side
           session expiry, and password set/change that signs out every other
           session.</p>
         </div>
-        <div class="sec-item rise rise-3" data-tilt="4">
+        <div class="sec-item rise rise-3 s5" data-tilt="4">
+          <span class="sec-num">S.03</span>
+          <div class="viz sm v-cube" aria-hidden="true"><div class="viz-inner"><div class="viz-cube3d"><i class="mf mf-f"></i><i class="mf mf-b"></i><i class="mf mf-r"></i><i class="mf mf-l"></i><i class="mf mf-t"></i><i class="mf mf-bo"></i></div></div></div>
           <h3>Keys that stay secret</h3>
           <p>Provider keys never reach the browser — settings only ever say
           <em>has key</em>. Keys never appear in URLs, logs, error messages,
           AI prompts of other accounts, or reports.</p>
         </div>
-        <div class="sec-item rise rise-4">
+        <div class="sec-item rise rise-4 s7" data-tilt="4">
+          <span class="sec-num">S.04</span>
+          <div class="viz sm v-scan" aria-hidden="true"><div class="viz-inner"><div class="plane"></div><i class="scanline"></i></div></div>
           <h3>Hardened by default</h3>
           <p>Same-origin CSRF enforcement, per-route rate limits, streaming
           uploads with executable blocking, SSRF-guarded provider URLs,
@@ -408,10 +516,11 @@
 
   <!-- ========================================================= foundation -->
   <section class="band" id="foundation">
+    <div class="ghost-word" aria-hidden="true">SOURCE</div>
     <div class="band-in">
-      <div class="fdn rise">
-        <div>
-          <p class="eyebrow"><span class="eyebrow-num">06</span>Provenance</p>
+      <div class="fdn rise wrap12">
+        <div class="s8">
+          <p class="eyebrow"><span class="eyebrow-num">07</span>Provenance</p>
           <h2>Built on Strix, under Apache-2.0.</h2>
           <p class="band-lede">The scan engine and agent pipeline derive from
           <b>Strix</b>, the open-source AI security agent engine published by
@@ -420,7 +529,7 @@
           modification and redistribution are permitted, including
           commercially.</p>
         </div>
-        <div class="fdn-links">
+        <div class="fdn-links s4">
           <a class="btn btn-primary" href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a>
           <a class="btn btn-ghost" href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener">Read the license</a>
           <a class="btn btn-ghost" href="/license" target="_blank" rel="noopener">License in this app</a>
@@ -431,12 +540,13 @@
 
   <!-- ================================================================ cta -->
   <section class="cta-band">
+    <div class="cta-rings" aria-hidden="true"><i class="cr cr-1"></i><i class="cr cr-2"></i></div>
     <div class="cta-in rise">
       <h2>Point it at your code.<br />See what it finds.</h2>
       <p>No account needed for your first scan. Create one when you want it
       secured and portable.</p>
       <div class="hero-actions" style="justify-content:center">
-        <a class="btn btn-primary btn-lg" href="/app">Get Started — it's free</a>
+        <a class="btn btn-primary btn-lg" href="/app">Get Started — it's free <span class="arr">→</span></a>
         <button class="btn btn-ghost btn-lg" id="cta-register" type="button">Create an account</button>
       </div>
     </div>
@@ -457,6 +567,7 @@
       <a href="/app">Security console</a>
       <a href="#how">How it works</a>
       <a href="#agents">Agents</a>
+      <a href="#arsenal">Arsenal</a>
       <a href="#security">Platform security</a>
     </div>
     <div class="foot-col">
