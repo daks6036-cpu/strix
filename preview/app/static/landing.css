@@ -1408,3 +1408,35 @@ body {
   .lap-base { height: 120px; }
   .laptop { max-width: 430px; }
 }
+
+/* ------------------------------------------- wave 10c: cards only, no laptop
+   The user asked for the cards themselves — many tall 3D cards fanning
+   right in an arc, floating in the hero with no device chrome around
+   them. Eleven portrait cards hinge from a pivot (origin bottom-left),
+   each rotated a step further, pushed along the arc, layered on
+   translateZ and leaned on rotateY like the photo's cascade. --fan
+   rests at 0.85 (near the photo's spread) and completes on scroll. */
+.hero { --fan: 0.85; }
+.device-stage { padding: 0; height: 564px; perspective: 1300px; }
+.device-par, .device-tilt { height: 100%; }
+.laptop-float { position: relative; height: 100%; }
+.fan { left: 15%; top: 50%; }
+.fan-card { width: 118px; height: 212px; padding: 12px; border-radius: 15px;
+  box-shadow: 0 30px 54px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  transform-origin: 0% 100%;
+  transform: translateZ(var(--z, 0px)) rotateZ(calc(var(--fan, 0.85) * var(--a, 0deg))) translateX(calc(var(--fan, 0.85) * var(--x, 0px))) rotateY(calc(var(--fan, 0.85) * var(--ry, 0deg)));
+}
+.stage-glow { left: 44%; bottom: 1%; width: 66%; height: 84px; }
+@media (max-width: 1080px) {
+  .device-stage { height: 460px; }
+  .fan { left: 12%; top: 42%; }
+  .fan-card { width: 96px; height: 176px; }
+}
+@media (max-width: 640px) {
+  .device-stage { height: 362px; }
+  .fan { left: 7%; top: 52%; }
+  .fan-card { width: 72px; height: 136px; padding: 9px; border-radius: 10px;
+    transform: translateZ(var(--z, 0px)) rotateZ(calc(var(--fan, 0.85) * var(--a, 0deg))) translateX(calc(var(--fan, 0.85) * var(--x, 0px) * 0.62)) rotateY(calc(var(--fan, 0.85) * var(--ry, 0deg))); }
+}
+.fan-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.30), transparent 44%); }

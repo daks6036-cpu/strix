@@ -235,20 +235,20 @@
   })();
 
   /* ------------------------------------------------- fanned device cards:
-     --fan on .hero goes 0.8 -> 1 as the hero scrolls away, opening the
+     --fan on .hero goes 0.85 -> 1 as the hero scrolls away, opening the
      hand of readout cards behind the laptop screen; the stage parallaxes
      up. One static pose under reduced motion. */
   (function initFan() {
     var hero = document.querySelector(".hero");
     var par = document.querySelector(".device-par");
     if (!hero || !par) return;
-    if (reducedMotion) { hero.style.setProperty("--fan", "0.8"); return; }
+    if (reducedMotion) { hero.style.setProperty("--fan", "0.85"); return; }
     var ticking = false;
     function update() {
       ticking = false;
       var rect = hero.getBoundingClientRect();
       var p = Math.min(1, Math.max(0, -rect.top / Math.max(1, rect.height)));
-      hero.style.setProperty("--fan", (0.8 + 0.2 * p).toFixed(3));
+      hero.style.setProperty("--fan", (0.85 + 0.15 * p).toFixed(3));
       par.style.transform = "translateY(" + (p * 46).toFixed(1) + "px)";
     }
     function onScroll() {

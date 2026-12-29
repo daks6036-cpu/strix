@@ -1327,3 +1327,56 @@ phone-shaped cards bursting rightward in an arc.
 - Full suite: **271 executed, 271 passed, 0 failed**, browser section
   included (9 fan cards, screen-ui present, device tilt), zero console
   errors.
+
+---
+
+## Addendum 16 — Wave 10c: cards-only hero (laptop removed)
+
+The user rejected the wave-10b laptop outright: "remove it and replace
+it with real many 3d cards that look same in photo". The hero's right
+column is now just the card burst floating in the page — no device
+chrome, no screen, no deck.
+
+- **Eleven cards** (was nine inside a screen): tall portraits 118×212px
+  on saturated gradients, hinging from one pivot (`transform-origin:
+  0% 100%`) and fanning right as in the photo — angle −6° → 60°, arc
+  0 → 182px along the rotated frame, `translateZ` 0 → 70px and a
+  `rotateY` lean −16° → 10° so the front cards turn toward the viewer.
+  Honest labels only: 342 rules · 905 swarm · 48 lenses · 13 agents ·
+  critical · 70 legal · verified · 94 score · deep scan · hardened ·
+  report ✓. A glossy diagonal sheen (`::after`) gives the photo's
+  laminated-card highlight.
+- `--fan` rests at 0.85 (near the photo's spread) and completes to 1.0
+  on scroll; `initFan()` range updated, reduced-motion stays at 0.85.
+- **Height-chain fix**: removing the laptop collapsed the fan to the
+  top of the hero — `.device-par`/`.device-tilt` had no height, so the
+  absolutely-positioned `.fan` (top %) resolved against 0. Both now
+  carry `height: 100%`.
+- **Pivot geometry tuned from measured bounding boxes** (the first
+  wave-10c fan burst above the stage and was clipped by the nav; the
+  front cards also dipped into the chips row). Because `translateX`
+  runs in the rotated frame, the front card drops ~260px below the
+  pivot at full fan. Final pivots: desktop `top: 50%` of the 564px
+  stage (cards 51px below stage top, 16px inside the bottom, 30px
+  above the chips at fan=1), tablet `top: 42%` of 460px, mobile
+  `top: 52%` of 362px with the arc scaled ×0.62 so the burst fits the
+  354px column. The stage glow (`bottom: 1%`) now sits under the
+  cascade tip again instead of detaching below the fan.
+- The wave-10b tilt-handler fix (layout-box leave guard) is retained
+  and re-verified after the geometry change: stepped pointer moves
+  hold `matrix3d` + `tilt-live` at 350ms and 1650ms.
+- Browser hook updated: 11 fan cards, `.fan` ×1, `.laptop` ×0.
+  Detection totals unchanged (342 rules · 70 legal · 905/898 swarm ·
+  48 lenses · 13 agents).
+
+### Evidence (executed this run)
+- Screenshots: `.shots/wave10-hero-rest.png` (fan at rest — cards-only,
+  nothing clipped, chips fully readable),
+  `.shots/wave10-hero-fullfan.png` (fan=1, front card clears the chips
+  row), `.shots/wave10-mobile-stage.png` (mobile burst fits with room
+  to spare), `.shots/wave10-mobile.png`.
+- Geometry probe at fan=0.85 and fan=1.0 on desktop/tablet/phone:
+  card bounding boxes inside the stage (tablet top −7px → nudged to
+  `top: 42%`), no document overflow at any width, zero console errors.
+- Full suite: **271 executed, 271 passed, 0 failed**, browser section
+  included.
