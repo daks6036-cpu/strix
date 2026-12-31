@@ -1245,16 +1245,26 @@ def run_all() -> None:
           _summ.get("issue", 0) >= 5, str(_summ))
     _out = _w11_engine(_br11, _BUILD_GOOD11)
     _summ = _out.get("summary") or {}
+    _orig_build = {"build-no-ci", "build-unpinned-ci-action", "build-no-build-script",
+                   "build-no-start-script", "build-no-engine-pin", "build-no-lockfile",
+                   "build-docker-latest", "build-env-example-missing"}
+    _ob = [c for c in _out.get("checks") or [] if c.get("id") in _orig_build]
     check("wave-11 build engine passes a tidy project",
-          _summ.get("issue", 0) == 0 and _summ.get("pass", 0) >= 6, str(_summ))
+          not any(c.get("status") == "issue" for c in _ob)
+          and sum(1 for c in _ob if c.get("status") == "pass") >= 6, str(_summ))
     _out = _w11_engine(_ir11, _IDEA_BAD11)
     _summ = _out.get("summary") or {}
     check("wave-11 idea engine flags an undocumented project",
           _summ.get("issue", 0) >= 4, str(_summ))
     _out = _w11_engine(_ir11, _IDEA_GOOD11)
     _summ = _out.get("summary") or {}
+    _orig_idea = {"idea-no-readme", "idea-thin-readme", "idea-no-description",
+                  "idea-no-audience", "idea-no-features", "idea-no-setup",
+                  "idea-no-license", "idea-no-name"}
+    _oi = [c for c in _out.get("checks") or [] if c.get("id") in _orig_idea]
     check("wave-11 idea engine passes a documented project",
-          _summ.get("issue", 0) == 0 and _summ.get("pass", 0) >= 7, str(_summ))
+          not any(c.get("status") == "issue" for c in _oi)
+          and sum(1 for c in _oi if c.get("status") == "pass") >= 7, str(_summ))
 
     guest1.get("/welcome")
 
@@ -1583,6 +1593,110 @@ def run_all() -> None:
     store.delete_account(g_a["id"])
     check("delete_account removes settings", store.settings_get(g_a["id"]) == {}, "settings remain")
     check("delete_account removes sessions", store.session_user(tok) is None, "session remains")
+
+
+    # ---- wave 13: expert lanes, sandbox proofs, upstream foundation ---------
+    section("wave13: 50 checks per lane, sandbox proofs, live lane counts")
+    import local_engine as _le13
+    import legal_review as _legal13
+    import build_review as _build13
+    import idea_review as _idea13
+    import slop_review as _slop13
+    import test_review as _test13
+    import swarm_engine as _swarm13
+    import poc_runner as _poc13
+
+    _rule_ids = [r[0] for r in _le13.RULES]
+    check("wave13: shield rulebook grew by 50 (342 -> 392)",
+          len(_rule_ids) >= 392 and {"py-os-system", "js-objectassign-recursive",
+          "py-tarfile-extractall", "py-md5-sha1", "js-vm-runincontext"} <= set(_rule_ids),
+          f"rules={len(_rule_ids)}")
+    check("wave13: every lane gained its 50 checks",
+          _legal13.check_count() == 120 and _build13.check_count() == 58
+          and _idea13.check_count() == 58 and _slop13.check_count() >= 100
+          and _test13.check_count() >= 86,
+          f"legal={_legal13.check_count()} build={_build13.check_count()} "
+          f"idea={_idea13.check_count()} slop={_slop13.check_count()} test={_test13.check_count()}")
+    _swarm13.ensure_specialists()
+    check("wave13: swarm grew by 36 agents and 216 subagents",
+          len(_swarm13.AGENT_ROSTER) >= 941 and len(_swarm13.SUBAGENTS) == 1114
+          and any(a["name"] == "Pocweaver" for a in _swarm13.AGENT_ROSTER),
+          f"roster={len(_swarm13.AGENT_ROSTER)} subs={len(_swarm13.SUBAGENTS)}")
+
+    _fake = [{"fix_rule": "py-os-system", "title": "x"},
+             {"fix_rule": "js-objectassign-recursive", "title": "y"},
+             {"fix_rule": "py-tarfile-extractall", "title": "z"}]
+    _pstats = _poc13.attach_proofs(_fake)
+    check("wave13: sandbox actually executes exploits (proved verdicts)",
+          _pstats.get("proved", 0) >= 3 and all((f.get("proof") or {}).get("verdict") == "proved" for f in _fake),
+          str(_pstats))
+
+    def _tmp_tree(files: dict) -> Path:
+        d = Path(tempfile.mkdtemp(prefix="w13test-"))
+        for name, content in files.items():
+            p = d / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+        return d
+
+    _legal_out = _legal13.review(_tmp_tree({
+        "page.html": "<html><script>fbq('track','x')</script><p>We never sell your data.</p></html>"}))
+    _legal_by = {c["id"]: c for c in _legal_out["checks"]}
+    check("wave13: clause cross-checks promises against code (lawyer-style)",
+          (_legal_by.get("consistency-no-sale-claim") or {}).get("status") == "issue"
+          and (_legal_by.get("ads-pixels-gated") or {}).get("status") == "issue",
+          str({k: (_legal_by.get(k) or {}).get("status") for k in
+               ("consistency-no-sale-claim", "ads-pixels-gated")}))
+
+    _slop_out = _slop13.review(_tmp_tree({
+        "ui.jsx": '<h1 className="bg-clip-text text-transparent from-purple-500 to-blue-600">Hi</h1>'
+                  '<div className="bg-purple-600 rounded-3xl shadow-2xl backdrop-blur bg-white/10">x</div>'}))
+    _slop_types = {s.get("type") for s in _slop_out.get("signals") or []}
+    check("wave13: pixel flags designer clichés and audits design tokens",
+          "gradient-text-headings" in _slop_types
+          and (_slop_out.get("design_audit") or {}).get("palette_tokens", 0) >= 2,
+          f"types={sorted(_slop_types)[:6]} audit={_slop_out.get('design_audit')}")
+
+    _build_out = _build13.review(_tmp_tree({
+        "Dockerfile": "FROM node:latest\nCOPY . .\nRUN npm install\nCMD node i.js\n"}))
+    _build_by = {c["id"]: c for c in _build_out["checks"]}
+    check("wave13: patch flags root containers and cache-busting copies",
+          (_build_by.get("docker-runs-nonroot") or {}).get("status") == "issue"
+          and (_build_by.get("docker-manifest-first-cache") or {}).get("status") == "issue",
+          str({k: (_build_by.get(k) or {}).get("status") for k in
+               ("docker-runs-nonroot", "docker-manifest-first-cache")}))
+
+    _idea_out = _idea13.review(_tmp_tree({
+        "README.md": "# wrongname\n\npip install it; run pytest.\n",
+        "package.json": '{"name": "rightname"}'}))
+    _idea_by = {c["id"]: c for c in _idea_out["checks"]}
+    check("wave13: spark catches name/install inconsistencies across files",
+          (_idea_by.get("name-consistency-readme") or {}).get("status") == "issue"
+          and (_idea_by.get("install-commands-match-manifests") or {}).get("status") == "issue",
+          str({k: (_idea_by.get(k) or {}).get("status") for k in
+               ("name-consistency-readme", "install-commands-match-manifests")}))
+
+    _test_out = _test13.review(_tmp_tree({
+        "app.py": '@app.get("/u")\ndef u():\n    raise ValueError("x")\n    raise KeyError("y")\n    raise RuntimeError("z")\n'
+                  'def login():\n    """authorization bearer session"""\n    pass\n',
+        "tests/test_app.py": "def test_a():\n    assert 1 == 1\ndef test_b():\n    assert 2 == 2\ndef test_c():\n    assert 3 == 3\n"}))
+    _test_types = {s.get("type") for s in _test_out.get("signals") or []}
+    check("wave13: loop grades suites like a QA lead (missing auth/error tests)",
+          "no-auth-path-tests" in _test_types and "no-error-path-tests" in _test_types,
+          f"types={sorted(_test_types)[:10]}")
+
+    _w13_actor = Actor("wave13-stats")
+    _st, _stats13 = _w13_actor.req("GET", "/api/stats")
+    check("wave13: /api/stats serves every lane count live",
+          _st == 200 and _stats13.get("rules") == 392 and _stats13.get("legal_checks") == 120
+          and _stats13.get("slop_checks") == _slop13.check_count()
+          and _stats13.get("test_checks") == _test13.check_count()
+          and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == 58
+          and _stats13.get("swarm_agents", 0) >= 941 and _stats13.get("swarm_subagents") == 1114
+          and _stats13.get("poc_rules", 0) >= 20,
+          str({k: _stats13.get(k) for k in ("rules", "legal_checks", "slop_checks", "test_checks",
+                                            "build_checks", "idea_checks", "swarm_agents",
+                                            "swarm_subagents", "poc_rules")}))
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

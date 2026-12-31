@@ -1034,13 +1034,13 @@ function renderAgents() {
 
   /* crew — the seven starter agents sit on top of the full roster */
   const CREW = [
-    { id: "clause", name: "Clause", role: "Legal review", desc: "Privacy, policy and licensing questions worth taking to counsel.", meta: "70 legal checks" },
-    { id: "shield", name: "Shield", role: "Cybersecurity", desc: "The full security sweep: static rules, detection lenses and specialists.", meta: `${counts.rules || 342} rules \u00b7 ${counts.lenses || 48} lenses` },
-    { id: "spark", name: "Spark", role: "Idea validation", desc: "Does the idea read clearly \u2014 audience, features, setup and license?", meta: "8 idea checks" },
+    { id: "clause", name: "Clause", role: "Legal review", desc: "Privacy, policy and licensing questions worth taking to counsel.", meta: `${counts.legal_checks || 120} legal checks` },
+    { id: "shield", name: "Shield", role: "Cybersecurity", desc: "The full security sweep: static rules, detection lenses and specialists.", meta: `${counts.rules || 392} rules \u00b7 ${counts.lenses || 48} lenses` },
+    { id: "spark", name: "Spark", role: "Idea validation", desc: "Does the idea read clearly \u2014 audience, features, setup and license?", meta: `${counts.idea_checks || 58} idea checks` },
     { id: "loop", name: "Loop", role: "Testing", desc: "Test coverage and quality signals from your test suite.", meta: "test review" },
-    { id: "patch", name: "Patch", role: "Build quality", desc: "CI, pinned actions, lockfiles, Docker base images and env hygiene.", meta: "8 build checks" },
-    { id: "pixel", name: "Pixel", role: "Look & AI slop", desc: "How the app looks \u2014 plus generated-filler signals.", meta: "22 slop signals + UI review" },
-    { id: "merge", name: "Merge", role: "Overall verdict", desc: "Every agent runs; the overall meter arbitrates your launch score.", meta: `${counts.agents || 13} agents \u00b7 ${counts.swarm_agents || 905} swarm` },
+    { id: "patch", name: "Patch", role: "Build quality", desc: "CI, pinned actions, lockfiles, Docker base images and env hygiene.", meta: `${counts.build_checks || 58} build checks` },
+    { id: "pixel", name: "Pixel", role: "Look & AI slop", desc: "How the app looks \u2014 plus generated-filler signals.", meta: `${counts.slop_checks || 100} design signals + UI review` },
+    { id: "merge", name: "Merge", role: "Overall verdict", desc: "Every agent runs; the overall meter arbitrates your launch score.", meta: `${counts.agents || 13} agents \u00b7 ${counts.swarm_agents || 941} swarm` },
   ];
   const crewGrid = $("#crew-grid");
   if (crewGrid) {

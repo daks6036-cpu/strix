@@ -7,7 +7,7 @@
 <script src="/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Smartoai.code — seven review agents, one honest second look</title>
-<meta name="description" content="Drop your code and pick a reviewer: security (342 rules), legal, idea validation, functional testing, build quality, look & AI-slop, or the full crew. Real scans, verified findings, honest meters. Guest mode — no account or API key needed." />
+<meta name="description" content="Drop your code and pick a reviewer: security (392 rules), legal, idea validation, functional testing, build quality, look & AI-slop, or the full crew. Real scans, verified findings, honest meters. Guest mode — no account or API key needed." />
 <link rel="stylesheet" href="/reviewfloor.css" />
 <link rel="stylesheet" href="/themes.css" />
 <link rel="stylesheet" href="/landing.css" />
@@ -35,8 +35,8 @@
           <h1 id="hero-title"><span>A second</span> <span>look before</span> <span>you <em>ship.</em></span></h1>
           <p class="hero-desc">Meet seven specialist agents who look at the same app from different angles, then agree on what to fix first.</p>
           <div class="hero-actions"><a class="button button-primary" href="#studio">Enter the studio <span data-icon="arrow-down"></span></a><a class="button button-link" href="/app">Continue as guest <span data-icon="arrow-up-right"></span></a></div>
-          <div class="hero-index" aria-label="Seven agents, 342 security rules, one launch verdict">
-            <div><strong>07</strong><span class="mono">AGENTS</span></div><div><strong id="rf-stat-rules">342</strong><span class="mono">SECURITY RULES</span></div><div><strong>01</strong><span class="mono">LAUNCH VERDICT</span></div>
+          <div class="hero-index" aria-label="Seven agents, 392 security rules, one launch verdict">
+            <div><strong>07</strong><span class="mono">AGENTS</span></div><div><strong id="rf-stat-rules">392</strong><span class="mono">SECURITY RULES</span></div><div><strong>01</strong><span class="mono">LAUNCH VERDICT</span></div>
           </div>
         </div>
 
@@ -138,13 +138,18 @@
 
     <section class="section foundation-section" id="foundation" aria-labelledby="foundation-title">
         <div class="wrap">
-          <div class="section-head" data-reveal><div><p class="section-label mono"><span>03</span><i></i> THE STRIX FOUNDATION</p><h2 id="foundation-title">What Strix is made of.</h2></div><p>Every number below is counted live from the engines that ship with this app — the same figures your console reports. No marketing math.</p></div>
+          <div class="section-head" data-reveal><div><p class="section-label mono"><span>03</span><i></i> BUILT ON OPEN-SOURCE STRIX</p><h2 id="foundation-title">Standing on the Strix foundation.</h2></div><p>This review studio is built on the foundation of <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix</a> — the open-source AI penetration-testing project that finds and fixes application vulnerabilities. We grew a full review floor around that foundation: six specialist lanes, a sandbox that actually executes exploits, and honest meters. Every number below is counted live from the engines that ship with this app.</p></div>
+          <div class="fnd-source" data-reveal>
+            <a class="fnd-source-card" href="https://github.com/usestrix/strix" target="_blank" rel="noopener"><span class="mono">UPSTREAM PROJECT</span><strong>Strix on GitHub <span data-icon="arrow-up-right"></span></strong><small>github.com/usestrix/strix — the open-source AI penetration tester this app is built on.</small></a>
+            <a class="fnd-source-card" href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener"><span class="mono">LICENSE</span><strong>Apache License 2.0 <span data-icon="arrow-up-right"></span></strong><small>The upstream license (also in this repo as <span class="mono">LICENSE</span>). Use, modify and ship — attribution required.</small></a>
+            <a class="fnd-source-card" href="#about"><span class="mono">THIS BUILD</span><strong>What we added <span data-icon="arrow-down"></span></strong><small>Six specialist lanes, sandbox proof execution, lawyer-grade legal review, a painterly design audit and a swarm of 941.</small></a>
+          </div>
           <div class="fnd-stats" data-reveal>
-            <div class="fnd-stat"><strong class="fnd-num" data-fnd="swarm" data-count="905">905</strong><span class="mono">SWARM SPECIALISTS</span></div>
-            <div class="fnd-stat"><strong class="fnd-num" data-fnd="subagents" data-count="898">898</strong><span class="mono">SUBAGENTS</span></div>
-            <div class="fnd-stat"><strong class="fnd-num" data-fnd="rules" data-count="342">342</strong><span class="mono">SECURITY RULES</span></div>
+            <div class="fnd-stat"><strong class="fnd-num" data-fnd="swarm" data-count="941">941</strong><span class="mono">SWARM SPECIALISTS</span></div>
+            <div class="fnd-stat"><strong class="fnd-num" data-fnd="subagents" data-count="1114">1,114</strong><span class="mono">SUBAGENTS</span></div>
+            <div class="fnd-stat"><strong class="fnd-num" data-fnd="rules" data-count="392">392</strong><span class="mono">SECURITY RULES</span></div>
             <div class="fnd-stat"><strong class="fnd-num" data-fnd="lenses" data-count="48">48</strong><span class="mono">DETECTION LENSES</span></div>
-            <div class="fnd-stat"><strong class="fnd-num" data-count="70">70</strong><span class="mono">LEGAL CHECKS</span></div>
+            <div class="fnd-stat"><strong class="fnd-num" data-fnd="legal_checks" data-count="120">120</strong><span class="mono">LEGAL CHECKS</span></div>
             <div class="fnd-stat"><strong class="fnd-num" data-fnd="agents" data-count="13">13</strong><span class="mono">CORE AGENTS</span></div>
           </div>
           <div class="fnd-stack" data-reveal>
@@ -172,20 +177,62 @@
             </div>
             <div class="fnd-row">
               <div class="fnd-row-main">
-                <div class="fnd-row-top"><h3>The rulebook</h3><strong><span class="fnd-num" data-fnd="rules" data-count="342">342</span></strong></div>
-                <p>Static security rules, plus 70 legal &amp; compliance checks and 22 AI-slop signals woven into every full run.</p>
+                <div class="fnd-row-top"><h3>The rulebook</h3><strong><span class="fnd-num" data-fnd="rules" data-count="392">392</span></strong></div>
+                <p>Static security rules — and for the dangerous patterns, we go further: Shield executes them in an isolated sandbox to prove the exploit, not just match it.</p>
                 <div class="fnd-bar"><i style="--w:74%"></i></div>
               </div>
             </div>
             <div class="fnd-row">
               <div class="fnd-row-main">
-                <div class="fnd-row-top"><h3>The swarm</h3><strong><span class="fnd-num" data-fnd="swarm" data-count="905">905</span></strong></div>
-                <p>Parallel specialists — plus their 898 subagents — that fan out underneath every Merge run for depth.</p>
+                <div class="fnd-row-top"><h3>The swarm</h3><strong><span class="fnd-num" data-fnd="swarm" data-count="941">941</span></strong></div>
+                <p>Parallel specialists — plus their 1,114 subagents — that fan out underneath every Merge run for depth.</p>
                 <div class="fnd-bar"><i style="--w:100%"></i></div>
               </div>
             </div>
           </div>
-          <p class="fnd-note mono" data-reveal>COUNTS READ LIVE FROM /API/STATS — THE SAME NUMBERS YOUR CONSOLE REPORTS</p>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Shield — security, proven in a sandbox</h3><strong><span class="fnd-num" data-fnd="rules" data-count="392">392</span><small class="fnd-delta"> rules (+50)</small></strong></div>
+                <p>Beyond the rulebook: flagged command-injection, deserialization, prototype-pollution and crypto patterns are actually executed against throwaway code in an isolated subprocess — proved, not presumed.</p>
+                <div class="fnd-bar"><i style="--w:100%"></i></div>
+              </div>
+            </div>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Clause — legal, argued like a lawyer</h3><strong><span class="fnd-num" data-fnd="legal_checks" data-count="120">120</span><small class="fnd-delta"> checks (+50)</small></strong></div>
+                <p>Clause cross-checks your own representations against the code: a "we never sell your data" promise sitting next to ad pixels is flagged as the conflict it is — plus dark-pattern, biometric, health-data and consent-architecture duties.</p>
+                <div class="fnd-bar"><i style="--w:31%"></i></div>
+              </div>
+            </div>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Spark — idea &amp; product clarity</h3><strong><span class="fnd-num" data-fnd="idea_checks" data-count="58">58</span><small class="fnd-delta"> checks (+50)</small></strong></div>
+                <p>Reads the upload like a first-time user: does the README pitch, install, document and support the product — and do the install commands match the manifests actually shipped?</p>
+                <div class="fnd-bar"><i style="--w:15%"></i></div>
+              </div>
+            </div>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Loop — testing, judged like a QA lead</h3><strong><span class="fnd-num" data-fnd="test_checks" data-count="86">86</span><small class="fnd-delta"> signals (+50)</small></strong></div>
+                <p>Not just "tests exist": assertion strength, error/auth/validation path coverage, clock and seed determinism, fixture isolation and coverage that is actually enforced.</p>
+                <div class="fnd-bar"><i style="--w:22%"></i></div>
+              </div>
+            </div>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Patch — build &amp; deploy engineering</h3><strong><span class="fnd-num" data-fnd="build_checks" data-count="58">58</span><small class="fnd-delta"> checks (+50)</small></strong></div>
+                <p>Container hardening, CI integrity (no swallowed failures), frozen lockfiles, health-gated rollouts with rollback, SBOMs and signed images — the release-engineer's checklist.</p>
+                <div class="fnd-bar"><i style="--w:15%"></i></div>
+              </div>
+            </div>
+            <div class="fnd-row">
+              <div class="fnd-row-main">
+                <div class="fnd-row-top"><h3>Pixel — interface design, painter's eye</h3><strong><span class="fnd-num" data-fnd="slop_checks" data-count="100">100</span><small class="fnd-delta"> signals (+50)</small></strong></div>
+                <p>Gradient-text clichés, glassmorphism sprawl, placeholder stock faces — plus a design-token audit tallying your palette, type families and radii like a painter squeezing tubes.</p>
+                <div class="fnd-bar"><i style="--w:26%"></i></div>
+              </div>
+            </div>
+          <p class="fnd-note mono" data-reveal>COUNTS READ LIVE FROM /API/STATS — THE SAME NUMBERS YOUR CONSOLE REPORTS · FOUNDATION: GITHUB.COM/USESTRIX/STRIX (APACHE-2.0)</p>
         </div>
       </section>
       <div class="mascot-marquee" aria-hidden="true"><div class="mascot-marquee-track"><figure><img src="/mascots/clause.webp" alt="" style="--d:0.00s"><figcaption>CLAUSE</figcaption></figure><figure><img src="/mascots/shield.webp" alt="" style="--d:0.35s"><figcaption>SHIELD</figcaption></figure><figure><img src="/mascots/spark.webp" alt="" style="--d:0.70s"><figcaption>SPARK</figcaption></figure><figure><img src="/mascots/loop.webp" alt="" style="--d:1.05s"><figcaption>LOOP</figcaption></figure><figure><img src="/mascots/patch.webp" alt="" style="--d:1.40s"><figcaption>PATCH</figcaption></figure><figure><img src="/mascots/pixel.webp" alt="" style="--d:1.75s"><figcaption>PIXEL</figcaption></figure><figure><img src="/mascots/merge.webp" alt="" style="--d:2.10s"><figcaption>MERGE</figcaption></figure><figure><img src="/mascots/clause.webp" alt="" style="--d:0.00s"><figcaption>CLAUSE</figcaption></figure><figure><img src="/mascots/shield.webp" alt="" style="--d:0.35s"><figcaption>SHIELD</figcaption></figure><figure><img src="/mascots/spark.webp" alt="" style="--d:0.70s"><figcaption>SPARK</figcaption></figure><figure><img src="/mascots/loop.webp" alt="" style="--d:1.05s"><figcaption>LOOP</figcaption></figure><figure><img src="/mascots/patch.webp" alt="" style="--d:1.40s"><figcaption>PATCH</figcaption></figure><figure><img src="/mascots/pixel.webp" alt="" style="--d:1.75s"><figcaption>PIXEL</figcaption></figure><figure><img src="/mascots/merge.webp" alt="" style="--d:2.10s"><figcaption>MERGE</figcaption></figure></div></div>
@@ -252,12 +299,13 @@
           <div class="section-head" data-reveal><div><p class="section-label mono"><span>08</span><i></i> ABOUT STRIX</p><h2 id="about-title">A second look, built on evidence.</h2></div><p>Who we are, how we work, and why every number on this page can be checked in the app itself.</p></div>
           <div class="about-grid">
             <div class="about-copy" data-reveal>
-              <p><strong>Strix is an app-review studio.</strong> Drop in code, pick who should look first, and seven specialist reviewers — Clause, Shield, Spark, Loop, Patch, Pixel and Merge — come back with a verified report: a security sweep, legal checks, test signals, build hygiene, idea clarity and honest quality meters.</p>
+              <p><strong>Built on the open-source Strix foundation.</strong> This studio grows out of <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix on GitHub</a> — the open-source AI penetration-testing tool (Apache License 2.0) that hunts vulnerabilities and helps fix them. We kept its agent-led approach and built a wider review floor around it: six specialist lanes you can pick from, each an expert that goes beyond its rulebook.</p>
+              <p><strong>Experts, not just patterns.</strong> Shield executes flagged exploits in an isolated sandbox to prove them. Clause argues like a lawyer, cross-checking your policy promises against your code. Pixel reviews the interface like a painter — palette, type, hierarchy, craft. Loop grades your suite like a QA lead. Patch and Spark read your pipelines and your pitch like the engineers who ship them.</p>
               <p><strong>Everything runs on this server.</strong> As a guest, your scan lives only in your browser session — nothing persists after you leave. Every finding carries evidence from your actual source and is re-checked before it reaches the report; if a check cannot run, it says so instead of pretending.</p>
               <p><strong>The sample report above is fiction, labeled as such.</strong> The scores there are demo data for exploring the layout. Your numbers only ever come from your own scans — counted live, shown openly, and downloadable as a full report.</p>
             </div>
             <div class="about-principles" data-reveal>
-              <div class="principle"><h3>Real checks only</h3><p>342 rules, 48 lenses, 70 legal checks and the 905-agent swarm are counted from the engines themselves — live, in your browser.</p></div>
+              <div class="principle"><h3>Real checks only</h3><p>392 rules, 48 lenses, 120 legal checks, 100 interface signals and the 941-agent swarm are counted from the engines themselves — live, in your browser.</p></div>
               <div class="principle"><h3>Evidence, always</h3><p>Every finding points at the line of code behind it, with a severity and a fix. No invented scores, no filler dressed up as results.</p></div>
               <div class="principle"><h3>Private by default</h3><p>Guest scans are ephemeral by design. Accounts keep each workspace separate — nothing leaks between guests, users or projects.</p></div>
               <div class="principle"><h3>Honest meters</h3><p>Security, legal, test, build, idea and slop meters derive from your scan's own checks — and stay empty when a lane didn't run.</p></div>
@@ -285,7 +333,7 @@
     <section class="closing-section" aria-labelledby="closing-title"><div class="wrap closing-card" data-reveal><div class="closing-copy"><p class="closing-kicker mono"><i></i> YOUR NEXT RELEASE</p><h2 id="closing-title">Give it one more look.</h2><p>Pick an agent, drop your code, and get a second look before you ship.</p><button class="button button-dark" data-open-brief type="button">Start a review <span data-icon="arrow-up-right"></span></button></div><div class="closing-mascots" id="closing-mascots" aria-hidden="true"></div></div></section>
   </main>
 
-  <footer class="site-footer"><div class="wrap footer-inner"><a class="brand" href="#top" aria-label="SmartoAI home"><span class="brand-mark" data-icon="logo"></span><span>smartoai<span class="brand-stop">.code</span></span></a><nav class="footer-links" aria-label="Footer"><a href="/app">Open the app</a><a href="#studio">Studio</a><a href="#agents">Crew</a><a href="#playbook">Playbook</a><a href="#foundation">Foundation</a><a href="#about">About</a><a href="#faq">FAQ</a></nav><a class="to-top mono" href="#top">BACK TO TOP <span data-icon="arrow-up"></span></a></div></footer>
+  <footer class="site-footer"><div class="wrap footer-inner"><a class="brand" href="#top" aria-label="SmartoAI home"><span class="brand-mark" data-icon="logo"></span><span>smartoai<span class="brand-stop">.code</span></span></a><nav class="footer-links" aria-label="Footer"><a href="/app">Open the app</a><a href="#studio">Studio</a><a href="#agents">Crew</a><a href="#playbook">Playbook</a><a href="#foundation">Foundation</a><a href="#about">About</a><a href="#faq">FAQ</a><a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix upstream</a><a href="https://github.com/usestrix/strix/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a></nav><a class="to-top mono" href="#top">BACK TO TOP <span data-icon="arrow-up"></span></a></div></footer>
 
   <dialog id="brief-dialog" class="brief-dialog" aria-labelledby="brief-title"><div class="dialog-inner">
     <div class="dialog-top"><p class="section-label mono"><span data-icon="file"></span><i></i> REVIEW BRIEF</p><button class="icon-button" type="button" id="close-brief" aria-label="Close review brief"><span data-icon="x"></span></button></div>

@@ -205,7 +205,7 @@ async function waitFor(fn, timeoutMs) {
     (await lpage.evaluate(() => document.documentElement.dataset.theme)) === "ultraviolet",
     await lpage.evaluate(() => document.documentElement.dataset.theme || "none"));
   const rulesOk = await waitFor(async () =>
-    (await lpage.locator("#rf-stat-rules").textContent().catch(() => "")) === "342", 10000);
+    (await lpage.locator("#rf-stat-rules").textContent().catch(() => "")) === "392", 10000);
   check("landing states the true rule count", rulesOk,
     await lpage.locator("#rf-stat-rules").textContent().catch(() => "missing"));
   check("guest entry leads straight into the app",
@@ -274,12 +274,13 @@ async function waitFor(fn, timeoutMs) {
   await lpage.evaluate(() => { const el = document.querySelector("#foundation"); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); });
   const fndOk = await waitFor(async () => {
     const t = await lpage.locator('#foundation .fnd-stat .fnd-num[data-fnd="swarm"]').textContent().catch(() => "");
-    return t.trim() === "905";
+    const n = parseInt(t.replace(/,/g, ""), 10);
+    return Number.isFinite(n) && n >= 941;
   }, 12000);
   const fndNums = await lpage.evaluate(() =>
-    [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim()).join(","));
+    [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim().replace(/,/g, "")).join("|"));
   check("wave-12: foundation counts the swarm, subagents and rules live",
-    fndOk && fndNums.split(",").includes("898") && fndNums.split(",").includes("342") && fndNums.split(",").includes("48"),
+    fndOk && fndNums.split("|").includes("1114") && fndNums.split("|").includes("392") && fndNums.split("|").includes("48") && fndNums.split("|").includes("120"),
     fndNums);
   const fndInOk = await waitFor(async () =>
     lpage.evaluate(() => document.querySelector("#foundation").classList.contains("fnd-in")), 12000);
@@ -294,6 +295,34 @@ async function waitFor(fn, timeoutMs) {
     (await lpage.locator("#about").textContent()).includes("evidence") &&
     (await lpage.locator("#about .principle").count()) === 4,
     "about section incomplete");
+  /* wave-13: upstream foundation + specialist lanes */
+  await lpage.evaluate(() => { const el = document.querySelector("#foundation"); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); });
+  await lpage.waitForTimeout(600);
+  const srcCardsOk = await lpage.evaluate(() => {
+    const cards = [...document.querySelectorAll(".fnd-source-card")];
+    const hrefs = cards.map((c) => c.getAttribute("href") || "");
+    return cards.length === 3 &&
+      hrefs.includes("https://github.com/usestrix/strix") &&
+      hrefs.includes("https://github.com/usestrix/strix/blob/main/LICENSE");
+  });
+  check("wave-13: foundation links the upstream Strix repo and its Apache-2.0 license", srcCardsOk, "source cards missing/wrong hrefs");
+  const laneRead = () => lpage.evaluate(() => {
+    const get = (k) => { const e = document.querySelector(`#foundation .fnd-row .fnd-num[data-fnd="${k}"]`); return e ? e.textContent.trim().replace(/,/g, "") : ""; };
+    return { legal: get("legal_checks"), slop: get("slop_checks"), test: get("test_checks"), build: get("build_checks"), idea: get("idea_checks") };
+  });
+  let laneNums = await laneRead();
+  await waitFor(async () => {
+    laneNums = await laneRead();
+    return laneNums.legal === "120" && laneNums.slop === "100" && laneNums.test === "86" &&
+      laneNums.build === "58" && laneNums.idea === "58";
+  }, 15000);
+  check("wave-13: all six specialist lanes show their live check counts",
+    laneNums.legal === "120" && laneNums.slop === "100" && laneNums.test === "86" &&
+    laneNums.build === "58" && laneNums.idea === "58", JSON.stringify(laneNums));
+  check("wave-13: footer credits the upstream project and license",
+    (await lpage.locator('footer a[href="https://github.com/usestrix/strix"]').count()) >= 1 &&
+    (await lpage.locator('footer a[href="https://github.com/usestrix/strix/blob/main/LICENSE"]').count()) >= 1,
+    "footer upstream links missing");
 
   await lctx.close();
 

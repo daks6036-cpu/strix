@@ -3894,6 +3894,22 @@ class Handler(BaseHTTPRequestHandler):
                 payload["agents"] = agent_pipeline.AGENT_COUNT
                 payload["lenses"] = agent_pipeline._lens_count()
                 payload["rules"] = agent_pipeline._rule_count()
+                # Wave 13: one live count per specialist lane + sandbox proofs.
+                for _key, _mod_name in (("legal_checks", "legal_review"),
+                                        ("slop_checks", "slop_review"),
+                                        ("test_checks", "test_review"),
+                                        ("build_checks", "build_review"),
+                                        ("idea_checks", "idea_review")):
+                    try:
+                        _mod = __import__(_mod_name)
+                        payload[_key] = _mod.check_count()
+                    except Exception:  # noqa: BLE001
+                        payload[_key] = 0
+                try:
+                    import poc_runner as _poc
+                    payload["poc_rules"] = len(_poc.PROBES)
+                except Exception:  # noqa: BLE001
+                    payload["poc_rules"] = 0
                 payload["specialists"] = agent_pipeline.AGENT_COUNT
                 payload["local_model"] = True
                 try:

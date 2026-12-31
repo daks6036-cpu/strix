@@ -1234,7 +1234,185 @@ def review(root: str | Path | None) -> dict:
                              "Send only the personal data the feature needs, strip identifiers where possible, and confirm the provider's data-retention/logging terms match your privacy policy.",
                              _ev(ai_hit)))
 
+    checks.extend(_wave13_checks(texts, n_files))
+
     summary = dict(zeros)
     for item in checks:
         summary[item["status"]] = summary.get(item["status"], 0) + 1
     return {"available": True, "files_examined": n_files, "summary": summary, "checks": checks}
+
+# --------------------------------------------------------------------------
+# Wave 13: 45 additional lawyer-grade checks + 5 representation cross-checks.
+# Specs are (mode, id, title, severity, trigger, good/bad pattern, na, issue,
+# pass, remediation). 'gate' = the feature needs the good pattern present;
+# 'bad' = the feature plus the bad pattern is the issue.
+_W13_LEGAL_SPECS = [
+    ('gate', 'consent-defaults-denied-enforced', 'Analytics consent defaults to denied before grant', 'medium', 'gtag\\s*\\(|dataLayer\\.push|googletagmanager', 'consent.{0,40}default|default.{0,20}denied|wait_for_update|waitForUpdate', 'No analytics tag manager call was found, so there is no consent default to enforce.', 'Analytics loads with no consent-default configuration found anywhere in the upload.', 'Consent-default configuration found at {ev}; tags stay off until grant when defaults are denied.', "Set consent defaults to 'denied' (with wait_for_update) so no tag fires before the visitor chooses."),
+    ('gate', 'ads-pixels-gated', 'Advertising pixels wait for consent', 'medium', 'fbq\\s*\\(|ttq\\.|snaptr\\s*\\(|pintrk\\s*\\(', 'consent.{0,60}(grant|allow|accept)|gtag\\s*\\(\\s*[\'\\"]consent', 'No advertising pixel (Meta, TikTok, Snapchat, Pinterest) was found.', 'An advertising pixel loads at {ev} with no consent-gating code found anywhere in the upload.', 'Pixel found at {ev} and consent-gating code is present; verify the pixel truly waits for grant.', 'Gate every advertising pixel behind the same consent state as analytics; fire nothing before grant.'),
+    ('gate', 'sms-optout-handled', 'SMS sends honour STOP / opt-out', 'medium', 'twilio|vonage|plivo|messagebird|Messages\\.create|sns.{0,30}(sms|publish)', '\\bstop\\b|opt[-\\s]?out|unsubscribe', 'No SMS sending code was found in this upload.', 'SMS sending code found at {ev} but no STOP/opt-out handling appears anywhere in the upload.', 'SMS code at {ev} and opt-out handling found at {ev2}.', 'Handle STOP/HELP keywords, keep suppression lists, and send only to numbers that consented.'),
+    ('gate', 'push-settings-surface', 'Push notifications have a preferences surface', 'low', 'pushManager\\.subscribe|Notification\\.requestPermission|serviceWorker.*push', 'notification.{0,30}(setting|preference|opt)|push.{0,20}preference', 'No web-push subscription code was found.', 'Push subscription code at {ev} with no notification-preferences surface found.', 'Push code at {ev} and a preferences surface exists at {ev2}.', 'Give users a settings/offer toggle for push so consent is granular and revocable in-app.'),
+    ('gate', 'biometric-consent-and-erasure', 'Biometric identifiers have explicit consent and erasure', 'high', 'fingerprint|face\\s?id|face\\s?recognition|touch\\s?id|biometric|FaceDetector', 'explicit consent|delete.{0,30}template|template.{0,30}(delet|eras)|retention.{0,30}biometric', 'No biometric capture (fingerprint/face) was found in this upload.', 'Biometric identifiers are handled at {ev} with no explicit-consent or template-erasure evidence found.', 'Biometric handling at {ev} with consent/erasure evidence at {ev2}.', 'Biometric templates need written explicit consent, a stated retention period, and a real deletion path (several US states impose penalties).'),
+    ('gate', 'health-data-safeguards', 'Health data carries healthcare-grade safeguards', 'high', '\\bdiagnos\\w+|medical record|protected health|\\bPHI\\b|patient record|symptom\\w* tracked|health data', 'HIPAA|protected health information|business associate', 'No health/medical data handling was found.', 'Health data appears at {ev} with no HIPAA/PHI safeguards language found.', 'Health data at {ev}; safeguards language found at {ev2}.', 'Treat health data as highly sensitive: encryption, access logging, BAAs with vendors, and breach duties apply.'),
+    ('gate', 'financial-advice-disclaimer', 'Advice features carry a not-advice disclaimer', 'medium', 'robo[-\\s]?advisor|investment advice|financial advice|portfolio recommendation|buy|sell recommendation', 'not financial advice|disclaimer|past performance|not.{0,20}investment advice', 'No investment/financial advice feature was found.', 'Advice-like features at {ev} with no disclaimer language found anywhere in the upload.', 'Advice features at {ev} and disclaimer language at {ev2}.', "Show a clear 'not financial advice' disclaimer and risk warnings wherever recommendations appear."),
+    ('gate', 'gambling-responsible-play', 'Gambling features carry responsible-play safeguards', 'medium', '\\bbetting\\b|\\bcasino\\b|sportsbook|lottery|wager|gambl\\w+', 'responsible gambl|problem gambl|self[-\\s]?exclud|18\\+|21\\+|age.{0,20}(18|21)', 'No betting/gambling feature vocabulary was found.', 'Gambling-style features at {ev} with no responsible-play or age safeguards found.', 'Gambling features at {ev} and safeguards at {ev2}.', 'Gambling-adjacent products need age gates, self-exclusion/limits, and responsible-play messaging.'),
+    ('gate', 'alcohol-age-statement', 'Alcohol sales state an age restriction', 'medium', '\\bliquor\\b|\\bspirits\\b|beer|wine|alcohol', '(21|18)\\+|years of age|legal drinking age|adults only', 'No alcohol product vocabulary was found.', 'Alcohol appears at {ev} with no age-restriction statement found anywhere in the upload.', 'Alcohol at {ev} and an age statement at {ev2}.', 'State the legal purchase age prominently and verify age before sale/delivery.'),
+    ('gate', 'crypto-asset-risk-disclosure', 'Crypto features disclose volatility and loss risk', 'medium', 'staking|token sale|yield farm|crypto wallet|de[-\\s]?fi\\b|web3 wallet', 'volatile|risk of (loss|losing)|not insured|value can (fall|drop)|high risk', 'No crypto-asset feature vocabulary was found.', 'Crypto features at {ev} with no volatility/risk disclosure found.', 'Crypto features at {ev} and risk disclosure at {ev2}.', 'Disclose volatility, custody risk and the absence of deposit protection wherever users commit funds.'),
+    ('gate', 'affiliate-disclosure-present', 'Affiliate links carry a disclosure', 'low', 'amzn\\.to|\\baffiliate\\b|earn.{0,20}commission|commission.{0,20}earn', 'affiliate.{0,30}disclos|may earn|earn.{0,20}commission|commission.{0,20}(disclos|earned)', 'No affiliate-link vocabulary was found.', 'Affiliate/comission handling at {ev} with no disclosure language found.', 'Affiliate handling at {ev} and disclosure language at {ev2}.', 'Disclose affiliate relationships clearly before the link (FTC endorsement rules apply in the US).'),
+    ('gate', 'incentivised-reviews-labelled', 'Incentivised reviews are labelled as such', 'low', '(discount|reward|gift|free).{0,40}review|review.{0,30}(discount|reward|incentive|gift card)', 'disclos\\w*.{0,30}review|paid partnership|#ad\\b|incentivi[sz]ed review', 'No incentivised-review pattern was found.', 'Offers tied to reviews at {ev} with no labelling of incentivised reviews found.', 'Review incentives at {ev} and labelling language at {ev2}.', 'Label incentivised reviews and never condition rewards on positive sentiment.'),
+    ('gate', 'precise-location-disclosure', 'Precise location use is disclosed', 'medium', 'watchPosition|getCurrentPosition|navigator\\.geolocation|CLLocationManager|didUpdateLocations', '(location|precise location).{0,50}(permission|shared|used for|kept|retention)|privacy.{0,30}location', 'No device-location APIs were found.', 'Location APIs at {ev} with no location-use disclosure found anywhere in the upload.', 'Location APIs at {ev} and disclosure language at {ev2}.', 'Explain why precise location is needed, how long fixes are kept, and who receives them.'),
+    ('gate', 'call-recording-consent-notice', 'Call/conversation recording carries consent notice', 'high', 'record.{0,20}(call|conversation)|call recording|recordCall|startRecording|MediaRecorder', 'consent.{0,30}record|record\\w*.{0,30}consent|both parties|recording.{0,20}notice|you are being recorded', 'No call/conversation recording code was found.', 'Recording at {ev} with no consent-notice evidence found (two-party-consent states require it).', 'Recording at {ev} and consent-notice evidence at {ev2}.', 'Announce recording and capture consent before it starts; several jurisdictions require all-party consent.'),
+    ('gate', 'targeted-ads-optout', 'Targeted advertising offers an opt-out', 'medium', 'adsbygoogle|admob|doubleclick|googlesyndication|amazon.?ads|taboola|outbrain', 'personalized ads.{0,30}(off|opt)|ad.{0,20}preference|opt.{0,20}(targeted|personalized) ads', 'No advertising delivery code was found.', 'Ad delivery at {ev} with no targeted-ad opt-out surface found.', 'Ad delivery at {ev} and an opt-out surface at {ev2}.', 'Offer a working opt-out of targeted advertising and honour browser signals (GPC) where required.'),
+    ('gate', 'limit-sensitive-use-link', "Sensitive-data 'limit use' route for CA-style rights", 'medium', '\\bCCPA\\b|california (resident|consumer|privacy)|CPRA\\b', 'limit the use|limit my sensitive|sensitive.{0,30}limit', 'No California-style privacy vocabulary was found.', "California rights vocabulary at {ev} but no 'limit the use of my sensitive data' route found.", 'CA vocabulary at {ev} and a limit-use route at {ev2}.', "Provide the 'Limit the Use of My Sensitive Personal Information' link where CA rights are offered."),
+    ('gate', 'captcha-accessible-alternative', 'Captcha has an accessibility alternative', 'low', 'captcha|recaptcha|hcaptcha|turnstile|challenges\\.cloudflare', 'audio challenge|alternative.{0,30}verif|accessib\\w*.{0,30}(captcha|challenge)', 'No captcha/human-check widget was found.', 'A captcha at {ev} with no accessible alternative (e.g. audio challenge) found.', 'Captcha at {ev} and an alternative at {ev2}.', 'Guaranteed automated bans harm disabled users; offer an accessible alternative verification path.'),
+    ('gate', 'own-card-form-pci-scope', 'Card numbers are collected via hosted fields, not your form', 'high', 'card\\s?(number|no\\.?)|cc[-\\s]?number|expiry|cvv|cvc', 'stripe.{0,40}(iframe|elements|hosted)|braintree.{0,30}(hosted|transparent)|adyen.{0,30}(drop-?in|component)|square.{0,30}(web payments|hosted)', 'No card-number fields were found.', 'Card fields at {ev} with no hosted-fields/iframe provider found — collecting raw PAN pulls the whole PCI scope onto you.', 'Card fields at {ev} and hosted-fields evidence at {ev2}.', 'Never touch raw card numbers: use hosted fields/Elements so PANs go straight to the PCI provider.'),
+    ('gate', 'dpo-designated', 'A data protection officer is identifiable for EU audiences', 'medium', '\\bGDPR\\b', 'data protection officer|\\bDPO\\b', 'No GDPR vocabulary was found, so DPO duties are not evidenced either way.', 'GDPR is invoked at {ev} but no data protection officer/contact is named anywhere in the upload.', 'GDPR at {ev} and a DPO named at {ev2}.', 'Where GDPR applies, name the DPO (or explain why none is required) with a reachable contact.'),
+    ('gate', 'eu-representative-named', 'EU representative named where GDPR requires one', 'medium', '\\bGDPR\\b', '(eu|european).{0,40}representative|article 27|representative.{0,30}(eu|european union)', 'No GDPR vocabulary was found.', 'GDPR invoked at {ev} with no EU representative (Art. 27) evidence found.', 'GDPR at {ev} and EU-representative evidence at {ev2}.', 'Non-EU controllers targeting EU users may need an Art. 27 representative — name one if so.'),
+    ('gate', 'student-education-records', 'Student/education data handled under education-privacy rules', 'medium', '\\bstudents?\\b|classroom|teacher dashboard|school account', 'FERPA|education records|student privacy|education privacy', 'No student/school context was found.', 'Student context at {ev} with no FERPA/education-records safeguards language found.', 'Student context at {ev} and safeguards at {ev2}.', 'Education records (FERPA/COPPA/KOSA-style duties vary) need minimisation and school-contract controls.'),
+    ('gate', 'terms-effective-date-stated', 'Terms state an effective / last-updated date', 'low', 'terms of (service|use)', 'effective date|last (updated|revised|modified)|terms.{0,30}version', 'No terms document vocabulary was found.', 'Terms are referenced at {ev} but no effective/last-updated date appears anywhere in the upload.', 'Terms at {ev} and a date/version marker at {ev2}.', 'Date every terms version so users (and you) can prove which version was accepted when.'),
+    ('gate', 'severability-clause-present', 'Terms include a severability clause', 'low', 'terms of (service|use)', 'severab', 'No terms vocabulary was found.', 'Terms referenced at {ev} with no severability clause found.', 'Terms at {ev} and a severability clause at {ev2}.', 'Add a severability clause so one bad term does not sink the whole agreement.'),
+    ('gate', 'security-txt-published', 'Well-known security contact file is published', 'low', 'security (page|policy|contact|report)|report.{0,20}vulnerab|responsible disclosure', 'well-known/security|security\\.txt', 'No security-reporting surface was found.', 'A security/reporting surface exists at {ev} but no security.txt (RFC 9116) file/content was found.', 'Security surface at {ev} and security.txt evidence at {ev2}.', 'Publish /.well-known/security.txt with a monitored contact and policy link.'),
+    ('gate', 'license-scanning-in-ci', 'Third-party licence scanning runs in CI', 'low', '(?m)^\\s*name\\s*:.*|package\\.json|requirements\\.txt|go\\.mod|Gemfile', 'license[-\\s]?(checker|scan|audit)|fossa|scancode|licensee|reuse lint|clarity\\(', 'No dependency manifests were found to scan.', 'Dependency manifests exist but no licence-scanning step (license-checker/FOSSA/ScanCode) was found.', 'Licence-scanning evidence found at {ev}.', 'Scan dependency licences in CI so copyleft surprises surface before release, not after.'),
+    ('gate', 'ugc-moderation-tools', 'User content has report/moderation tooling', 'medium', '\\bupload\\w*\\b|\\bcomment\\w*\\b|user[-\\s]?generated|post.{0,20}content|publish.{0,20}content', 'report.{0,30}(content|post|comment|user)|moderation|flag.{0,20}(content|post)|block user', 'No user-content surface (upload/comment/post) was found.', 'User-content surface at {ev} with no report/moderation/block tooling found anywhere in the upload.', 'User content at {ev} and moderation tooling at {ev2}.', 'Ship report/block/moderation tooling with every UGC surface; platforms carry liability for what they host.'),
+    ('gate', 'report-and-block-tools', 'Messaging surfaces offer report and block', 'medium', '\\bchat\\b|direct message|messaging|inbox', 'block (user|account|sender)|report (user|message|account|conversation)', 'No messaging surface was found.', 'Messaging at {ev} with no report/block controls found.', 'Messaging at {ev} and safety controls at {ev2}.', 'Every chat surface needs working block + report paths, reachable in two taps.'),
+    ('gate', 'trial-end-reminder', 'Free trials remind before they convert to paid', 'medium', 'free trial|trial period|trial ends', 'remind\\w*.{0,50}(trial|ends|before)|before your trial|trial (will|is about to) end|we.{0,20}(email|notify|remind).{0,30}(trial|before)', 'No free-trial flow was found.', 'Free-trial flow at {ev} with no pre-conversion reminder found (auto-charge duties require warning).', 'Trial flow at {ev} and reminder evidence at {ev2}.', 'Remind users before a trial converts and make cancelling as easy as starting.'),
+    ('gate', 'trial-card-requirement-disclosed', 'Free trial states whether a card is required', 'medium', 'free trial|trial period', 'no card required|card required|credit card.{0,30}(required|needed|not)|without a card', 'No free-trial flow was found.', 'Free-trial flow at {ev} states nowhere whether a payment card is required.', 'Trial flow at {ev} and card-requirement disclosure at {ev2}.', 'Disclose up-front whether the trial needs a card; surprise card walls are a top complaint pattern.'),
+    ('gate', 'renewal-price-notice', 'Renewals disclose the renewal price before charging', 'medium', 'auto[-\\s]?renew|recurring billing|subscription renews|renews automatically', 'renew\\w*.{0,50}(price|charged|charge|cost)|charged.{0,40}renew|renewal (price|charge|amount)', 'No auto-renewal flow was found.', 'Auto-renewal at {ev} with no renewal-price disclosure found.', 'Auto-renewal at {ev} and renewal-price language at {ev2}.', 'Show the renewal price and date before the first charge and before every renewal.'),
+    ('gate', 'dynamic-pricing-disclosed', 'Demand-based pricing changes are disclosed', 'low', 'surge pricing|dynamic pricing|demand[-\\s]?based pric|prices? (may|can|will) change', '(disclos|notic)\\w*.{0,40}pric|pric\\w*.{0,40}(disclos|notic|upfront)', 'No dynamic/surge pricing vocabulary was found.', 'Dynamic pricing at {ev} with no disclosure/upfront-notice language found.', 'Dynamic pricing at {ev} and disclosure language at {ev2}.', 'Tell users when prices change with demand, before they commit.'),
+    ('gate', 'instant-access-withdrawal-waiver', 'Instant digital access addresses withdrawal rights', 'medium', 'immediate access|instant access|download.{0,20}immediately|access starts (now|immediately)', 'waiv\\w*.{0,40}withdraw|withdrawal.{0,30}(waiv|forfeit|lose)|forfeit.{0,30}withdraw|no right of withdrawal', 'No instant-access digital delivery was found.', 'Instant access at {ev} with no withdrawal-waiver acknowledgement found (EU consumer rules need one).', 'Instant access at {ev} and waiver language at {ev2}.', 'For instant digital delivery, obtain an explicit waiver acknowledgement or honour the withdrawal right.'),
+    ('gate', 'vat-gst-invoicing', 'Invoicing handles VAT/GST identifiers', 'low', '\\binvoice\\b|billing address|tax (id|number|identification)', '\\bVAT\\b|\\bGST\\b|tax identification|reverse charge', 'No invoicing surface was found.', 'Invoicing at {ev} with no VAT/GST handling found.', 'Invoicing at {ev} and tax-identifier handling at {ev2}.', 'Collect and validate VAT/GST IDs on invoices; cross-border B2B needs reverse-charge handling.'),
+    ('gate', 'warranty-duration-stated', 'Warranty length is stated where warranties are sold', 'low', '\\bwarranty\\b', '(\\d+\\s*(year|month|day)s?.{0,30}warranty|limited warranty|lifetime warranty|warranty.{0,30}(\\d+\\s*(year|month|day)|limited))', 'No warranty vocabulary was found.', 'Warranties mentioned at {ev} with no duration/limited scope stated.', 'Warranty at {ev} and duration/scope at {ev2}.', 'State warranty duration and scope wherever a warranty is promised.'),
+    ('gate', 'refund-window-specific', 'Refund policy names a specific window', 'low', '\\brefund\\w*\\b', '\\d+\\s*-?\\s*days|thirty days|14[-\\s]day|30[-\\s]day', 'No refund vocabulary was found.', 'Refunds referenced at {ev} but no specific day-count window found anywhere.', 'Refunds at {ev} and a specific window at {ev2}.', "Name the exact refund window (e.g. 30 days) instead of 'contact us'."),
+    ('gate', 'review-integrity-verified', 'Reviews show verification/integrity safeguards', 'low', 'customer reviews|testimonials|star rating|leave a review', 'verified (buyer|purchase|review)|review policy|incentivi[sz]ed.{0,20}review|review.{0,20}guideline', 'No reviews/testimonials surface was found.', 'Reviews at {ev} with no verification or review-integrity policy found.', 'Reviews at {ev} and integrity safeguards at {ev2}.', 'Mark verified purchases and publish how reviews are collected/moderated.'),
+    ('gate', 'limit-location-sale', 'Location data is excluded from sale/share', 'medium', 'precise location|location data|geolocation data', '(do not|never|not).{0,30}(sell|share).{0,30}location|location.{0,30}(do not sell|opt[-\\s]?out|never sold)|opt[-\\s]?out.{0,30}location', 'No location-data handling was found.', 'Location data at {ev} with no sale/share exclusion or opt-out found.', 'Location data at {ev} and sale/opt-out language at {ev2}.', 'Location traces are sold by default in the data economy — explicitly exclude them and offer opt-out.'),
+    ('gate', 'applicant-data-handling', 'Applicant/candidate data has stated handling', 'low', 'job application|applicant|careers|apply now|send your resume|upload.{0,20}resume', 'applicant.{0,40}(data|privacy|retention)|candidate.{0,30}(data|privacy)|retention.{0,30}application', 'No hiring/application surface was found.', 'Application surface at {ev} with no applicant-data handling language found.', 'Applications at {ev} and applicant-data language at {ev2}.', 'State what happens to résumés: retention period, who sees them, and deletion on request.'),
+    ('bad', 'confirmshaming-free-copy', 'Cancellation/decline copy avoids confirmshaming', 'low', 'unsubscribe|cancel (subscription|plan|account|membership)|decline', "no[,.]?\\s*i (don'?t|dont|hate|prefer not)|i hate (saving|money|deals)|are you sure you want to (leave|quit|miss)|we'?ll miss you|you'?ll regret|miss out forever", 'No cancellation/decline surface was found.', 'Shame-based decline copy found at {ev} — regulators treat this as a dark pattern.', 'Decline surfaces at {ev} with no shame copy detected.', "Make decline copy neutral and honest ('No thanks'), never insulting the user's choice."),
+    ('bad', 'arbitration-clause-review', 'Arbitration clauses flagged for legal review', 'medium', 'terms of (service|use)|binding arbitration', 'binding arbitration|arbitration.{0,40}(class|waiv)|waiv\\w*.{0,30}class action|class action.{0,20}waiv', 'No terms/arbitration vocabulary was found.', 'Arbitration/class-waiver language at {ev} — enforceability varies and needs counsel review.', 'Terms vocabulary at {ev} with no arbitration/class-waiver language detected.', 'Have counsel review arbitration and class-action waivers for enforceability in your markets.'),
+    ('bad', 'unilateral-change-clause-flag', 'Unilateral change-of-terms clauses flagged', 'low', 'terms of (service|use)', '(may|can|right to) (change|modify|update).{0,40}(terms|service|pricing).{0,40}(at any time|without notice)|at any time.{0,30}without (notice|telling)', 'No terms vocabulary was found.', "One-sided change rights at {ev} ('change at any time without notice') — flag for counsel.", 'Terms at {ev} with no no-notice unilateral-change language detected.', 'Reserve change rights only with advance notice and a termination option for existing users.'),
+    ('bad', 'indemnity-clause-scope', 'User indemnities flagged for scope review', 'low', 'terms of (service|use)', 'you (agree to )?indemnif|indemnify (us|the company)|hold (us )?harmless', 'No terms vocabulary was found.', 'User-indemnity language at {ev} — scope against consumers needs counsel review.', 'Terms at {ev} with no user-indemnity language detected.', 'Consumer indemnities are often unenforceable; narrow them and have counsel review.'),
+    ('bad', 'exclusive-forum-selection', 'Exclusive forum/jurisdiction clauses flagged', 'low', 'terms of (service|use)', 'exclusive jurisdiction|exclusive venue|consent.{0,30}jurisdiction|courts of', 'No terms vocabulary was found.', 'Exclusive forum language at {ev} — forcing distant courts on consumers draws regulator attention.', 'Terms at {ev} with no exclusive-forum language detected.', 'Avoid exclusive distant forums for consumer contracts; flag for counsel.'),
+    ('bad', 'unsubstantiated-superlative-claims', 'Superlative marketing claims need substantiation', 'low', '#1 rated|best[-\\s]?in[-\\s]?class|guaranteed results|clinically proven|guaranteed to|up to \\d+%\\s*(more|better|faster|cheaper)|industry[-\\s]?leading', '#1 rated|best[-\\s]?in[-\\s]?class|guaranteed results|clinically proven|guaranteed to|up to \\d+%\\s*(more|better|faster|cheaper)|industry[-\\s]?leading', 'No superlative marketing claims were found.', 'Superlative claim at {ev} — advertising law requires substantiation on file for claims like this.', 'Marketing claim at {ev} noted; keep substantiation evidence ready for any superlative used.', 'Keep a substantiation file for every quantified/superlative claim, or soften the claim.'),
+    ('bad', 'fake-urgency-countdowns', 'Urgency/countdown claims reviewed for honesty', 'low', '(sale|offer).{0,30}(ends|expires)|only \\d+ (left|remaining)|hurry|limited time', '(sale|offer).{0,30}(ends|expires)|only \\d+ (left|remaining)|hurry|limited time', 'No urgency marketing was found.', 'Urgency claim at {ev} — fake countdowns/stock warnings are an enforced dark pattern in many jurisdictions.', 'Urgency copy at {ev}; ensure timers and stock counts reflect reality.', 'Only show countdowns and low-stock warnings that are literally true.'),
+]
+
+
+def _wave13_checks(texts: dict[str, str], n_files: int) -> list[dict]:
+    """Run the wave-13 clause checks plus the representation cross-checks."""
+    out: list[dict] = []
+    for mode, cid, title, sev, trig, pat, na, issue, ok, rem in _W13_LEGAL_SPECS:
+        trig_hit = _hit(trig, texts)
+        if not trig_hit:
+            out.append(_check(cid, title, "not-applicable", "info", na))
+            continue
+        pat_hit = _hit(pat, texts)
+        if mode == "gate" and pat_hit:
+            ev = _ev(pat_hit)
+            detail = ok.replace("{ev2}", ev).replace("{ev}", _ev(trig_hit))
+            out.append(_check(cid, title, "pass", "info", detail, "", ev))
+        elif mode == "bad" and not pat_hit:
+            ev = _ev(trig_hit)
+            detail = ok.replace("{ev2}", ev).replace("{ev}", ev)
+            out.append(_check(cid, title, "pass", "info", detail, "", ev))
+        else:
+            ev = _ev(pat_hit or trig_hit)
+            detail = issue.replace("{ev2}", ev).replace("{ev}", ev)
+            out.append(_check(cid, title, "issue", sev, detail, rem, ev))
+    out.extend(_wave13_consistency(texts, n_files))
+    return out
+
+
+def _wave13_consistency(texts: dict[str, str], n_files: int) -> list[dict]:
+    """Lawyer-style cross-checks: do the product's own representations match
+    what the code actually does? A policy that promises X while the code does
+    Y is the core of most privacy enforcement actions."""
+    out: list[dict] = []
+
+    def add(cid, title, status, sev, detail, rem="", ev=""):
+        out.append(_check(cid, title, status, sev, detail, rem, ev))
+
+    # 1. "we never sell your data" vs advertising/sale plumbing
+    claim = _hit(r"never sell|do not sell your|don't sell your|we sell no data|not for sale", texts)
+    sale = _hit(r"adsbygoogle|doubleclick|taboola|outbrain|fbq\s*\(|ttq\.|data broker|sell.{0,30}personal information", texts)
+    if claim and sale:
+        add("consistency-no-sale-claim", "No-sale promise matches the ad stack", "issue", "high",
+            f"Privacy copy promises never selling data ({_ev(claim)}) while advertising/sale plumbing loads at {_ev(sale)} - representations and reality conflict.",
+            "Align the promise with the ad stack: remove sale plumbing or rewrite the claim with counsel.", _ev(sale))
+    elif claim:
+        add("consistency-no-sale-claim", "No-sale promise matches the ad stack", "pass", "info",
+            f"Privacy copy promises not selling data ({_ev(claim)}) and no sale/ad plumbing was found in {n_files} file(s).", "", _ev(claim))
+    else:
+        add("consistency-no-sale-claim", "No-sale promise matches the ad stack", "not-applicable", "info",
+            "No no-sale representation was found in the upload, so there is nothing to cross-check.")
+
+    # 2. deletion rights promised vs a deletion path in code
+    claim = _hit(r"delete your (account|data)|right to erasure|right to be forgotten|request deletion", texts)
+    path = _hit(r"deleteAccount|delete.?account|account.?deletion|DELETE.{0,30}(users|account)|erase.?account", texts)
+    if claim and not path:
+        add("consistency-deletion-path", "Deletion rights have a working code path", "issue", "medium",
+            f"Deletion/erasure rights are promised ({_ev(claim)}) but no account-deletion code path was found in {n_files} file(s).",
+            "Build the self-service deletion path the policy promises, or narrow the promise with counsel.", _ev(claim))
+    elif claim and path:
+        add("consistency-deletion-path", "Deletion rights have a working code path", "pass", "info",
+            f"Deletion rights promised ({_ev(claim)}) and a deletion code path exists at {_ev(path)}.", "", _ev(path))
+    else:
+        add("consistency-deletion-path", "Deletion rights have a working code path", "not-applicable", "info",
+            "No deletion-rights representation was found to cross-check.")
+
+    # 3. "we do not track" vs trackers present
+    claim = _hit(r"do not track you|we don't track|no tracking|never track", texts)
+    track = _hit(r"gtag\s*\(|googletagmanager|fbq\s*\(|hotjar|fullstory|mixpanel|segment\.com|amplitude", texts)
+    if claim and track:
+        add("consistency-no-tracking-claim", '"We do not track" claim vs reality', "issue", "high",
+            f"Copy claims no tracking ({_ev(claim)}) while trackers load at {_ev(track)}.",
+            "Remove the claim or the trackers - a false 'we do not track' is a textbook deceptive-practice exhibit.", _ev(track))
+    elif claim:
+        add("consistency-no-tracking-claim", '"We do not track" claim vs reality', "pass", "info",
+            f"No-tracking claim at {_ev(claim)} and no tracker found in {n_files} file(s).", "", _ev(claim))
+    else:
+        add("consistency-no-tracking-claim", '"We do not track" claim vs reality', "not-applicable", "info",
+            "No no-tracking representation was found to cross-check.")
+
+    # 4. end-to-end/encryption claims vs plaintext client storage of secrets
+    claim = _hit(r"end-to-end encrypt|end to end encrypt|encrypted end-to-end|zero knowledge", texts)
+    plain = _hit(r"localStorage\.setItem\([^)]*(token|password|secret|key)|sessionStorage\.setItem\([^)]*(token|password)", texts)
+    if claim and plain:
+        add("consistency-e2e-claim", "Encryption claims match secret storage", "issue", "medium",
+            f"End-to-end/zero-knowledge encryption is claimed ({_ev(claim)}) while secret material is written to browser storage at {_ev(plain)}.",
+            "Keep tokens out of localStorage (HttpOnly cookies) and make sure sync/keys cannot invalidate the claim.", _ev(plain))
+    elif claim:
+        add("consistency-e2e-claim", "Encryption claims match secret storage", "pass", "info",
+            f"Encryption claim at {_ev(claim)} and no secret-in-web-storage pattern found in {n_files} file(s).", "", _ev(claim))
+    else:
+        add("consistency-e2e-claim", "Encryption claims match secret storage", "not-applicable", "info",
+            "No end-to-end/zero-knowledge claim was found to cross-check.")
+
+    # 5. "only essential cookies" vs non-essential trackers
+    claim = _hit(r"(only|strictly) (essential|necessary) cookies|essential cookies only|no (non-essential|marketing) cookies", texts)
+    track = _hit(r"gtag\s*\(|fbq\s*\(|ttq\.|hotjar|fullstory|clarity\.ms|analytics", texts)
+    if claim and track:
+        add("consistency-essential-cookies-claim", '"Essential-only cookies" claim vs reality', "issue", "medium",
+            f"Copy limits cookies to essential-only ({_ev(claim)}) while analytics/marketing trackers load at {_ev(track)}.",
+            "Either drop the non-essential tags or describe them honestly in the cookie notice.", _ev(track))
+    elif claim:
+        add("consistency-essential-cookies-claim", '"Essential-only cookies" claim vs reality', "pass", "info",
+            f"Essential-only claim at {_ev(claim)} and no analytics/marketing tracker found in {n_files} file(s).", "", _ev(claim))
+    else:
+        add("consistency-essential-cookies-claim", '"Essential-only cookies" claim vs reality', "not-applicable", "info",
+            "No essential-only cookies representation was found to cross-check.")
+    return out
+
+
+_W13_COUNT_CACHE = None
+
+
+def check_count() -> int:
+    """Number of checks this engine emits (measured on an empty tree once).
+
+    Every check here emits exactly one verdict per review, so the count on an
+    empty upload is the true size of the check catalogue.
+    """
+    global _W13_COUNT_CACHE
+    if _W13_COUNT_CACHE is None:
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _td:
+            _W13_COUNT_CACHE = len(review(Path(_td)).get("checks") or [])
+    return _W13_COUNT_CACHE

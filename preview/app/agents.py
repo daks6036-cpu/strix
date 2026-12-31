@@ -396,6 +396,7 @@ def _engine_finding_to_chat(item: dict, agent: dict, number: int) -> dict:
         "technical_analysis": item.get("technical_analysis") or item.get("analysis") or "",
         "verification": "unverified",
         "verification_note": "Not verified yet.",
+        "proof": item.get("proof") or None,
         "source": item.get("_source") or "agent",
         "run_at": _iso(),
     }
@@ -620,7 +621,20 @@ def _run_static_rules(ctx: AgentContext, root: Path) -> tuple[list[dict], dict]:
     files = _files_in_scope(root)
     found = local_engine.rule_scan(files, root)
     ctx.line(f"Rule sweep finished: {len(local_engine.RULES)} rules over {len(files)} files, {len(found)} matches.")
-    return found, {"files_scanned": len(files), "rule_matches": len(found)}
+    # Wave 13: actually execute the dangerous patterns in a sandbox to prove
+    # them, instead of only pattern-matching. Bounded and timeout-guarded.
+    proof_stats: dict = {}
+    try:
+        import poc_runner  # noqa: PLC0415
+        proof_stats = poc_runner.attach_proofs(found)
+        if proof_stats.get("attempted"):
+            ctx.line(f"Sandbox proof run: {proof_stats['attempted']} pattern(s) executed in isolated "
+                     f"subprocesses — {proof_stats.get('proved', 0)} proved exploitable, "
+                     f"{proof_stats.get('not_reproduced', 0)} not reproduced, "
+                     f"{proof_stats.get('skipped', 0)} skipped ({proof_stats.get('seconds', 0)}s).")
+    except Exception as exc:  # noqa: BLE001
+        ctx.line(f"Sandbox proof run unavailable: {exc}")
+    return found, {"files_scanned": len(files), "rule_matches": len(found), "proofs": proof_stats}
 
 
 # ----------------------------------------------------------- dependency audit

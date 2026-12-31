@@ -263,6 +263,8 @@ def review(root: Path | None) -> dict:
             "the project is anonymous in its own upload.",
             "Give the project a name in the manifest and as the README's # title.", ""))
 
+    checks.extend(_wave13_idea_checks(texts))
+
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
         summary[chk["status"]] = summary.get(chk["status"], 0) + 1
@@ -272,3 +274,211 @@ def review(root: Path | None) -> dict:
         "checks": checks,
         "summary": summary,
     }
+
+# --------------------------------------------------------------------------
+# Wave 13: 48 product-clarity specs + 2 cross-file consistency checks.
+# Specs: (mode, id, title, severity, trigger, pattern, na, issue, pass,
+# remediation). 'gate' = trigger needs the good pattern; patterns match
+# contents first, then relative paths.
+_W13_IDEA_SPECS = [
+    ('gate', 'readme-usage-example', 'README shows a usage example', 'medium', 'README', 'example|usage|quick ?start|try it|getting started', 'No README was found to look for examples in.', "README at {ev} shows no usage example or quick-start snippet (the fastest path to 'I get it').", 'Usage example evidence at {ev2}.', 'Add a copy-paste usage example within the first screen of the README.'),
+    ('gate', 'readme-screenshots-demo', 'README shows screenshots or a live demo', 'medium', 'README', 'screenshot|demo|\\.gif|asciinema|live (app|demo|site)|try (it )?live|app\\.example\\.com|herokuapp|vercel\\.app|netlify\\.app|pages\\.dev', 'No README was found.', 'README at {ev} shows no screenshot, GIF or live-demo link — reviewers cannot see the product.', 'Visual/demo evidence at {ev2}.', 'Add 2-3 screenshots or a short demo GIF/video and link the live deployment.'),
+    ('gate', 'readme-runtime-versions', 'README states required runtime versions', 'low', 'README', 'node\\s*>=?\\s*\\d|python\\s*>=?\\s*\\d|version\\s*(\\d+\\.\\d+)|requires?\\s*(node|python|go|java|ruby)|\\b(go|java|ruby|dotnet)\\s+\\d+\\.\\d+', 'No README was found.', 'README at {ev} states no runtime versions (Node >=18, Python 3.11, ...) — setup failures follow.', 'Runtime versions at {ev2}.', 'State exact minimum runtimes in the README (and pin them in version files).'),
+    ('gate', 'readme-env-documented', 'README documents environment variables', 'medium', 'README|\\.env\\.example', 'environment variables|\\.env|env var|configuration variable|SECRET|API_KEY', 'No README or .env.example was found.', 'README at {ev} documents no environment variables, though config clearly matters.', 'Env documentation at {ev2}.', 'Document every required environment variable in the README (table: name, required, example).'),
+    ('gate', 'readme-testing-instructions', 'README explains how to run the tests', 'medium', 'README', 'run(n|ning)? (the )?tests|npm (run )?test|pytest|go test|cargo test|test suite|make test', 'No README was found.', 'README at {ev} never says how to run the tests — contributors cannot verify changes.', 'Test instructions at {ev2}.', 'Add the exact test command(s) and what a green run looks like.'),
+    ('gate', 'readme-deployment-guide', 'README covers deployment/production running', 'medium', 'README', 'deploy|production|docker compose up|docker-compose up|hosting|serverless|kubernetes|helm install', 'No README was found.', 'README at {ev} stops at local dev; nothing about deploying or running in production.', 'Deployment coverage at {ev2}.', 'Document production deployment (env, build, migrations, rollback pointer).'),
+    ('gate', 'readme-problem-statement', 'README states the problem it solves', 'medium', 'README', 'problem|solves|solution|why (we|this|it)|struggl|pain point|tired of|wastes? (time|hours)', 'No README was found.', 'README at {ev} describes features but never the problem — why should anyone care?', 'Problem framing at {ev2}.', "Open with the problem in the user's words, then the product as the answer."),
+    ('gate', 'readme-quickstart-time', 'README promises a fast time-to-first-success', 'low', 'README', 'minutes|quick ?start|get started in|up and running|in under|\\d+\\s*(min|minute|sec)', 'No README was found.', "README at {ev} gives no sense of how long setup takes (a '5-minute quickstart' line converts readers).", 'Time-to-value framing at {ev2}.', "State the quickstart time honestly ('running in ~2 minutes')."),
+    ('gate', 'readme-example-output', 'README shows example output', 'low', 'README', 'example output|output:|```\\w*\\n.{0,60}->|=>|\\$\\s+\\w+.{0,40}\\n\\w', 'No README was found.', 'README at {ev} shows commands/claims but no example output proving what success looks like.', 'Example output at {ev2}.', 'Show real terminal/app output after the quickstart command.'),
+    ('gate', 'readme-alternatives-compared', 'README positions against alternatives honestly', 'low', 'README', 'unlike|alternative|compared (to|with)|instead of|versus|works better|no more \\w+\\.? (tools|apps)', 'No README was found.', 'README at {ev} never positions against the alternatives users will compare it with.', 'Positioning evidence at {ev2}.', 'Name the status-quo alternatives and the honest difference (no disparagement needed).'),
+    ('gate', 'readme-pricing-mentioned', 'README addresses pricing/access model', 'low', 'README', 'pricing|free tier|pro plan|subscription cost|open source.*free|free.{0,20}forever|paid plan|\\$\\d+/mo|per month', 'No README was found.', 'README at {ev} never says whether the product is free, freemium or paid — a top reader question.', 'Pricing/access evidence at {ev2}.', 'State the access/pricing model in one line (free, freemium tiers, pricing page link).'),
+    ('gate', 'readme-contributing-linked', 'README links the contribution guide', 'medium', 'README', 'CONTRIBUTING|contribut(e|ing)|pull request|good first issue', 'No README was found.', 'README at {ev} never invites or explains how to contribute.', 'Contribution path at {ev2}.', 'Link CONTRIBUTING.md (or inline steps) from the README.'),
+    ('gate', 'readme-roadmap-present', 'README or docs state a roadmap', 'low', 'README|docs/', 'roadmap|coming soon|planned|on the horizon|we.?re working on|future work', 'No README or docs folder was found.', 'No roadmap language found — returning users cannot tell where the product is headed.', 'Roadmap evidence at {ev2}.', 'Publish a short roadmap (planned/next/exploring) or link the project board.'),
+    ('gate', 'readme-changelog-linked', 'README links release notes/changelog', 'low', 'README', "CHANGELOG|release notes|what'?s new|releases page|history", 'No README was found.', 'README at {ev} links no changelog/release notes — users cannot learn what changed.', 'Changelog link at {ev2}.', 'Link CHANGELOG.md or the releases page from the README.'),
+    ('gate', 'readme-support-route', 'README states where to get help', 'medium', 'README', 'support|get help|issues|discussions|community|discord|slack|forum|contact us|help center', 'No README was found.', 'README at {ev} offers no support route — stuck users bounce silently.', 'Support route at {ev2}.', 'State the support channel(s) with response expectations.'),
+    ('gate', 'readme-ci-badges', 'README shows CI/quality badges', 'low', 'README', 'shields\\.io|badge|build status|codecov|coverage badge|\\[CI\\]', 'No README was found.', 'README at {ev} carries no build/coverage badges — green/red health is invisible at a glance.', 'Badges at {ev2}.', 'Add CI/build and coverage badges to the README header.'),
+    ('gate', 'readme-version-stated', 'README states the current version', 'low', 'README', 'version\\s*\\d|v\\d+\\.\\d+\\.\\d+|\\d+\\.\\d+\\.\\d+|latest release|current version', 'No README was found.', 'README at {ev} never states which version it describes.', 'Version stated at {ev2}.', 'State the current version (and keep it bumped with releases).'),
+    ('gate', 'readme-architecture-overview', 'README/docs explain how it works', 'medium', 'README|docs/', 'architecture|how it works|system design|components|under the hood|data flow|internals', 'No README or docs folder was found.', 'No architecture/how-it-works explanation found at {ev}; the design must be reverse-engineered.', 'Architecture explanation at {ev2}.', 'Add a short architecture section (diagram + key components + data flow).'),
+    ('gate', 'readme-troubleshooting', 'README/docs include troubleshooting or FAQ', 'medium', 'README|docs/', 'troubleshoot|\\bFAQ\\b|frequently asked|common (issue|problem|error)|if you (see|get)|error:|fix:|workaround', 'No README or docs folder was found.', 'No troubleshooting/FAQ found at {ev} — every user rediscovers the same failures in issues.', 'Troubleshooting at {ev2}.', 'Add troubleshooting/FAQ entries for the top failure modes found in issues.'),
+    ('gate', 'readme-acknowledgements', 'README credits acknowledgements/dependencies', 'low', 'README', 'acknowledg|thanks to|credits|built (with|on)|powered by|contributors', 'No README was found.', 'README at {ev} credits nobody — dependencies and contributors are invisible (and unthanked).', 'Credits at {ev2}.', 'Credit contributors, foundations and key libraries.'),
+    ('gate', 'readme-multiple-install-methods', 'README offers more than one install path', 'low', 'README', '(npm|pip|brew|apt|docker|go install|cargo install|gem install).{0,80}(npm|pip|brew|apt|docker|go install|cargo install|gem install)', 'No README was found.', 'README at {ev} shows a single install method; users on other stacks bounce.', 'Multiple install paths at {ev2}.', 'Offer the top 2-3 install routes for your audience (package managers, Docker, binary).'),
+    ('gate', 'readme-upgrade-path', 'README/docs explain upgrading', 'low', 'README|docs/', 'upgrad|migration guide|migrate from|breaking change', 'No README or docs folder was found.', 'No upgrade/migration guidance found at {ev} — upgrading is guesswork for existing users.', 'Upgrade guidance at {ev2}.', 'Document how to upgrade (and any breaking-change migration steps).'),
+    ('gate', 'readme-uninstall-steps', 'README explains how to remove/uninstall', 'low', 'README', 'uninstall|remove (it|the app|everything)|clean up|delete.{0,20}data (dir|folder)', 'No README was found.', 'README at {ev} never says how to uninstall/clean up — leaving is scarier than arriving.', 'Removal steps at {ev2}.', 'Document complete removal (including data directories and services).'),
+    ('gate', 'readme-data-location', 'README states where user data lives', 'low', 'README|\\.env\\.example', 'data (dir|directory|folder|stored)|~/.|%APPDATA%|storage location|config (dir|file|directory)', 'No README or env example was found.', 'README at {ev} never says where data/config lives on disk.', 'Data-location evidence at {ev2}.', 'State config/data/log locations for each platform.'),
+    ('gate', 'readme-config-documented', 'README documents configuration files/options', 'medium', 'README', 'configuration file|config file|\\.toml|\\.ya?ml.{0,30}config|settings.{0,30}(file|option)|configuration options|configuring', 'No README was found.', 'README at {ev} documents no configuration surface, though a config file clearly exists in the code.', 'Configuration docs at {ev2}.', 'Document the config file format with a fully-commented example.'),
+    ('gate', 'readme-one-line-pitch', 'README opens with a one-line pitch', 'low', 'README', '(?m)^#{1,3}[^\\n]+\\n\\n[^\\n]{20,160}', 'No README was found.', 'README at {ev} opens without a crisp one-line pitch under the title (first-screen scan fails).', 'Opening pitch evidence at {ev2}.', 'Under the # Title, write one sentence: what it is, who it is for, why.'),
+    ('gate', 'readme-versioning-scheme', 'Project states its versioning scheme', 'low', 'README|CHANGELOG|CONTRIBUTING', 'semantic version|semver|versioning scheme|following semver', 'No README/changelog/contributing docs were found.', 'No versioning scheme stated at {ev} — users cannot judge breaking-change risk.', 'Versioning scheme at {ev2}.', 'State the versioning policy (semver or other) in README/CONTRIBUTING.'),
+    ('gate', 'manifest-author-field', 'Manifest names an author/maintainer', 'low', 'package\\.json|pyproject\\.toml|setup\\.py|Cargo\\.toml|go\\.mod|composer\\.json', '\\"author\\"|authors\\s*=|maintainers?\\s*=|author\\s*=', 'No standard manifest was found.', 'Manifest at {ev} names no author/maintainer.', 'Author evidence at {ev2}.', 'Add author/maintainer metadata to the manifest.'),
+    ('gate', 'manifest-repository-url', 'Manifest links the source repository', 'low', 'package\\.json|pyproject\\.toml|setup\\.py|Cargo\\.toml|composer\\.json', '\\"repository\\"|homepage\\s*=|project-urls?|repository\\s*=', 'No standard manifest was found.', 'Manifest at {ev} links no repository/homepage.', 'Repository evidence at {ev2}.', 'Add repository/homepage URLs to the manifest metadata.'),
+    ('gate', 'manifest-keywords-tags', 'Manifest carries keywords/tags for discovery', 'low', 'package\\.json|pyproject\\.toml|Cargo\\.toml|composer\\.json', '\\"keywords\\"|keywords\\s*=|\\"topics\\"', 'No searchable manifest was found.', 'Manifest at {ev} has no keywords/topics — package registries cannot surface it for search.', 'Keywords at {ev2}.', 'Add 3-8 accurate keywords/tags.'),
+    ('gate', 'manifest-entrypoints', 'Manifest declares runnable entrypoints/scripts', 'medium', 'package\\.json|pyproject\\.toml|setup\\.py|Cargo\\.toml|go\\.mod', '\\"scripts\\"|\\"main\\"|\\"bin\\"|\\"exports\\"|\\[project\\.scripts\\]|entry_points|\\[\\[bin\\]\\]|cmd/', 'No standard manifest was found.', 'Manifest at {ev} declares no scripts/entrypoints — how users run it is undiscoverable from metadata.', 'Entrypoints at {ev2}.', 'Declare scripts/bin/entry points in the manifest.'),
+    ('gate', 'manifest-homepage-or-docs', 'Manifest links documentation/homepage', 'low', 'package\\.json|pyproject\\.toml|Cargo\\.toml|composer\\.json', '\\"homepage\\"|documentation\\s*=|project-urls?', 'No standard manifest was found.', 'Manifest at {ev} links no homepage/documentation.', 'Docs/homepage link at {ev2}.', 'Link the docs/homepage URL in manifest metadata.'),
+    ('gate', 'manifest-engines-runtime-spark', 'Manifest declares supported runtimes', 'low', 'package\\.json|pyproject\\.toml|Gemfile|go\\.mod', '\\"engines\\"|requires-python|\\"node\\"\\s*:|required_version|go\\s+\\d+\\.\\d+', 'No runtime manifest was found.', 'Manifest at {ev} declares no supported runtime versions (engines/requires-python).', 'Runtime support at {ev2}.', 'Declare supported runtimes in the manifest (engines / requires-python).'),
+    ('gate', 'contributing-guide-file', 'A CONTRIBUTING guide exists', 'medium', 'README|docs/', 'CONTRIBUTING\\.md|docs/CONTRIBUTING|contribution guide|\\.github/CONTRIBUTING', 'No README/docs were found to anchor a contributing link.', 'No CONTRIBUTING guide found; contribution path at {ev} is undefined beyond a passing mention.', 'Contributing guide at {ev2}.', 'Add CONTRIBUTING.md: setup, tests, PR etiquette, style.'),
+    ('gate', 'code-of-conduct-file', 'A code of conduct is published', 'low', 'README|docs/|\\.github/', 'CODE_OF_CONDUCT', 'No community surface was found.', 'No CODE_OF_CONDUCT found near {ev} — community spaces set norms late or never.', 'Code of conduct at {ev2}.', 'Adopt and publish a code of conduct (Contributor Covenant is the common default).'),
+    ('gate', 'security-policy-file', 'A security policy/reporting path is published', 'medium', 'README|docs/|\\.github/', 'SECURITY\\.md|security policy|report.{0,30}vulnerab|responsible disclosure', 'No community surface was found.', 'No SECURITY.md or reporting policy found near {ev} — vulnerabilities get reported publicly by default.', 'Security policy at {ev2}.', 'Publish SECURITY.md with a private reporting address and response expectations.'),
+    ('gate', 'changelog-file-present', 'A CHANGELOG file is maintained', 'low', 'README|package\\.json|pyproject\\.toml', 'CHANGELOG|HISTORY\\.md|CHANGES\\.md|NEWS\\.md', 'No README/manifest anchor was found.', 'No CHANGELOG/HISTORY file found; release history at {ev} has no durable home.', 'Changelog at {ev2}.', 'Maintain CHANGELOG.md (Keep a Changelog format) per release.'),
+    ('gate', 'authors-or-codeowners', 'Maintainers are listed (AUTHORS/CODEOWNERS)', 'low', 'README|\\.github/', 'AUTHORS|CODEOWNERS|MAINTAINERS', 'No community surface was found.', 'No AUTHORS/CODEOWNERS/MAINTAINERS file near {ev} — ownership and review routing are tribal knowledge.', 'Ownership file at {ev2}.', 'Add CODEOWNERS (review routing) and/or AUTHORS/MAINTAINERS.'),
+    ('gate', 'issue-templates-present', 'GitHub issue templates guide bug reports', 'low', '\\.github/|README', 'ISSUE_TEMPLATE|issue_template|bug_report|feature_request\\.md', 'No GitHub/community surface was found.', 'No issue templates found near {ev} — bug reports arrive without reproduction details.', 'Issue templates at {ev2}.', 'Add bug-report/feature-request issue templates.'),
+    ('gate', 'pr-template-present', 'A pull-request template exists', 'low', '\\.github/|README', 'PULL_REQUEST_TEMPLATE|pull_request_template', 'No GitHub/community surface was found.', 'No PR template near {ev} — checklist items (tests, docs) get forgotten per-PR.', 'PR template at {ev2}.', 'Add a PR template with a short checklist.'),
+    ('gate', 'support-file-present', 'A SUPPORT file routes help requests', 'low', 'README|docs/|\\.github/', 'SUPPORT\\.md|support file', 'No support surface was found.', 'No SUPPORT.md near {ev}; help requests land in the wrong channel.', 'Support file at {ev2}.', 'Add SUPPORT.md pointing to the right channels per question type.'),
+    ('gate', 'funding-file-present', 'Funding/sponsorship is declared where applicable', 'low', 'README|\\.github/', 'FUNDING\\.yml|sponsor|github\\.com/sponsors|open collective|buymeacoffee|ko-fi', 'No community surface was found.', 'No funding declaration near {ev} — supporters cannot find how to help sustain the project.', 'Funding declaration at {ev2}.', 'Declare sponsorship channels (.github/FUNDING.yml + README line).'),
+    ('gate', 'docs-folder-present', 'A docs/ tree exists for deeper documentation', 'low', 'README|package\\.json', 'docs/|documentation site|mkdocs|docusaurus|vitepress|gitbook|readthedocs', 'No README/manifest anchor was found.', 'No docs/ tree or docs-site tooling found; everything must fit the README at {ev}.', 'Docs tree/tooling at {ev2}.', 'Grow docs/ (or a docs site) beyond what fits the README.'),
+    ('gate', 'api-reference-present', 'API reference documentation exists', 'medium', '@app\\.(get|post|put|delete|route)|app\\.(get|post|put|delete|use)\\(|router\\.|flask|fastapi', 'openapi|swagger|docs/api|api reference|api docs|redoc|scalar|api\\.html', 'No HTTP API surface was found.', 'API routes at {ev} with no OpenAPI/Swagger/API reference documentation found.', 'API docs at {ev2}.', 'Publish generated API docs (OpenAPI) next to the routes.'),
+    ('gate', 'docker-quickstart-in-readme', 'Docker quickstart documented for containerised projects', 'medium', 'Dockerfile|docker-compose', 'docker (compose )?up|docker run|docker build|quick ?start.{0,40}docker|docker.{0,40}quick ?start', 'No container files were found.', 'Dockerfile/compose exists at {ev} but the README documents no docker quickstart.', 'Docker quickstart at {ev2}.', 'Document the 3-command Docker quickstart in the README.'),
+    ('gate', 'cli-help-documented', 'CLI help/flags are documented beyond --help', 'low', 'argparse|click\\.|commander|yargs|clap\\(|cobra|cobra\\.Command', '--help|usage:|options:|flags|command line|CLI reference', 'No CLI framework usage was found.', 'CLI at {ev} with no flags/usage documentation found beyond built-in help.', 'CLI documentation at {ev2}.', 'Document commands/flags with examples in the README or a CLI reference.'),
+    ('gate', 'success-metrics-stated', 'Success metrics/goals are stated', 'low', 'README|docs/', 'success (looks|metric)|goals?|north star|measure|kpi|targets?|vision', 'No README/docs were found.', "No goals/success measures found at {ev} — 'done' and 'working' stay undefined.", 'Goals/metrics at {ev2}.', 'State what success looks like (vision + measurable goals) for the project.'),
+    ('gate', 'release-process-documented', 'Release process is documented for maintainers', 'medium', 'README|CONTRIBUTING', 'releas(e|ing).{0,30}(process|steps|guide|checklist)|how to release|version bump|npm publish|pypi|upload.*(pypi|registry)|tag.*release|cut a release', 'No README/CONTRIBUTING anchor was found.', "No release-process documentation found at {ev} — releases depend on one maintainer's memory.", 'Release process at {ev2}.', 'Document the release checklist (version bump, changelog, tag, publish) for maintainers.'),
+]
+
+
+def _w13_find(pat: str, texts: dict[str, str]):
+    import re as _re
+    try:
+        rx = _re.compile(pat, _re.IGNORECASE)
+    except _re.error:
+        return None
+    for rel in sorted(texts):
+        text = texts[rel]
+        m = rx.search(text)
+        if m:
+            return rel, text.count("\n", 0, m.start()) + 1
+    for rel in sorted(texts):
+        if rx.search(rel):
+            return rel, 1
+    return None
+
+
+def _w13_ev(hit) -> str:
+    return f"{hit[0]}:{hit[1]}" if hit else ""
+
+
+def _wave13_idea_checks(texts: dict[str, str]) -> list[dict]:
+    out: list[dict] = []
+    for mode, cid, title, sev, trig, pat, na, issue, ok, rem in _W13_IDEA_SPECS:
+        trig_hit = _w13_find(trig, texts)
+        if not trig_hit:
+            out.append(_check(cid, title, "not-applicable", "info", na))
+            continue
+        pat_hit = _w13_find(pat, texts)
+        if mode == "gate" and pat_hit:
+            det = ok.replace("{ev2}", _w13_ev(pat_hit)).replace("{ev}", _w13_ev(trig_hit))
+            out.append(_check(cid, title, "pass", "info", det, "", _w13_ev(pat_hit)))
+        elif mode == "bad" and not pat_hit:
+            ev = _w13_ev(trig_hit)
+            det = ok.replace("{ev2}", ev).replace("{ev}", ev)
+            out.append(_check(cid, title, "pass", "info", det, "", ev))
+        else:
+            ev = _w13_ev(pat_hit or trig_hit)
+            det = issue.replace("{ev2}", ev).replace("{ev}", ev)
+            out.append(_check(cid, title, "issue", sev, det, rem, ev))
+    out.extend(_wave13_idea_consistency(texts))
+    return out
+
+
+def _wave13_idea_consistency(texts: dict[str, str]) -> list[dict]:
+    """Cross-file clarity checks a human reviewer makes instinctively:
+    does the project call itself the same name everywhere, and do the
+    README's install commands match the manifests actually shipped?"""
+    import json as _json
+    import re as _re
+    out: list[dict] = []
+    rels = sorted(texts)
+    readme = next((r for r in rels if _re.search(r"(?i)readme", r)), None)
+
+    # --- declared name vs README usage -------------------------------------
+    declared = ""
+    declared_from = ""
+    pkg = next((r for r in rels if r.rsplit("/", 1)[-1].lower() == "package.json"), None)
+    if pkg:
+        try:
+            data = _json.loads(texts[pkg] or "{}")
+            declared = str(data.get("name") or "").strip()
+            declared_from = pkg
+        except Exception:  # noqa: BLE001
+            declared = ""
+    if not declared:
+        toml = next((r for r in rels if r.rsplit("/", 1)[-1].lower() == "pyproject.toml"), None)
+        if toml:
+            m = _re.search(r'(?m)^name\s*=\s*"([^"]+)"', texts.get(toml, ""))
+            if m:
+                declared, declared_from = m.group(1), toml
+    if declared and readme:
+        bare = declared.split("/")[-1].strip().lower()
+        if bare and bare not in texts[readme].lower():
+            out.append(_check(
+                "name-consistency-readme", "Project name is used consistently in the README",
+                "issue", "medium",
+                f"The manifest at {declared_from} names the project '{declared}', but that name never appears in {readme}.",
+                "Use the declared project name in the README title/intro (or fix the manifest name).",
+                readme))
+        else:
+            out.append(_check(
+                "name-consistency-readme", "Project name is used consistently in the README",
+                "pass", "info",
+                f"Declared name '{declared}' ({declared_from}) is used in {readme}.", "", readme))
+    else:
+        out.append(_check(
+            "name-consistency-readme", "Project name is used consistently in the README",
+            "not-applicable", "info",
+            "No declared project name (package.json/pyproject) or no README to cross-check."))
+
+    # --- README install commands vs shipped manifests -----------------------
+    if readme:
+        body = texts[readme]
+        cmds = set(_re.findall(r"(?i)\b(npm|yarn|pnpm|pip3?|uv|poetry|cargo|go install|brew|gem)\b", body))
+        manifests = {r.rsplit("/", 1)[-1].lower() for r in rels}
+        expected = {
+            "npm": {"package.json"}, "yarn": {"package.json"}, "pnpm": {"package.json"},
+            "pip": {"requirements.txt", "pyproject.toml", "setup.py", "pipfile"},
+            "pip3": {"requirements.txt", "pyproject.toml", "setup.py", "pipfile"},
+            "uv": {"pyproject.toml", "uv.lock"}, "poetry": {"pyproject.toml", "poetry.lock"},
+            "cargo": {"cargo.toml"}, "go install": {"go.mod"},
+            "brew": {"brewfile", "homebrew"}, "gem": {"gemfile", "*.gemspec"},
+        }
+        mismatched = []
+        for cmd in sorted(c for c in cmds if c in expected):
+            wanted = expected[cmd]
+            ok = any(w in manifests or (w == "*.gemspec" and any(m.endswith(".gemspec") for m in manifests)) for w in wanted)
+            if not ok:
+                mismatched.append(cmd)
+        if mismatched:
+            out.append(_check(
+                "install-commands-match-manifests", "README install commands match shipped manifests",
+                "issue", "medium",
+                f"{readme} tells users to run {', '.join(mismatched)} commands, but no matching manifest ({', '.join(sorted(set().union(*[expected[c] for c in mismatched])))}) exists in this upload.",
+                "Align the README install steps with the manifests actually shipped (or add the missing manifest).",
+                readme))
+        elif cmds:
+            out.append(_check(
+                "install-commands-match-manifests", "README install commands match shipped manifests",
+                "pass", "info",
+                f"Install commands in {readme} ({', '.join(sorted(cmds))}) match shipped manifests.", "", readme))
+        else:
+            out.append(_check(
+                "install-commands-match-manifests", "README install commands match shipped manifests",
+                "not-applicable", "info",
+                f"{readme} shows no package-manager install commands to cross-check."))
+    else:
+        out.append(_check(
+            "install-commands-match-manifests", "README install commands match shipped manifests",
+            "not-applicable", "info",
+            "No README was found to cross-check install commands against."))
+    return out
+
+
+_W13_COUNT_CACHE = None
+
+
+def check_count() -> int:
+    """Number of checks this engine emits (measured on an empty tree once).
+
+    Every check here emits exactly one verdict per review, so the count on an
+    empty upload is the true size of the check catalogue.
+    """
+    global _W13_COUNT_CACHE
+    if _W13_COUNT_CACHE is None:
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _td:
+            _W13_COUNT_CACHE = len(review(Path(_td)).get("checks") or [])
+    return _W13_COUNT_CACHE

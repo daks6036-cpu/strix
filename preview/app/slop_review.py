@@ -116,6 +116,60 @@ _TEXT_SIGNALS = [
      "Rewrite the text for your users; keep assistant artefacts out of shipped copy."),
 ]
 
+# Wave 13: fifty additional designer-grade interface signals.
+_TEXT_SIGNALS += [
+    ('bg-clip-text[^\\"\']{0,40}text-transparent|text-transparent[^\\"\']{0,40}bg-clip-text', 'gradient-text-headings', 6, 3, 'medium', 'Gradient-clipped headline text', 'Rainbow-gradient headline letters are the most reliable tell of a generated landing page; real brands almost never do this.', 'Set headlines in a solid brand colour; reserve gradients for small decorative accents.'),
+    ('(?:from|via|to)-(?:purple|violet|indigo|fuchsia)-\\d{3}[^\\"\']{0,80}(?:to|via|from)-(?:purple|violet|indigo|fuchsia|blue|pink)-\\d{3}', 'purple-gradient-panels', 5, 3, 'medium', 'Purple-to-blue gradient panel', 'The purple-blue gradient wash behind everything is template wallpaper, not a designed brand surface.', 'Pick a solid background or a restrained single-hue gradient tied to your palette.'),
+    ('backdrop-blur[^\\"\']{0,60}bg-white/\\d+|bg-white/\\d+[^\\"\']{0,60}backdrop-blur', 'glassmorphism-cards', 4, 3, 'low', 'Glassmorphism blur cards everywhere', 'Frosted-glass cards (backdrop-blur over translucent white) pasted on every surface read as demo UI, not product.', 'Use blur sparingly for overlays (modals, sticky headers), solid surfaces elsewhere.'),
+    ('text-center', 'centered-everything', 1, 6, 'low', 'Everything is centred', 'Centred text on every block removes hierarchy; left-aligned reading rhythm is what real products use for body copy.', 'Centre only hero headlines and short blocks; left-align body copy and lists.'),
+    ('rounded-full[^\\"\']{0,30}text-\\[?11px|px-2\\.5[^\\"\']{0,20}rounded-full[^\\"\']{0,20}text-xs', 'pill-badge-flood', 2, 4, 'low', 'Tiny pill badges pasted on everything', "Micro pill badges ('NEW', 'BETA', feature tags) on every card are decoration substituting for information hierarchy.", 'Use badges only where the tag genuinely changes a decision.'),
+    ('i\\.pravatar\\.cc|randomuser\\.me|ui-avatars\\.com|randomuser\\.com/api/portraits', 'stock-avatar-placeholders', 5, 2, 'medium', 'Stock placeholder avatars in production', 'pravatar/randomuser faces are sample-data services; shipping them means real user identity was never designed.', 'Use initials avatars or real uploaded photos; never hotlink placeholder face services.'),
+    ('(?i)source\\.unsplash\\.com|unsplash\\.com/photos/[^\\"\'\\s]{8,}', 'hotlinked-stock-photos', 4, 3, 'low', 'Hotlinked Unsplash source URLs', 'source.unsplash.com URLs are deprecated demo plumbing; hotlinked stock says the imagery was never curated or licensed properly.', 'Self-host chosen imagery with correct licensing/attribution.'),
+    ('(?i)(welcome to|introducing)\\b[^<]{0,60}(revolution|supercharg|unleash|elevate|transform your)|supercharge your|unleash the power', 'generic-hero-copy', 6, 2, 'medium', "Buzzword hero copy ('supercharge', 'unleash')", "'Supercharge/unleash/elevate' hero copy is the generated-marketing dialect; it says nothing a competitor could not also say.", "Write the literal outcome for the literal user ('Invoice clients in 2 clicks')."),
+    ('<h[1-3][^>]*>[^<]{2,60}!', 'exclamation-headings', 2, 4, 'low', 'Headings ending in exclamation marks', 'Exclamation-mark headings are hype typography; shipped product copy rarely shouts, generated copy always does.', 'Drop the exclamation marks; let the words carry the energy.'),
+    ('shadow-(?:purple|violet|indigo|fuchsia|pink)-\\d+|drop-shadow-\\[0_0_[^\\]]*(?:purple|violet|pink|cyan)', 'neon-glow-shadows', 4, 3, 'medium', 'Coloured neon glow shadows', 'Purple/cyan glow shadows baked on buttons and cards are gaming-peripheral aesthetics, pasted onto serious products.', 'Use neutral, soft shadows for elevation; colour belongs to brand accents, not glows.'),
+    ('bg-(?:gray|slate|zinc|neutral|stone)-9\\d\\d', 'dark-everything-panels', 2, 4, 'low', 'Flat near-black panels as the whole theme', "Walls of gray-900 with no tonal discipline read as 'dark mode demo'; designed dark UIs layer surfaces deliberately.", 'Build a surface ramp (2-4 elevations) and text opacity scale instead of one flat black.'),
+    ('text-(?:gray|slate|zinc|neutral|stone)-(?:400|500)\\s+text-(?:xs|sm)\\b|text-(?:xs|sm)\\b[^\\"\']{0,30}text-(?:gray|slate|zinc|neutral|stone)-(?:400|500)', 'low-contrast-small-text', 3, 4, 'medium', 'Low-contrast small grey text', 'Small gray-400/500 body text routinely fails WCAG contrast; designers pick it from a thumbnail, not a measurement.', 'Body text needs 4.5:1 contrast; bump grey one step darker or increase size/weight.'),
+    ('text-\\[10px\\]|text-\\[11px\\]|font-size:\\s*1[01]px', 'micro-type-sizes', 3, 4, 'medium', '10-11px micro type in the interface', '11px text is below comfortable reading size for body/labels; generated UIs drift to it because templates default small.', 'Keep UI text >=12px, body >=14px; use weight/colour for hierarchy instead.'),
+    ('\\b(?:mt|mb|ml|mr|pt|pb|pl|pr|p|m|gap)-\\[(?:1[13579]|2[13579]|3[13579]|7|9|11|13|15|17|19|21|23)px\\]', 'odd-arbitrary-spacing', 2, 4, 'low', 'Odd arbitrary spacing values (13px, 21px...)', 'Hand-tweaked odd pixel spacing (mt-[13px]) is eyeball-fiddling; designed systems snap to a 4/8px scale.', 'Snap spacing to your scale (4/8/12/16/24...); arbitrary values only for true one-offs.'),
+    ('-(?:mt|mb|ml|mr)-\\d|margin-top:\\s*-|margin-left:\\s*-', 'negative-margin-hacks', 2, 4, 'medium', 'Negative margins holding the layout together', 'Negative margins compensate for flow problems upstream; they break the moment content above changes height.', 'Fix the flow (gap/flex/grid) instead of pulling elements back with negative margins.'),
+    ('\\babsolute\\b[^\\"\']{0,30}\\b(top|left|right|bottom)-\\d', 'absolute-position-sprawl', 2, 5, 'medium', 'Absolute positioning doing layout work', 'Absolutely-positioned blocks ignore document flow; generated layouts lean on them and collapse on real content lengths.', 'Lay out with flex/grid; reserve absolute for badges/overlays/anchors.'),
+    ('\\bfloat-(left|right)\\b', 'float-layout', 4, 2, 'low', 'Float-based layout (pre-flexbox technique)', 'float: left/right layouts are a decade out of date and break with variable content height.', 'Replace floats with flex/grid.'),
+    ('<button[^>]*>\\s*<(?:svg|img|i\\s)\\b(?:(?!aria-label).)*?</button>', 'icon-buttons-no-label', 5, 3, 'medium', 'Icon-only buttons without an accessible name', 'Buttons containing only an icon and no aria-label are invisible to screen readers and tooltip-less to everyone else.', 'Add aria-label (and a tooltip) to every icon-only button.'),
+    ('<h[1-6][^>]*>(?:(?!</h).)*?(?:[\\u2600-\\u26FF\\u2700-\\u27BF\\uD83C-\\uDBFF])', 'emoji-in-headings-ui', 4, 3, 'low', 'Emoji inside headings', 'Emoji as heading decoration is social-post typography; product headings carry meaning in words (and screen readers announce emoji literally).', 'Remove emoji from headings; use icon font/SVG if a glyph is truly needed.'),
+    ('border-dashed', 'dashed-border-everything', 2, 4, 'low', 'Dashed borders on cards and dropzones everywhere', "Dashed borders became the default 'upload here' costume; on every card they signal template assembly, not decisions.", 'Use dashed borders only for genuine drop targets.'),
+    ('tracking-widest|letter-spacing:\\s*(?:0\\.[2-9]|\\d)em', 'eyebrow-letter-spacing-flood', 2, 4, 'low', 'Tracking-widest eyebrows on every section', "The wide-tracked uppercase eyebrow ('OUR FEATURES', 'GET STARTED') is the most copied generated-layout ornament in existence.", 'Use eyebrows sparingly (one per page) or drop them; hierarchy can come from size/weight.'),
+    ('font-(?:black|extrabold|900)', 'black-weight-headlines', 1, 5, 'low', 'Black/900 weight headlines everywhere', 'font-black on every heading flattens hierarchy: when everything screams, nothing is emphasised.', 'Differentiate with size and space; black weight for the one headline that matters.'),
+    ('<em>[^<]{1,30}</em>|italic[^\\"\']{0,20}font-(?:serif|playfair)', 'italic-serif-accent-words', 2, 4, 'low', 'Italic serif accent word in every headline', 'The single italic serif word inside a sans headline is a landed-page cliché of the current template generation.', 'Pick a type voice and commit; italic accents lose meaning when every headline has one.'),
+    ('grid-cols-2[^\\"\']{0,60}(?:hero|headline)|hero[^\\"\']{0,60}grid-cols-2', 'split-hero-cliche', 3, 2, 'low', 'Two-column split hero (copy left, image right)', 'The copy-left/mockup-right split hero is the default generated landing skeleton; it fits every product and therefore describes none.', 'Lead with the product itself (live UI/screenshot) or a full-bleed statement.'),
+    ('★★★★★|★★★★☆|text-amber-400[^\\"\']{0,20}★', 'gold-star-testimonials', 3, 3, 'low', 'Gold ★★★★★ testimonial blocks', 'Literal gold star strings in testimonials are the placeholder every template ships and few products earn honestly.', 'Show real ratings with counts/sources, or drop the star row.'),
+    ('grayscale[^\\"\']{0,30}opacity-(?:40|50|60)|opacity-(?:40|50|60)[^\\"\']{0,30}grayscale', 'greyed-logo-cloud', 2, 2, 'low', 'Greyed-out logo cloud strip', 'The opacity-50 grayscale logo marquee is checklist furniture; with unknown/fake logos it becomes a trust liability.', 'Show only real customer logos, at readable opacity, with permission.'),
+    ('(?i)most popular|best value|recommended for you', 'pricing-popular-badge', 3, 2, 'low', "'Most popular' badge on the middle pricing tier", "The forced 'MOST POPULAR' ribbon on the middle tier is pricing-page theatre; users read it as manipulation instantly.", 'Let the middle tier win on features/limits, not on a badge.'),
+    ('get started\\s*(?:→|->|&rarr;)|learn more\\s*(?:→|->|&rarr;)|start free\\s*(?:→|->)', 'arrow-cta-buttons', 2, 4, 'low', 'Arrow-suffixed CTA labels (Started →)', "Arrow-glued CTAs ('Get started →') are template wallpaper; real products vary verbs and say what happens next.", "Write the outcome: 'Create your first invoice'."),
+    ('(?i)scroll (down|to explore)|scroll indicator|animate-bounce[^\\"\']{0,30}scroll', 'scroll-hint-cliche', 3, 2, 'low', 'Scroll-hint mouse/arrow animations', 'Bouncing scroll hints solve a problem touch devices do not have; they mark the page as a template demo.', 'Delete scroll hints; keep content reachable by scrolling, which everyone already knows.'),
+    ('animate-\\[marquee|animate-marquee|marquee', 'marquee-logo-strip', 3, 2, 'low', 'Marquee logo strip', "Infinite logo marquees are motion for motion's sake and annoy/vertigo a slice of users; static rows read faster.", 'Use a static logo row (respect prefers-reduced-motion if you keep motion).'),
+    ('(?i)\\bbento\\b', 'bento-grid-layout', 3, 2, 'low', "'Bento grid' feature layout", "Bento grids are this generation's default features section; used without a real information architecture they are boxes in search of content.", 'Order features by user value in one readable column/stack; grid only when items are truly peer-sized.'),
+    ('shadow-\\[\\d+px_\\d+px_0|box-shadow:\\s*\\d+px \\d+px 0', 'hard-offset-shadows', 2, 3, 'low', 'Hard offset block shadows (neo-brutalist costume)', '4px-4px-0 solid offset shadows are a costume style copied from award-site imitations; on office/productivity tools they fight the content.', 'Either commit to brutalism as a brand system or use soft elevation.'),
+    ('text-\\[[\\d.]+vw\\]|font-size:\\s*[\\d.]+vw', 'vw-fluid-type-misuse', 3, 3, 'medium', 'Viewport-width font sizing', 'vw-based font sizes make headlines balloon on wide monitors and cramp on phones; fluid type needs clamp() bounds designers rarely add.', 'Use clamp(min, preferred, max) for fluid type with sane bounds.'),
+    ('leading-none', 'leading-none-headings', 1, 4, 'low', 'leading-none on multiline text', 'leading-none (line-height 1) on wrapping headings clips descenders and cramps two-line titles; it is copied from single-line hero CSS.', 'Use leading-tight/snug for headings; reserve none for single-line display text.'),
+    ('\\btruncate\\b', 'truncate-everywhere', 2, 4, 'medium', 'truncate (ellipsis) hiding content by default', 'Blanket truncate classes cut user content with no way to read the rest; generated UIs truncate because fixed heights are easier than real layouts.', 'Truncate only where a details view exists; otherwise wrap.'),
+    ('hover:scale-(?:105|110|125)', 'hover-scale-only-feedback', 2, 4, 'low', 'Hover scale as the only interaction feedback', "Scaling elements 105% on hover is the generated default 'interactivity'; without transitions tied to state it reads as a toy.", 'Give hover a semantic change (colour, underline, elevation) sized for sight, not just a zoom.'),
+    ('transition-all', 'transition-all-everything', 1, 5, 'low', 'transition-all on everything', 'transition-all animates every property including layout properties; it costs paint time and produces mushy motion.', 'Transition specific properties (colors, opacity, transform) with durations from your motion scale.'),
+    ('animate-(?:bounce|pulse|ping|spin)', 'perpetual-decorative-motion', 2, 4, 'low', 'Perpetual bounce/pulse/spin decoration', 'Endlessly bouncing/pulsing elements are attention theft; only loaders should spin, and only while actually loading.', 'Motion should communicate state; remove decorative loops (or gate behind prefers-reduced-motion).'),
+    ('z-\\[999[^\\]]*\\]|z-(?:50|40)\\\\b', 'z-index-war', 2, 4, 'medium', 'z-index arms race (z-50/z-[999])', 'z-50 and z-[9999] sprinkled everywhere means stacking contexts were never designed; the next modal always needs z-[10000].', 'Define a z scale (dropdown, sticky, modal, toast, tooltip) and use tokens.'),
+    ('fixed[^\\"\']{0,40}top-0', 'fixed-header-without-offset', 2, 3, 'medium', 'Fixed top bars without scroll offset planning', 'Fixed headers pasted over content bury the first heading under the bar on anchor jumps; generated layouts rarely add scroll-padding.', 'Add scroll-padding-top for anchors and verify hero clearance on the fixed bar.'),
+    ('<div[^>]*cursor-pointer', 'clickable-divs-no-role', 4, 3, 'high', 'Clickable divs acting as buttons', 'divs with cursor-pointer are mouse-only buttons: no keyboard focus, no role, no Enter/Space handling — keyboard users are locked out.', 'Use a real <button> (or role=button + tabIndex + key handlers) for anything clickable.'),
+    ('rounded-(?:3xl|\\[2rem\\]|\\[1\\.75rem\\])', 'oversized-radius-everything', 1, 5, 'low', 'Oversized border radius on everything', 'rounded-3xl/2rem on every card, input and button inflates the UI into bubbles; radius should follow a scale tied to element size.', 'Use a radius scale (sm/md/lg/full) matched to component size.'),
+    ('uppercase[^\\"\']{0,50}tracking-(?:wide|widest)[^\\"\']{0,40}text-xs|text-xs[^\\"\']{0,40}uppercase[^\\"\']{0,50}tracking-', 'eyebrow-label-cliche', 2, 4, 'low', 'Uppercase tracked-out micro-labels as section ornaments', "The tiny uppercase tracked label above every section is the current template generation's section divider of choice.", 'Let the heading itself carry hierarchy; reserve eyebrow labels for genuine categorisation.'),
+    ('drop-shadow-2xl|shadow-2xl', 'max-shadow-everything', 2, 4, 'low', 'Shadow-2xl on every surface', 'Maximum-strength shadows on cards, buttons and images flatten depth language; elevation stops meaning anything.', 'Use 2-3 shadow steps tied to elevation tiers.'),
+    ('rounded-full[^\\"\']{0,40}blur-(?:2xl|3xl)|blur-(?:2xl|3xl)[^\\"\']{0,40}rounded-full', 'decorative-blur-blobs', 3, 3, 'medium', 'Blurred colour blobs behind content', "Giant blurred gradient blobs floating behind heroes are this era's screensaver; they cost paint, hurt text contrast, and date instantly.", 'Remove decorative blobs; if ambience is needed, use a subtle static gradient or image.'),
+    ('p-px[^\\"\']{0,40}bg-gradient|bg-gradient[^\\"\']{0,40}p-px', 'gradient-border-trick', 3, 3, 'medium', '1px gradient-border wrapper trick', 'Wrapping cards in 1px gradient padding to fake gradient borders is a copied snippet, not a border system; it breaks with radius/shadow changes.', 'Design real borders (solid or tokenised) instead of gradient-padding hacks.'),
+    ('animate-spin(?!.*load)', 'spinner-decor-everywhere', 2, 3, 'low', 'Spinning loaders as decoration', 'animate-spin icons used as logos/ornaments make every page look permanently loading.', 'Spinners only for real async states, with text alternatives.'),
+    ('<input[^>]*placeholder\\s*=', 'placeholder-as-label', 3, 4, 'medium', 'Placeholder text acting as the input label', 'Placeholder-only fields lose their label the moment the user types and fail low-vision users; generated forms do this by default.', 'Always render a visible <label>; placeholder is a hint, never a label.'),
+    ('(?:outline-none|focus:outline-none)(?!.*\\bring\\b)', 'focus-outline-removed', 4, 2, 'high', 'Focus outlines removed without a replacement', 'outline-none with no ring replacement deletes the keyboard focus indicator — keyboard users navigate blind.', 'Replace removed outlines with a visible focus ring (never remove without replacement).'),
+    ('opacity-0[^\\"\']{0,40}group-hover:opacity-100|group-hover:opacity-100[^\\"\']{0,40}opacity-0', 'hover-only-actions', 4, 3, 'medium', 'Actions revealed only on hover', 'Controls hidden until hover (opacity-0 -> group-hover) are unreachable on touch and invisible to keyboard users.', 'Keep primary actions visible; hover may enhance, never gate, discoverability.'),
+]
+
 _TODO = re.compile(r"\b(?:TODO|FIXME|XXX)\b")
 _CONSOLE_LOG = re.compile(r"console\.log\s*\(")
 _RESTATING_COMMENT = re.compile(r"(?i)^\s*(?://|#)\s*(?:import|define|declare|initialize|create|set up)\b[^\n]{0,50}$")
@@ -550,6 +604,7 @@ def review(root: str | Path | None) -> dict:
         return {"available": False, "files_examined": 0, "lines": 0, "points": 0,
                 "score": None, "signals": [], "note": "The uploaded source is not available for a slop review."}
     signals: list[dict] = []
+    _audit: dict = {"files": 0, "colors": {}, "palettes": {}, "fonts": {}, "radii": {}}
     total_lines = 0
     files = 0
     for path in local_engine.source_files(root):
@@ -566,6 +621,7 @@ def review(root: str | Path | None) -> dict:
         files += 1
         total_lines += len(text.splitlines())
         signals.extend(_file_signals(rel, text, suffix))
+        _audit_add(_audit, rel, text, suffix)
     points = sum(s["points"] for s in signals)
     if files == 0 or total_lines == 0:
         score = None
@@ -574,4 +630,65 @@ def review(root: str | Path | None) -> dict:
         score = min(100, round(100 * points / (points + 0.35 * total_lines + 25))) if (points + total_lines) else 0
     signals.sort(key=lambda s: -s["points"])
     return {"available": True, "files_examined": files, "lines": total_lines,
-            "points": points, "score": score, "signals": signals[:60]}
+            "points": points, "score": score, "signals": signals[:60],
+                "design_audit": _audit_finish(_audit)}
+
+
+# ---------------------------------------------------------------------------
+# Wave 13: painter's design-token audit. A designer reviews the whole canvas
+# — palette discipline, type families, corner radii — not just individual
+# elements. This pass tallies those tokens across the UI files so the report
+# can say "14 colours, 3 font families, 6 radii" instead of only counting
+# individual slop signals.
+_AUDIT_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+_AUDIT_PALETTE = re.compile(r"(?:bg|text|border|ring|from|to|via)-([a-z]+)-(\d{2,3})")
+_AUDIT_FONT = re.compile(r'(?:font-family:\s*([^;"]+)|font-\[([^\]]+)\]|font-(sans|serif|mono|display|body))')
+_AUDIT_RADIUS = re.compile(r"rounded(?:-([a-z0-9]+|\[[^\]]+\]))?")
+
+
+def _audit_add(audit: dict, rel: str, text: str, suffix: str) -> None:
+    if suffix not in {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".css", ".scss", ".js", ".ts"}:
+        return
+    audit["files"] += 1
+    for hx in _AUDIT_HEX.findall(text):
+        key = hx.lower()
+        audit["colors"][key] = audit["colors"].get(key, 0) + 1
+    for fam, shade in _AUDIT_PALETTE.findall(text):
+        key = f"{fam}-{shade}"
+        audit["palettes"][key] = audit["palettes"].get(key, 0) + 1
+    for full, bracket, named in _AUDIT_FONT.findall(text):
+        key = (full or bracket or named or "").strip().strip("'\"")
+        if key:
+            audit["fonts"][key] = audit["fonts"].get(key, 0) + 1
+    for radius in _AUDIT_RADIUS.findall(text):
+        # findall returns the capture ('' for bare rounded); count bare too.
+        key = radius or "(base)"
+        audit["radii"][key] = audit["radii"].get(key, 0) + 1
+
+
+def _audit_finish(audit: dict) -> dict:
+    def top(mapping: dict, n: int = 8) -> list:
+        return [{"token": k, "count": v} for k, v in
+                sorted(mapping.items(), key=lambda kv: -kv[1])[:n]]
+    return {
+        "ui_files": audit["files"],
+        "palette_tokens": len(audit["palettes"]),
+        "top_palette": top(audit["palettes"]),
+        "hex_colors": len(audit["colors"]),
+        "top_colors": top(audit["colors"]),
+        "font_families": len(audit["fonts"]),
+        "fonts": top(audit["fonts"]),
+        "radii_kinds": len(audit["radii"]),
+        "radii": top(audit["radii"]),
+    }
+
+
+def check_count() -> int:
+    """Distinct interface/slop signal types this engine can emit."""
+    types = {entry[1] for entry in _TEXT_SIGNALS}
+    try:
+        source = Path(__file__).read_text(encoding="utf-8", errors="ignore")
+        types |= set(re.findall(r'_sig\(\s*"([a-z0-9-]+)"', source))
+    except OSError:
+        pass
+    return len(types)

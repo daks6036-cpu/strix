@@ -1493,3 +1493,84 @@ rein on extra ideas ("don't ask me").
   foundation counts, fnd-in bars, marquee of 14, about principles;
   overflow checks now sample settled layout, and the handoff runs
   before the heavy scroll journey to avoid software-render stalls).
+
+## Addendum 19 — Wave 13: open-source Strix foundation, +50 expert checks per lane, sandbox proofs
+
+The landing no longer frames this app as "Strix itself". It now presents the
+studio as built **on the foundation of the upstream open-source Strix project**
+(github.com/usestrix/strix, Apache License 2.0), with source cards linking the
+repo and its LICENSE, provenance copy in the About section, and footer credit.
+Every lane gained exactly 50 genuinely new checks, each lane also gained an
+"expert beyond the rules" layer, and the swarm grew by 36 agents / 216
+subagents. All displayed counts are live from `/api/stats`.
+
+### What changed
+- **Shield (+50 rules → 392, + sandbox proof execution)**: 50 new static rules
+  (command execution variants, weak crypto, token/session handling, injection
+  variants, prototype pollution, SSRF/redirect/header issues,
+  deserialization, archive extraction, regex DoS). New `poc_runner.py`
+  actually executes 27 probeable sink patterns in isolated, timeout-bounded
+  subprocesses (no network, temp dir) during the static-analysis agent and
+  attaches `proof` verdicts (proved / not-reproduced / skipped) plus a proof
+  sentence to findings. Verified live: os.system injection, tarball escape,
+  MD5 speed demo, prototype pollution, vm escape and unsigned-JWT acceptance
+  all reproduce (6/6 proved in 0.33s on the probe fixture).
+- **Clause (+50 → 120 checks)**: 45 spec-driven legal checks (consent
+  defaults, ad pixels, SMS/push consent, biometric & health data, financial
+  and gambling disclaimers, crypto risk, affiliate disclosure, precise
+  location, call-recording consent, targeted-ads opt-out, hosted card
+  fields/PCI scope, DPO/EU representative, student data, arbitration/forum/
+  indemnity/unilateral-change flags, confirmshaming, fake urgency...) plus 5
+  lawyer-style **consistency cross-checks**: "we never sell your data" vs ad
+  plumbing, deletion-rights promises vs a real deletion path, "we do not
+  track you" vs trackers, E2E-encryption claims vs secrets in web storage,
+  and "essential cookies only" vs analytics tags.
+- **Spark (+50 → 58 checks)**: 48 product-clarity specs (README pitch,
+  install paths, runtime versions, env docs, demo/screenshots, roadmap,
+  support route, architecture, troubleshooting, community health files,
+  manifest quality, API docs, Docker quickstart...) plus 2 cross-file
+  consistency checks: declared project name actually used in the README, and
+  README install commands matched against shipped manifests.
+- **Loop (+50 → 86 signals)**: professional-QA audit — assertion strength
+  (truthiness/length-only/assertion-free tests), commented-out tests, flaky
+  markers, mock-heavier-than-assertions, live secrets and real personal data
+  in fixtures, unseeded randomness, ambient-env and filesystem coupling,
+  setup-without-teardown, skips without reasons, and suite-level coverage of
+  error paths, auth paths, validation, 404s, boundary cases, coverage
+  enforcement, mutation testing, contract tests, factories and sleep budget.
+- **Patch (+50 → 58 checks)**: release engineering — non-root containers,
+  HEALTHCHECK, digest-pinned bases, .dockerignore, multi-stage builds,
+  layer-cache order, secrets-out-of-images, CI PR triggers, test/lint/
+  security gates, no failure-swallowing, frozen lockfiles, migrations in
+  deploy, health-gated rollouts, rollback, canary, SBOM, image signing,
+  secret scanning, resource limits, graceful shutdown, Terraform remote state.
+- **Pixel (+50 → 100 signals + design-token audit)**: designer-grade signals
+  (gradient-clipped headlines, purple gradient panels, glassmorphism sprawl,
+  pill-badge floods, stock avatars, buzzword hero copy, neon glows,
+  low-contrast micro-type, negative-margin and absolute-position layout
+  hacks, clickable divs, hover-only actions, removed focus outlines...) plus
+  a painter's **design-token audit** tallied across UI files (palette tokens,
+  hex colours, font families, radii) returned as `design_audit`.
+- **Swarm +36 agents / +216 subagents** (941 specialists, 1,114 subagents):
+  six new expert agents per lane (e.g. Pocweaver, Consistencycounsel,
+  Assertionauditor, Containerhardener, Hierarchyhedgehog) with 36 subagents
+  each.
+- **Landing**: upstream source cards (repo + Apache-2.0 LICENSE + this-build
+  summary), live lane rows for all six specialists (+50 deltas), refreshed
+  foundation stats (941 / 1,114 / 392 / 48 / 120 / 13), About provenance
+  rewrite, footer upstream/license links; dialog and app crew notes updated
+  to the live counts. `/api/stats` now serves per-lane counts
+  (`legal_checks`, `slop_checks`, `test_checks`, `build_checks`,
+  `idea_checks`, `poc_rules`) computed from each engine.
+
+### Evidence (executed this run)
+- Engine probes: every new rule/check family fired on planted fixtures
+  (legal consistency contradictions, Dockerfile issues, README/manifest
+  mismatches, gradient-design signals, missing auth/error-path tests).
+- Sandbox proofs: 6/6 sink patterns proved exploitable through the real
+  `_run_static_rules` pipeline in 0.33s.
+- Screenshots: `w13-foundation.png` (source cards + live band),
+  `w13-lanes.png` (lane stack with +50 deltas) — zero console errors.
+- Full suite: **324 executed, 324 passed, 0 failed**, browser section
+  included (wave-13 checks: live lane counts in stats and landing, upstream
+  repo/license links, proof verdicts, per-lane +50 catalogues).

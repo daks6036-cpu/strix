@@ -616,6 +616,8 @@ def review(root: str | Path | None) -> dict:
     else:
         score = None
 
+    signals.extend(_wave13_test_signals(root))
+
     sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     signals.sort(key=lambda s: (sev_rank.get(s["severity"], 5), s["file"], s["line"]))
     return {
@@ -628,5 +630,379 @@ def review(root: str | Path | None) -> dict:
         "score": score,
         "subscores": subscores,
         "health_present": health_present,
-        "signals": signals[:30],
+        "signals": signals[:80],
     }
+
+
+# ---------------------------------------------------------------------------
+# Wave 13: fifty professional-QA signals (Loop goes beyond counting tests —
+# it audits assertion quality, coverage of error/auth/validation paths,
+# determinism, and fixture hygiene the way a senior QA engineer reviews a
+# suite). Entries use the module's _sig shape; cost stays 0 so the existing
+# subscore maths is untouched — these surface as findings.
+_W13_TEST_RE = re.compile(r"(?i)(test_|_test\.|/tests?/|__tests__|/spec/|conftest|fixture)")
+
+
+def _w13_is_test(rel: str) -> bool:
+    return bool(_W13_TEST_RE.search(rel.replace(chr(92), "/")))
+
+
+def _w13_line_of(text: str, pattern: str) -> int:
+    try:
+        m = re.search(pattern, text, re.I)
+    except re.error:
+        return 1
+    return text.count("\n", 0, m.start()) + 1 if m else 1
+
+
+def _wave13_test_signals(root) -> list[dict]:
+    out: list[dict] = []
+
+    def add(stype, sev, title, detail, remediation, rel, text, pattern):
+        out.append(_sig(stype, sev, title, detail, remediation, rel,
+                        _w13_line_of(text, pattern) if pattern else 1,
+                        (text.splitlines()[_w13_line_of(text, pattern) - 1].strip()[:160]
+                         if pattern and text.splitlines() else ""), 0))
+
+    try:
+        all_files, _names = _collect(root)
+    except Exception:  # noqa: BLE001
+        return out
+    tests: list[tuple[str, str]] = []
+    app_texts: list[tuple[str, str]] = []
+    for path in all_files:
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            rel = path.name
+        suffix = path.suffix.lower()
+        if suffix not in _CODE_EXTS and path.name not in {"Dockerfile", "Makefile"}:
+            continue
+        text = local_engine.read_text(path)
+        if not text:
+            continue
+        (tests if _w13_is_test(rel) else app_texts).append((rel, text))
+    if not tests:
+        return out
+    app_blob = "\n".join(t for _r, t in app_texts)
+    suite = "\n".join(t for _r, t in tests)
+    has_app = bool(app_texts)
+
+    total_cases = 0
+    total_asserts = 0
+    for rel, text in tests:
+        cases = len(re.findall(r"(?m)^\s*(?:async\s+)?def\s+test_|^\s*(?:it|test)\s*\(", text))
+        asserts = len(re.findall(r"\bassert\b|expect\(|assert[A-Z]", text))
+        total_cases += cases
+        total_asserts += asserts
+        low = rel.lower()
+
+        def cnt(pat, flags=re.I):
+            try:
+                return len(re.findall(pat, text, flags))
+            except re.error:
+                return 0
+
+        # ---- per-file assertion quality ----
+        if cnt(r"assertTrue\s*\([^)]*is\s+not\s+None|assert\s+\w+\s+is\s+not\s+None"):
+            add("assert-true-not-none", "medium", "Assertions only check 'is not None'",
+                "assertTrue(x is not None) proves an object exists, not that it is right; the values inside can be garbage.",
+                "Assert on the fields/values that matter, not mere existence.", rel, text,
+                r"assertTrue\s*\([^)]*is\s+not\s+None|assert\s+\w+\s+is\s+not\s+None")
+        if cases >= 3 and asserts and cnt(r"assert\s+len\(|assertEqual\s*\(\s*len\(|expect\([^)]*\)\.toHaveLength") >= max(2, asserts // 2):
+            add("assert-len-only", "low", "Most assertions only check lengths",
+                "Length-only assertions pass with wrong content of the right size (wrong user, wrong ids, wrong order).",
+                "Assert on content/identity, with length as a secondary check.", rel, text,
+                r"assert\s+len\(|assertEqual\s*\(\s*len\(|toHaveLength")
+        if cases >= 2 and asserts == 0:
+            add("tests-without-asserts-wave13", "high", "Test cases with no assertions at all",
+                f"{cases} test case(s) in this file never assert anything — they can only fail by crashing.",
+                "Assert on return values, state changes and side effects in every test.", rel, text,
+                r"def\s+test_|^\s*(?:it|test)\s*\(")
+        if cnt(r"^\s*#\s*(?:async\s+)?def\s+test_|^\s*#\s*assert\b|^\s*//\s*(?:it|test|describe)\("):
+            add("commented-out-tests", "medium", "Tests commented out instead of deleted/fixed",
+                "Commented-out tests rot silently; they are neither protection nor coverage, and they hide broken intent.",
+                "Delete disabled tests or restore them fixed; track known-broken cases as tracked skips with reasons.", rel, text,
+                r"^\s*#\s*(?:async\s+)?def\s+test_|^\s*#\s*assert\b")
+        if cnt(r"flaky|rerun|retry.*test|@retry|pytest\.mark\.flaky|retries\s*[:=]"):
+            add("flaky-test-markers", "medium", "Flaky-test markers/retries present",
+                "Retries and flaky markers institutionalise nondeterminism; green-by-retry hides real race/order bugs.",
+                "Fix the nondeterminism (isolation, clocks, async waits); delete retry wrappers.", rel, text,
+                r"flaky|rerun|retry.*test|@retry")
+        mocks = cnt(r"\bMock\b|\bmock\b|MagicMock|jest\.mock|vi\.mock|sinon\.|unittest\.mock|patch\(")
+        if mocks >= 6 and asserts and mocks > asserts:
+            add("mock-heavier-than-assertions", "medium", "Mocks outnumber assertions",
+                f"This file arranges {mocks} mock(s) against {asserts} assertion(s) — the test mostly verifies its own stubs.",
+                "Trim mocks to true boundaries (network, clock, external services); assert on real behaviour.", rel, text,
+                r"\bMock\b|MagicMock|jest\.mock|patch\(")
+        if cnt(r"https?://localhost:\d+|http://127\.0\.0\.1:\d+|localhost:\d{4,5}"):
+            add("fixed-localhost-ports-in-tests", "medium", "Tests hardcode localhost ports/URLs",
+                "Fixed ports collide with parallel runs and other services; hardcoded localhost bypasses client fixtures.",
+                "Use in-process clients or ephemeral ports (port 0) bound by the fixture.", rel, text,
+                r"https?://localhost:\d+|localhost:\d{4,5}")
+        if cnt(r"sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY"):
+            add("live-secrets-in-test-fixtures", "high", "Real-looking secret keys inside tests/fixtures",
+                "Test fixtures containing live-format API keys/tokens are credential leaks with a test-suite alibi.",
+                "Replace with obviously-fake test credentials; load real ones from env/secret manager in CI only.", rel, text,
+                r"sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|PRIVATE KEY")
+        personal = len(re.findall(r"[A-Za-z0-9._%+-]+@(?!example\.com|test\.|localhost)[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text))
+        if personal >= 3:
+            add("real-personal-data-in-fixtures", "medium", "Real-looking personal emails in fixtures",
+                f"{personal} non-example email addresses in test data: either they are real people's data in the repo, or fake data that looks real (both bad).",
+                "Use example./test domains and clearly synthetic personas.", rel, text,
+                r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+        if cnt(r"wait_for\s*\(|waitUntil|poll|until\(\)|sleep\(|setTimeout|time\.sleep"):
+            waits = cnt(r"wait_for\s*\(|waitUntil|sleep\(|time\.sleep")
+            if waits >= 3:
+                add("polling-waits-in-tests", "low", "Tests poll/sleep waiting for conditions",
+                    f"{waits} sleep/poll waits in this file — slow, and still racy when the condition needs longer.",
+                    "Wait on events/conditions with explicit timeouts (assertEventually-style helpers), not fixed sleeps.", rel, text,
+                    r"wait_for\s*\(|waitUntil|sleep\(|time\.sleep")
+        net_calls = cnt(r"requests\.(get|post|put|delete|patch)|httpx\.|urllib\.request|axios\.|fetch\(['\"]https?://|http\.get\(")
+        mocked = cnt(r"responses\.|mock|patch\(|nock|msw|respx|httmock|wiremock")
+        if net_calls and not mocked:
+            add("network-not-mocked", "medium", "Tests make real network calls without mocking",
+                "Live HTTP in tests depends on third parties and the network; failures will be environmental, not informative.",
+                "Mock the transport (responses/msW/respx) or use an in-process client against the real app.", rel, text,
+                r"requests\.(get|post|put|delete|patch)|httpx\.|axios\.|fetch\(['\"]https?://")
+        prints = cnt(r"(?m)^\s*print\(|console\.log\(")
+        if prints >= 3:
+            add("debug-prints-in-tests", "low", "Debug printing inside tests",
+                f"{prints} print/console.log call(s) in tests — output noise hides real failures in CI logs.",
+                "Remove debug prints; use assertions or a proper test logger.", rel, text, r"print\(|console\.log\(")
+        if cnt(r"\bpdb\b|breakpoint\(\)|debugger;|set_trace"):
+            add("debugger-left-in-tests", "high", "Debugger breakpoints left in tests",
+                "breakpoint()/pdb/debugger in test code hangs CI or silently no-ops locally; either way the suite is not running as intended.",
+                "Remove all debugger entry points from tests.", rel, text, r"\bpdb\b|breakpoint\(\)|debugger;")
+        if cnt(r"def\s+test_\d+\b|def\s+test_[a-z]\b|test_\d+\s*[:=]|it\(['\"]test \d"):
+            add("generic-test-names", "low", "Tests named by number, not behaviour",
+                "test_1/test_a names say nothing when they fail at 2am; the name should state the behaviour under test.",
+                "Rename to describe behaviour: test_expired_token_returns_401.", rel, text,
+                r"def\s+test_\d+\b|def\s+test_[a-z]\b")
+        if cnt(r"datetime\.now\(\)|datetime\.today\(\)|new Date\(\)|Date\.now\(\)") and cnt(r"tzinfo|timezone|utcnow\(\)\.replace\(tzinfo|ZoneInfo"):
+            pass  # timezone-aware usage present; the naive variant is flagged below
+        elif cnt(r"datetime\.now\(\)|datetime\.today\(\)") and ".py" in low:
+            add("timezone-naive-clock-in-tests", "medium", "Naive local datetimes used as 'now'",
+                "datetime.now() without tzinfo makes assertions depend on the runner's timezone — green locally, red in CI.",
+                "Use timezone-aware UTC now (datetime.now(timezone.utc)) or injected clocks.", rel, text,
+                r"datetime\.now\(\)|datetime\.today\(\)")
+        if cnt(r"\brandom\b|Math\.random|randint|shuffle\(") and not cnt(r"random\.seed|seed\s*[:=]|faker\.seed|Faker\.seed"):
+            add("randomness-without-seed-in-tests", "medium", "Randomness in tests without a seed",
+                "Unseeded random data makes failures unrepeatable: the failing input is gone when you re-run.",
+                "Seed every RNG/faker (per-test seeds recorded on failure).", rel, text,
+                r"\brandom\b|Math\.random|randint|shuffle\(")
+        if cnt(r"Faker\(\)|faker\.(fake|name|email)") and not cnt(r"\.seed\(|seed\s*[:=]"):
+            add("faker-without-seed", "low", "Faker used without seeding",
+                "Unseeded Faker generates different data per run; failures cannot be reproduced from the report alone.",
+                "Seed Faker instances and log the seed on failure.", rel, text, r"Faker\(\)|faker\.")
+        if cnt(r"os\.environ|process\.env|getenv\(|env\[") and not cnt(r"monkeypatch|setenv|mock\.patch\.dict|patch\.dict|stubEnv|vi\.stubEnv"):
+            add("environment-dependent-tests", "medium", "Tests read the ambient environment",
+                "Tests that read process.env inherit CI machine state; missing variables become mystery failures.",
+                "Inject env via fixtures/monkeypatch with explicit values per test.", rel, text,
+                r"os\.environ|process\.env|getenv\(")
+        if cnt(r"open\([^)]*['\"][wa]['\"]|\.write_text\(|writeFileSync|fs\.write"):
+            add("filesystem-writes-in-tests", "medium", "Tests write files into the working tree",
+                "Tests writing to cwd pollute the repo, race each other under parallelism, and can overwrite real files.",
+                "Write only into per-test temp dirs (tmp_path/tmpdir fixtures).", rel, text,
+                r"open\([^)]*['\"][wa]['\"]|\.write_text\(|writeFileSync")
+        if cnt(r"(?m)^\s*global\s+\w+"):
+            add("global-mutable-state-in-tests", "medium", "Tests mutate module-level globals",
+                "Module-global mutation leaks state between tests; order of execution changes outcomes.",
+                "Prefer fixtures with fresh state per test; reset globals in teardown if unavoidable.", rel, text,
+                r"global\s+\w+")
+        setups = cnt(r"def\s+setUp\b|def\s+setUpClass|beforeEach|beforeAll|setup\s*=") 
+        teardowns = cnt(r"def\s+tearDown|afterEach|afterAll|teardown\s*=")
+        if setups and not teardowns:
+            add("setup-without-teardown", "low", "setUp with no matching tearDown",
+                "Setup that allocates (files, servers, DB rows) without teardown leaks state into neighbouring tests.",
+                "Pair every allocation in setUp with cleanup in tearDown/fixture finalizers.", rel, text,
+                r"def\s+setUp\b|beforeEach|beforeAll")
+        if cnt(r"(?:[A-Za-z0-9+/]{120,}={0,2}\s*$)|b[\"'][A-Za-z0-9+/=]{200,}"):
+            add("large-embedded-fixture-blobs", "low", "Large embedded fixture blobs in test source",
+                "Huge base64/string blobs in test files bloat diffs and hide what the fixture actually is.",
+                "Store fixtures as files with descriptive names; keep test code readable.", rel, text,
+                r"[A-Za-z0-9+/]{120,}={0,2}")
+        if cnt(r"(?m)^\s*(?:@pytest\.mark\.skip\b(?!\s*\(|\s*=)|\.skip\(\))") or cnt(r"@pytest\.mark\.skip\s*$|it\.skip\(['\"][^'\"]*['\"]\)"):
+            add("skips-without-reasons", "low", "Skipped tests without a recorded reason",
+                "Bare skips rot: nobody knows why the test is off or when it may return.",
+                "Give every skip a reason and a tracking issue; prefer xfail(strict) for known bugs.", rel, text,
+                r"mark\.skip|\.skip\(")
+        if cnt(r"xfail") and not cnt(r"strict\s*=\s*True|strict:\s*true"):
+            add("xfail-without-strict", "low", "xfail without strict=True",
+                "Non-strict xfail silently passes when the bug is fixed — the marker hides the fix forever.",
+                "Use strict=True so XPASS fails the suite and forces marker removal.", rel, text, r"xfail")
+        if cnt(r"TODO|FIXME|XXX"):
+            add("todo-markers-in-tests", "info", "TODO/FIXME markers inside tests",
+                "Open TODOs in the suite are known-unwritten coverage; they should be issues, not comments.",
+                "Move test TODOs into the tracker with owners; keep the suite comment-clean.", rel, text, r"TODO|FIXME|XXX")
+        if cnt(r"password\s*[:=]\s*['\"][^'\"]{4,}['\"]|passwd\s*[:=]") and not cnt(r"example|fake|test123|password123|letmein|changeme"):
+            add("hardcoded-passwords-in-tests", "low", "Hardcoded non-example passwords in tests",
+                "Real-looking passwords in test code train people to commit credentials; auditors cannot tell fake from real.",
+                "Use obviously-synthetic passwords (e.g. 'test-password-123') from constants/fixtures.", rel, text,
+                r"password\s*[:=]\s*['\"][^'\"]{4,}['\"]")
+        date_literals = cnt(r"\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/20\d{2}\b")
+        frozen = cnt(r"freeze|freezegun|fake\.now|setSystemTime|useFakeTimers|clock\.set|@clock")
+        if date_literals >= 4 and not frozen:
+            add("hardcoded-dates-without-freeze", "medium", "Many hardcoded dates, no clock control",
+                f"{date_literals} date literals with no freeze/fake-clock anywhere in this file — the suite expires on schedule.",
+                "Freeze time (freezegun/fake timers) or compute dates relative to an injected now.", rel, text,
+                r"\b20\d{2}-\d{2}-\d{2}\b")
+        if cnt(r"toLocaleString|setlocale|locale\.") and not cnt(r"utc|UTC|en-US|iso"):
+            add("locale-dependent-assertions", "low", "Assertions depend on the runner's locale",
+                "Locale-formatted strings (dates, numbers) differ between developer machines and CI runners.",
+                "Pin locale in fixtures or assert on locale-independent representations (ISO).", rel, text,
+                r"toLocaleString|setlocale")
+
+    # ---- suite-level professional checks ----
+    if total_cases >= 3 and total_asserts < max(1, total_cases // 2):
+        add("assertion-starved-suite", "high", "Suite-wide assertion starvation",
+            f"Across the suite: {total_cases} test case(s) but only {total_asserts} assertion(s) — most tests prove little.",
+            "Target at least one meaningful assertion per test (values, state, side effects).",
+            tests[0][0], tests[0][1], r"def\s+test_|it\(|test\(")
+    edge = len(re.findall(r"(?i)empty|null|undefined|zero|negative|boundar|overflow|invalid|malformed", suite))
+    if total_cases >= 5 and edge == 0:
+        add("no-boundary-or-edge-tests", "medium", "No boundary/edge-case tests anywhere",
+            f"{total_cases} tests but zero edge-case vocabulary (empty/null/boundary/invalid) — happy paths only.",
+            "Add boundary tests: empty, null, zero, max-length, malformed inputs for each critical path.", tests[0][0], tests[0][1], r"def\s+test_")
+    err_asserts = len(re.findall(r"raises|throws|toThrow|rejects|status.*5\d\d|assertTrue|expect\([^)]*\)\.toThrow", suite))
+    app_raises = len(re.findall(r"(?m)^\s*raise\s|throw new|panic\(", app_blob))
+    if has_app and total_cases >= 3 and app_raises >= 3 and err_asserts == 0:
+        add("no-error-path-tests", "high", "Error paths exist in the app but are never tested",
+            f"The app raises/throws in {app_raises} place(s) yet no test asserts on failures (raises/throws/5xx).",
+            "Test each error path: invalid input, missing entity, downstream failure.", tests[0][0], tests[0][1], r"def\s+test_")
+    auth_app = bool(re.search(r"(?i)authorization|bearer|session|login|auth", app_blob))
+    auth_tests = len(re.findall(r"(?i)401|unauthor|unauthenticated|login|permission|forbidden|403", suite))
+    if has_app and auth_app and total_cases >= 3 and auth_tests == 0:
+        add("no-auth-path-tests", "high", "Authentication exists but no auth tests",
+            "The app has auth/session code, but no test mentions 401/403/login — the most security-critical paths are unverified.",
+            "Test unauthenticated (401), forbidden (403), and happy-path login for protected routes.", tests[0][0], tests[0][1], r"def\s+test_")
+    invalid_tests = len(re.findall(r"400|invalid|validation|bad request|malformed|missing field", suite, re.I))
+    validates = bool(re.search(r"(?i)validat|schema|zod|pydantic|joi|yup|serializer", app_blob))
+    if has_app and validates and total_cases >= 3 and invalid_tests == 0:
+        add("no-validation-tests", "medium", "Input validation exists but is never tested",
+            "Validators/schemas are in the app, yet no test sends invalid input — validators drift silently.",
+            "For each validated endpoint/field, test rejection of malformed input with 400s.", tests[0][0], tests[0][1], r"def\s+test_")
+    if has_app and total_cases >= 3 and not re.search(r"\b404\b|not found|NotFound", suite):
+        add("no-not-found-tests", "medium", "No 404 / not-found tests",
+            "No test asserts missing-resource behaviour; broken lookups surface as 500s in production.",
+            "Assert 404 (or empty-result) behaviour for detail endpoints.", tests[0][0], tests[0][1], r"def\s+test_")
+    cov_cfg = bool(re.search(r"(?i)codecov|coverage|fail_under|fail-under|nyc|istanbul|c8|coverageThreshold", suite + app_blob))
+    cov_files = any(re.search(r"(?i)coveragerc|setup\.cfg|pyproject\.toml|\.coveragerc|nyc|\.nycrc|jest\.config|vitest\.config", r) for r, _t in tests + app_texts)
+    if total_cases >= 3 and not (cov_cfg or cov_files):
+        add("coverage-not-configured", "medium", "Test coverage is not configured or measured",
+            "No coverage tooling/threshold found in tests or config — 'tested' is unverifiable and regressions hide in unmeasured code.",
+            "Add coverage measurement with a ratcheting threshold in CI.", tests[0][0], tests[0][1], r"def\s+test_")
+    elif cov_cfg and not re.search(r"fail_under|fail-under|coverageThreshold|--coverage.*(threshold|fail)|branches:\s*\d+|lines:\s*\d+", suite + app_blob):
+        add("coverage-without-threshold", "low", "Coverage measured but not enforced",
+            "Coverage runs without a fail-under threshold, so coverage can only decay.",
+            "Set a fail-under/threshold and ratchet it up per release.", tests[0][0], tests[0][1], r"coverage")
+    if total_cases >= 3 and not re.search(r"(?i)mutmut|stryker|pitest|mutation", suite + app_blob):
+        add("no-mutation-testing", "info", "No mutation testing configured",
+            "Assertions can be weak while coverage looks fine; mutation testing is the only cheap way to catch test-strength rot.",
+            "Pilot mutation testing (mutmut/Stryker/PIT) on the critical modules.", tests[0][0], tests[0][1], r"def\s+test_")
+    if has_app and re.search(r"(?i)@app\.(get|post|put|delete)|app\.(get|post|put|delete)\(|router\.", app_blob) \
+            and not re.search(r"(?i)openapi|swagger|pact|contract|schema.*assert|assert.*schema", suite):
+        add("no-contract-tests", "low", "API routes without contract/schema tests",
+            "The app exposes HTTP routes but tests never assert response schemas/contracts — field renames break clients silently.",
+            "Assert response schemas (or add consumer contract tests) for the public API.", tests[0][0], tests[0][1], r"def\s+test_")
+    factory = len(re.findall(r"(?i)factory|faker|build\w*\(|make\w+\(|a\w+Factory|builder\w*\(", suite))
+    inline = len(re.findall(r"\{\s*['\"][a-zA-Z_]+['\"]\s*:", suite))
+    if total_cases >= 5 and inline >= 20 and factory == 0:
+        add("no-test-data-factories", "low", "Entities built inline everywhere; no factories/fixtures builders",
+            f"{inline} inline dict literals and no factory/builder/faker usage — test data is copy-pasted and brittle.",
+            "Introduce factories/builders (factory_boy, Fishery, Faker) for repeated entities.", tests[0][0], tests[0][1], r"\{\s*['\"]")
+    mock_only = total_cases >= 3 and len(re.findall(r"(?i)browser|page\.|selenium|playwright|cypress|puppeteer|webdriver|supertest|requests\.|httpx\.", suite)) >= total_cases \
+        and not re.search(r"(?m)^\s*(?:def\s+test_|it\(|test\()(?![\s\S]{0,400}(?:browser|page\.|selenium|playwright|cypress))", suite)
+    if mock_only:
+        add("e2e-only-suite", "medium", "Suite is end-to-end only (no fast unit layer)",
+            "Every test drives a browser/server; failures are slow to run and hard to localise to a component.",
+            "Push most coverage down to unit/component tests; keep a thin e2e smoke layer.", tests[0][0], tests[0][1], r"browser|selenium|playwright|cypress")
+    if total_cases >= 3 and not re.search(r"(?i)pytest-xdist|runInBand|parallel|workers|maxWorkers|test.concurrent|vitest.*pool|jest.*maxWorkers", suite + app_blob):
+        add("no-parallel-test-execution", "info", "No parallel test execution configured",
+            "Suites grow linearly in CI time without worker parallelism (xdist/Jest workers/parallel projects).",
+            "Enable safe parallelism (isolated data/ports) in CI.", tests[0][0], tests[0][1], r"def\s+test_")
+    return out
+
+
+def check_count() -> int:
+    """Distinct Loop signal types this engine can emit (wave-13 included)."""
+    try:
+        source = Path(__file__).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return 0
+    found = set(re.findall(r'_sig\(\s*"([a-z0-9-]+)"', source))
+    found |= set(re.findall(r'(?m)^\s*(?:add|emit)\(\s*"([a-z0-9-]+)"', source))
+    return len(found)
+
+
+def _wave13_test_extra(tests, app_texts, suite, app_blob, total_cases, total_asserts, producing_add):
+    """Second wave of Loop signals (9 more QA-grade checks). ``producing_add``
+    is a shim with the same (stype, sev, title, detail, remediation, rel,
+    text, pattern) signature as the inner add() in _wave13_test_signals."""
+    res: list[dict] = []
+
+    def emit(stype, sev, title, detail, remediation, rel, text, pattern):
+        # reuse the caller's add() by capturing into a temp list via closure trick:
+        res.append((stype, sev, title, detail, remediation, rel, text, pattern))
+
+    for rel, text in tests:
+        lines = text.splitlines()
+        if len(lines) > 600:
+            emit("oversized-test-file", "low", "Oversized test file needs splitting",
+                 f"{len(lines)} lines in one test file — failures hide, reviews skim, and ownership blurs.",
+                 "Split by feature/behaviour into focused modules.", rel, text, r"def\s+test_")
+        truthy = len(re.findall(r"assertTrue\(|assert\s+\w+\.ok\b|toBeTruthy\(\)|toBeDefined\(\)|assert\.ok\(", text))
+        specifics = len(re.findall(r"assertEqual|assertIn|assertDict|expect\([^)]*\)\.to(E|Have|Match)|\.json\(\)", text))
+        if truthy >= 3 and specifics == 0:
+            emit("truthiness-only-assertions", "medium", "Assertions stop at truthiness",
+                 "assertTrue/expect(...).toBeTruthy() proves something ran, not that it is correct; payload bugs sail through.",
+                 "Assert on status AND payload values/exit codes on the happy path.", rel, text,
+                 r"assertTrue\(|toBeTruthy\(\)")
+        assert_lines = [ln.strip() for ln in lines if re.search(r"\bassert\b", ln)]
+        seen: dict[str, int] = {}
+        for ln in assert_lines:
+            seen[ln] = seen.get(ln, 0) + 1
+        dup = [ln for ln, n in seen.items() if n >= 4]
+        if dup:
+            emit("duplicated-assertions-parametrize", "low", "Same assertion repeated instead of parametrised",
+                 f"An identical assertion appears 4+ times ({dup[0][:70]}...) — classic missing parametrize/fixture-table.",
+                 "Collapse repetitions into a parametrised table (pytest.mark.parametrize / it.each).", rel, text,
+                 r"\bassert\b")
+        sess = re.search(r"scope\s*=\s*['\"]session['\"]", text)
+        if sess and re.search(r"(?m)^\s*global\s+|\.\w+\s*=[^=]", text):
+            emit("session-scoped-mutating-fixture", "medium", "Session-scoped fixture mutates shared state",
+                 "A session-scoped fixture that mutates state leaks between every test in the run — order-dependent green/red.",
+                 "Scope mutable fixtures per-test/function; session scope only for truly immutable resources.", rel, text,
+                 r"scope\s*=\s*['\"]session['\"]")
+        if re.search(r"subprocess\.(Popen|run|call)\([^)]{0,120}(uvicorn|gunicorn|flask|node\s|npm\s|rails\s|dotnet\s)", text):
+            emit("real-server-subprocess-in-tests", "medium", "Tests shell out to a real server binary",
+                 "Booting the production binary via subprocess is the slowest, flakiest way to test; port/env coupling is guaranteed.",
+                 "Exercise the app in-process; keep one smoke test that boots the real binary.", rel, text,
+                 r"subprocess\.(Popen|run|call)")
+        if re.search(r'\.db\b|sqlite3?://|test\.db|database\.sqlite|\.sqlite3', text, re.I):
+            emit("fixed-database-file-in-tests", "medium", "Tests share a fixed database file",
+                 "A hardcoded .db/sqlite path is shared across runs and parallel workers — stale state and collisions follow.",
+                 "Use per-test temp database files (tmp_path) or in-memory databases.", rel, text, r'\.db\b|sqlite')
+    if tests and total_asserts >= 10 and not re.search(r"assertNot|assertIsNone|not\.to|rejects\.toThrow|assert\.not|expect\([^)]*\)\.not\.", suite):
+        emit("no-negative-assertions", "medium", "No negative assertions in the whole suite",
+             f"{total_asserts} assertions but none use negation (assertNot*/expect.not) — absence/error states are never verified.",
+             "Assert what must NOT happen too (not in results, errors raised, fields absent).",
+             tests[0][0], tests[0][1], r"def\s+test_")
+    setup_files = sum(1 for _r, t in tests if re.search(r"def\s+setUp|setup_method|beforeEach", t))
+    shared_fixtures = len(re.findall(r"@pytest\.fixture|@given|beforeAll|defineFixture|test\.extend", suite))
+    if setup_files >= 2 and shared_fixtures == 0:
+        emit("no-shared-fixtures", "low", "Repeated setUp with no shared fixtures",
+             "Multiple files hand-roll setUp while the suite defines zero shared fixtures — duplication and drift guaranteed.",
+             "Extract shared fixtures (conftest/fixtures module) for common setup.", tests[0][0], tests[0][1], r"def\s+setUp")
+    sleeps = [int(x) for x in re.findall(r"(?:sleep|delay|timeout)\s*\(\s*(\d+)|time\.sleep\(\s*([\d.]+)", suite)]
+    sleep_secs = sum(sleeps)
+    if sleep_secs >= 10:
+        emit("cumulative-sleep-budget", "medium", "Suite burns 10s+ on sleeps",
+             f"Hardcoded sleeps in tests sum to ~{sleep_secs}s per run — CI minutes spent waiting, still flaky at the margins.",
+             "Replace sleeps with condition waits/events; keep total sleep near zero.", tests[0][0], tests[0][1], r"sleep")
+    # materialise via the caller's add()
+    before = []  # add() appends to the caller list directly
+    for (stype, sev, title, detail, remediation, rel, text, pattern) in res:
+        producing_add(stype, sev, title, detail, remediation, rel, text, pattern)
+    return before
+

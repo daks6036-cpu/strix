@@ -58,13 +58,13 @@
 
   /* ------------------------------------------------- reviewfloor start */
   var FOCUS = {
-    clause: { label: "Clause — Legal", note: "only the 70 legal & compliance checks run." },
-    shield: { label: "Shield — Security", note: "only the 342-rule security sweep runs." },
+    clause: { label: "Clause — Legal", note: "only the 120 legal & compliance checks run." },
+    shield: { label: "Shield — Security", note: "only the 392-rule sweep runs — with sandbox proof execution." },
     spark:  { label: "Spark — Idea validation", note: "only idea & product validation runs." },
     loop:   { label: "Loop — Functional testing", note: "only the test & performance review runs." },
     patch:  { label: "Patch — Build quality", note: "only build-quality checks run." },
     pixel:  { label: "Pixel — Look & AI slop", note: "only the visual-design and AI-slop review runs." },
-    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 905-agent swarm behind it." },
+    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 941-agent swarm behind it." },
   };
   var NAME_TO_FOCUS = {
     Clause: "clause", Shield: "shield", Spark: "spark", Loop: "loop",
@@ -287,7 +287,7 @@
             var strip = statRules.closest(".hero-index");
             if (strip) strip.setAttribute("aria-label", "Seven agents, " + rules + " security rules, one launch verdict");
           }
-          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules };
+          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules, legal_checks: d.legal_checks, slop_checks: d.slop_checks, test_checks: d.test_checks, build_checks: d.build_checks, idea_checks: d.idea_checks };
           document.querySelectorAll("[data-fnd]").forEach(function (el) {
             var v = FND[el.getAttribute("data-fnd")];
             if (v != null) {

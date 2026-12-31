@@ -326,3 +326,15 @@ section.about-section { background: transparent; }
   .rf-agents { grid-template-columns: repeat(2, 1fr); }
   .header-guest { display: none; }
 }
+
+
+/* Wave 13: upstream source cards + lane delta chips */
+.fnd-source { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0 0 26px; }
+.fnd-source-card { display: block; padding: 16px 18px; border: 1px solid rgba(196,181,253,.22); border-radius: 14px; background: rgba(76,29,149,.14); color: inherit; text-decoration: none; transition: transform .18s ease, border-color .18s ease; }
+.fnd-source-card:hover { transform: translateY(-2px); border-color: rgba(196,181,253,.55); }
+.fnd-source-card .mono { font-size: 10px; letter-spacing: .14em; opacity: .75; }
+.fnd-source-card strong { display: block; margin: 6px 0 4px; font-size: 16px; }
+.fnd-source-card small { display: block; opacity: .8; line-height: 1.45; }
+.fnd-delta { font-size: 11px; opacity: .7; margin-left: 6px; font-weight: 400; }
+@media (max-width: 760px) { .fnd-source { grid-template-columns: 1fr; } }
+.fnd-source-card [data-icon] { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; }
