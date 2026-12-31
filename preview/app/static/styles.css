@@ -1109,3 +1109,24 @@ input:focus, select:focus, textarea:focus {
   body { background-attachment: scroll; }
   .btn-primary::after, .stat-card::before { display: none; }
 }
+
+/* wave 11: seven-agent picker on the new-scan view */
+.focus-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.focus-pick {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--paper-2); border-radius: 10px;
+  padding: 10px 12px; color: var(--ink); font: inherit;
+  transition: border-color .18s, background .18s, box-shadow .18s;
+}
+.focus-pick b { font-size: var(--fs-md); }
+.focus-pick span { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
+.focus-pick:hover { border-color: rgba(var(--accent-rgb), 0.6); }
+.focus-pick.on, .focus-pick[aria-checked="true"] {
+  border-color: var(--accent); background: rgba(var(--accent-rgb), 0.12);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* agents page crew cards */
+.crew-block { margin-bottom: 18px; }
+.crew-card { cursor: pointer; transition: border-color .18s, transform .18s; }
+.crew-card:hover, .crew-card:focus-visible { border-color: var(--accent); transform: translateY(-2px); outline: none; }

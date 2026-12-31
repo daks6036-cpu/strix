@@ -4,10 +4,12 @@
  * Prints one JSON line per check:  BROWSER:{"name":...,"ok":...,"detail":...}
  *
  * Covers: dashboard-first entry, never auto-loaded conversation, navigation
- * across all nine sections, theme switching for every theme including the
- * three new ones with persistence, responsive layouts at phone/tablet/
- * desktop widths (no horizontal overflow, sidebar becomes a drawer), the
- * landing page with working auth dialogs, and reduced-motion support.
+ * across all sections, the seven-agent crew picker (new-scan + agents page),
+ * theme switching for every theme with persistence, responsive layouts at
+ * phone/tablet/desktop widths (no horizontal overflow, sidebar becomes a
+ * drawer), reduced-motion support, and the wave-11 landing: guest entry,
+ * the start-a-review dialog with a sticky agent pick, and the
+ * drop-a-file → app handoff.
  */
 const path = require("path");
 let chromium;
@@ -21,21 +23,33 @@ try {
 const BASE = process.env.TEST_BASE || "http://127.0.0.1:3177";
 const EXEC = process.env.CHROMIUM_PATH || "/tmp/chromium";
 
+/* 142-byte zip holding one server.js — the drop-a-file handoff fixture. */
+const TINY_ZIP_B64 = "UEsDBBQAAAAIABkln10ZOquVGgAAABgAAAAJAAAAc2VydmVyLmpzS87PK87PSdXLyU/XUC/JzKtMLChQ17TmAgBQSwECFAMUAAAACAAZJZ9dGTqrlRoAAAAYAAAACQAAAAAAAAAAAAAAgAEAAAAAc2VydmVyLmpzUEsFBgAAAAABAAEANwAAAEEAAAAAAA==";
+
 const results = [];
 const errors = [];
 function check(name, ok, detail = "") {
   results.push({ name, ok: !!ok, detail: String(detail).slice(0, 200) });
 }
+async function waitFor(fn, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { if (await fn()) return true; } catch (e) { /* keep polling */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
 
 (async () => {
   const browser = await chromium.launch({
     executablePath: EXEC,
-    args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
 
-  /* ---- app: dashboard-first, navigation, themes ---- */
+  /* ---- app: dashboard-first, navigation, crew picker, themes ---- */
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 850 } });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(20000);
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 
@@ -57,6 +71,38 @@ function check(name, ok, detail = "") {
     check(`nav → ${s}`, active.includes("active"), active);
   }
 
+  /* crew picker on the new-scan view */
+  await page.locator("#nav-new-scan").click();
+  await page.waitForTimeout(500);
+  check("new-scan offers exactly seven starter agents",
+    (await page.locator("#focus-picks .focus-pick").count()) === 7,
+    String(await page.locator("#focus-picks .focus-pick").count()));
+  check("crew picker defaults to the full crew",
+    (await page.locator("#focus-note").textContent()).includes("Full crew"),
+    await page.locator("#focus-note").textContent());
+  await page.locator('#focus-picks .focus-pick[data-focus="shield"]').click();
+  await page.waitForTimeout(300);
+  check("picking Shield selects only the security sweep",
+    (await page.locator('#focus-picks .focus-pick[data-focus="shield"]').getAttribute("aria-checked")) === "true" &&
+    (await page.locator("#focus-note").textContent()).includes("Shield"),
+    await page.locator("#focus-note").textContent());
+
+  /* crew cards on top of the agents page */
+  await page.locator('.nav-item[data-section="agents"]').click();
+  const crewReady = await waitFor(async () => (await page.locator("#crew-grid .crew-card").count()) === 7, 15000);
+  check("agents page shows the seven crew on top", crewReady,
+    String(await page.locator("#crew-grid .crew-card").count()));
+  check("agents page keeps the thirteen-agent roster underneath",
+    (await page.locator("#agents-grid .agent-card").count()) === 13,
+    String(await page.locator("#agents-grid .agent-card").count()));
+  await page.locator('#crew-grid .crew-card[data-focus="patch"]').click();
+  await page.waitForTimeout(600);
+  check("crew card preselects its agent in the new-scan picker",
+    (await page.locator("#view-new-scan").getAttribute("class")).includes("active") &&
+    (await page.locator('#focus-picks .focus-pick[data-focus="patch"]').getAttribute("aria-checked")) === "true" &&
+    (await page.locator("#focus-note").textContent()).includes("Patch"),
+    await page.locator("#focus-note").textContent());
+
   await page.locator('.nav-item[data-section="apiconfig"]').click();
   await page.waitForTimeout(500);
   check("Supabase backend card renders with honest state",
@@ -65,8 +111,8 @@ function check(name, ok, detail = "") {
     await page.locator("#sb-save").isVisible(),
     await page.locator("#sb-status-pill").textContent().catch(() => "missing"));
 
-  /* themes: switch through all nine, verify persistence of the three new ones */
-  const themeIds = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight"];
+  /* themes: switch through all eleven, verify persistence of a few */
+  const themeIds = ["cyber", "graphite", "lightpro", "ink", "carbon", "paper", "grove", "ember", "midnight", "solar", "ultraviolet"];
   for (const t of themeIds) {
     await page.evaluate((id) => {
       document.documentElement.dataset.theme = id;
@@ -90,12 +136,25 @@ function check(name, ok, detail = "") {
   /* layout overflow at three widths */
   for (const [w, h, label] of [[1360, 850, "desktop"], [820, 1050, "tablet"], [390, 844, "phone"]]) {
     await page.setViewportSize({ width: w, height: h });
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(900); /* let fonts + layout settle before measuring */
     for (const s of ["dashboard", "findings", "agents", "apiconfig", "settings"]) {
       await page.evaluate((sec) => document.querySelector(`.nav-item[data-section="${sec}"]`).click(), s);
-      await page.waitForTimeout(250);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      check(`no horizontal overflow · ${label} · ${s}`, overflow <= 2, `overflow ${overflow}px`);
+      await page.waitForTimeout(700);
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r))))).catch(() => {});
+      const probe = await page.evaluate(() => {
+        const cw = document.documentElement.clientWidth;
+        const bad = [];
+        document.querySelectorAll(".view.active *").forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.right > cw + 0.5 && r.width > 0 && bad.length < 3) {
+            bad.push(`${el.tagName}.${(el.className || "").toString().split(" ")[0]}#${el.id} r=${Math.round(r.right)}`);
+          }
+        });
+        return { overflow: document.documentElement.scrollWidth - cw, bad };
+      });
+      check(`no horizontal overflow · ${label} · ${s}`, probe.overflow <= 2,
+        `overflow ${probe.overflow}px ${probe.bad.join(" | ")}`);
     }
   }
   /* sidebar becomes a drawer on phones */
@@ -120,56 +179,73 @@ function check(name, ok, detail = "") {
   await rmCtx.close();
   await ctx.close();
 
-  /* ---- landing ---- */
+  /* ---- landing (wave-11 studio) ---- */
   const lctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const lpage = await lctx.newPage();
+  lpage.setDefaultTimeout(20000);
   lpage.on("pageerror", (e) => errors.push(String(e)));
+  lpage.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await lpage.goto(BASE + "/welcome", { waitUntil: "networkidle" });
-  await lpage.waitForTimeout(900);
+  await lpage.waitForTimeout(1200);
   check("landing renders with hero", (await lpage.locator(".hero h1").count()) === 1, "no hero");
   check("landing defaults to the Ultraviolet theme",
     (await lpage.evaluate(() => document.documentElement.dataset.theme)) === "ultraviolet",
     await lpage.evaluate(() => document.documentElement.dataset.theme || "none"));
-  check("landing has both scrolling marquees (stack + personas)",
-    (await lpage.locator(".marquee-track .mq-group").count()) === 4, "marquee missing");
-  check("landing device scene has fanned cards and no canvas",
-    (await lpage.locator(".fan-card").count()) === 11 && (await lpage.locator(".fan").count()) === 1 && (await lpage.locator(".laptop").count()) === 0 && (await lpage.locator("#hero-canvas").count()) === 0,
-    "scene/canvas missing");
-  const tiltBox = await lpage.locator(".device-tilt[data-tilt]").boundingBox();
-  if (tiltBox) {
-    await lpage.mouse.move(tiltBox.x + tiltBox.width * 0.82, tiltBox.y + tiltBox.height * 0.3);
-    await lpage.waitForTimeout(350);
-  }
-  check("landing device tilts in 3D under the pointer",
-    await lpage.evaluate(() => {
-      const el = document.querySelector(".device-tilt[data-tilt]");
-      return !!el && getComputedStyle(el).transform !== "none" && getComputedStyle(el).transform.includes("matrix3d");
-    }),
-    "no 3D transform after mouse move");
-  await lpage.waitForFunction(() => {
-    const r = document.getElementById("st-rules");
-    return r && r.textContent === "342";
-  }, undefined, { timeout: 4000 }).catch(() => {});
-  check("landing states true counts", (await lpage.locator("#st-agents").textContent()) === "13" &&
-    (await lpage.locator("#st-lenses").textContent()) === "48" &&
-    (await lpage.locator("#st-rules").textContent()) === "342" &&
-    (await lpage.locator("#st-swarm").textContent()) === "905" &&
-    (await lpage.locator("#st-legal").textContent()) === "70",
-    `${await lpage.locator("#st-agents").textContent()}/${await lpage.locator("#st-lenses").textContent()}/${await lpage.locator("#st-rules").textContent()}`);
-  await lpage.locator("#nav-signin").click();
-  await lpage.waitForTimeout(250);
-  check("sign-in dialog opens and is visible",
-    await lpage.locator("#auth-modal").isVisible(), "modal not visible after click");
-  await lpage.locator("#tab-register").click();
-  await lpage.waitForTimeout(150);
-  check("register mode shows name + age fields",
-    await lpage.locator("#auth-name").isVisible() && await lpage.locator("#auth-age").isVisible(), "fields hidden");
-  await lpage.keyboard.press("Escape");
+  const rulesOk = await waitFor(async () =>
+    (await lpage.locator("#rf-stat-rules").textContent().catch(() => "")) === "342", 10000);
+  check("landing states the true rule count", rulesOk,
+    await lpage.locator("#rf-stat-rules").textContent().catch(() => "missing"));
+  check("guest entry leads straight into the app",
+    (await lpage.locator("a.header-guest[href='/app']").count()) === 1 &&
+    await lpage.locator("a.header-guest[href='/app']").isVisible(),
+    "guest link missing");
+  const tabsOk = await waitFor(async () => (await lpage.locator(".crew-tabs .crew-tab").count()) === 7, 12000);
+  check("landing crew tour shows seven agents", tabsOk,
+    String(await lpage.locator(".crew-tabs .crew-tab").count()));
+  check("landing page background matches the app",
+    await lpage.evaluate(() => getComputedStyle(document.body).backgroundColor) === "rgb(13, 10, 26)",
+    await lpage.evaluate(() => getComputedStyle(document.body).backgroundColor));
+
   /* phone landing has no horizontal overflow */
   await lpage.setViewportSize({ width: 390, height: 844 });
-  await lpage.waitForTimeout(400);
+  await lpage.waitForTimeout(500);
   const lOver = await lpage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("landing has no horizontal overflow on phone", lOver <= 2, `overflow ${lOver}px`);
+  await lpage.setViewportSize({ width: 1360, height: 900 });
+  await lpage.waitForTimeout(400);
+
+  /* start-a-review dialog: pick an agent, drop a file, land in the app */
+  await lpage.locator(".header-cta[data-open-brief]").click();
+  await lpage.waitForTimeout(800);
+  check("start-a-review dialog opens",
+    await lpage.evaluate(() => { const d = document.getElementById("brief-dialog"); return !!d && (d.open === true || getComputedStyle(d).display !== "none"); }),
+    "dialog not open");
+  check("dialog offers exactly seven starter agents",
+    (await lpage.locator("#rf-agents .rf-agent").count()) === 7,
+    String(await lpage.locator("#rf-agents .rf-agent").count()));
+  await lpage.locator('#rf-agents .rf-agent[data-focus="patch"]').click();
+  await lpage.waitForTimeout(2000); /* outlast the 800ms tour-sync poll */
+  const stickyNote = await lpage.locator("#rf-focus-note").textContent();
+  check("dialog agent pick sticks (tour sync cannot override it)",
+    stickyNote.includes("Patch"), stickyNote.trim());
+  await lpage.setInputFiles("#rf-files", {
+    name: "tinyapp.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(TINY_ZIP_B64, "base64"),
+  });
+  const startReady = await waitFor(async () =>
+    lpage.evaluate(() => !document.getElementById("rf-start").disabled), 10000);
+  check("dropping a file enables Start the scan", startReady, "start stayed disabled");
+  await lpage.locator("#rf-start").click();
+  let handoffUrl = false;
+  try { await lpage.waitForURL(/\/app/, { timeout: 30000 }); handoffUrl = true; } catch (e) { /* recorded below */ }
+  check("starting from the landing lands in the app", handoffUrl, lpage.url());
+  const handoffChat = await waitFor(async () =>
+    lpage.evaluate(() => document.body.innerText.includes("tinyapp")), 45000);
+  check("the guest scan from the landing opens in the app", handoffChat, "chat never appeared");
+  check("pending-chat handoff is consumed exactly once",
+    await lpage.evaluate(() => sessionStorage.getItem("smarto_pending_chat") === null),
+    "pending chat still stored");
   await lctx.close();
 
   check("no console errors in the whole browser run", errors.length === 0, errors.slice(0, 3).join(" | "));

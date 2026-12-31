@@ -359,6 +359,24 @@ def _local_model_for(chat_id: str, chat: dict) -> dict:
         return {"available": False, "files_examined": 0, "findings": [], "by_feature": {}}
 
 
+def _build_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic build-quality review of the chat's current source."""
+    try:
+        import build_review  # noqa: PLC0415
+        return build_review.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+
+
+def _idea_review_for(chat_id: str, chat: dict) -> dict:
+    """Deterministic idea-validation review of the chat's current source."""
+    try:
+        import idea_review  # noqa: PLC0415
+        return idea_review.review(_source_root(chat_id, chat))
+    except Exception:  # noqa: BLE001
+        return {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+
+
 def _test_review_for(chat_id: str, chat: dict) -> dict:
     """Deterministic test & performance review of the chat's current source."""
     try:
@@ -379,11 +397,24 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     visible = [f for f in findings if not f.get("false_positive")]
     swarm_items, swarm_stats = _swarm_findings_merged(chat_id, visible)
     visible = visible + swarm_items
-    legal = _legal_review_for(chat_id, chat)
-    ui = _ui_review_for(chat_id, chat)
-    slop = _slop_review_for(chat_id, chat)
-    testrev = _test_review_for(chat_id, chat)
-    localm = _local_model_for(chat_id, chat)
+    # Focused runs (one picked agent) only ever measure their own lane:
+    # the engines are re-run here for the report, so gate them by focus.
+    _focus = str(chat.get("focus") or "") or None
+    if _focus not in {"shield", "clause", "spark", "loop", "patch", "pixel", "merge"}:
+        _focus = None
+    _full = _focus in (None, "merge")
+    _na = {"available": False, "files_examined": 0, "summary": {}, "checks": []}
+    legal = _legal_review_for(chat_id, chat) if (_full or _focus == "clause") else dict(_na)
+    ui = _ui_review_for(chat_id, chat) if (_full or _focus == "pixel") else dict(_na)
+    slop = _slop_review_for(chat_id, chat) if (_full or _focus == "pixel") else {
+        "available": False, "files_examined": 0, "lines": 0, "points": 0, "score": None, "signals": []}
+    testrev = _test_review_for(chat_id, chat) if (_full or _focus == "loop") else {
+        "available": False, "files_examined": 0, "code_files": 0, "test_files": 0,
+        "test_cases": 0, "lines": 0, "score": None, "subscores": {}, "signals": []}
+    localm = _local_model_for(chat_id, chat) if _full else {
+        "available": False, "files_examined": 0, "findings": [], "by_feature": {}}
+    buildrev = _build_review_for(chat_id, chat) if _focus == "patch" else dict(_na)
+    idearev = _idea_review_for(chat_id, chat) if _focus == "spark" else dict(_na)
     sev = _severity_counts(visible)
     states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}
@@ -447,8 +478,10 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
     try:
         import meters as _meters_mod  # noqa: PLC0415
         _sec_visible = [f for f in visible
-                        if f.get("source") not in {"legal", "ai-slop", "test-review", "ui-review"}
-                        and f.get("category") not in {"ai-slop", "test-performance"}
+                        if f.get("source") not in {"legal", "ai-slop", "test-review", "ui-review",
+                                                   "build-quality", "idea-validation"}
+                        and f.get("category") not in {"ai-slop", "test-performance",
+                                                      "build-quality", "idea-validation"}
                         and f.get("fix_status") not in {"fixed", "patched", "verified"}]
         _sec_counts = _severity_counts(_sec_visible)
         meters_dict = _meters_mod.compute(
@@ -463,6 +496,15 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         meters_dict["test_cases"] = testrev.get("test_cases")
         meters_dict["test_files"] = testrev.get("test_files")
         meters_dict["code_files"] = testrev.get("code_files")
+        if not _full:
+            # A focused run measures only its own lane — never blend the rest in.
+            if _focus != "shield":
+                meters_dict["security"] = None
+            meters_dict["overall"] = None
+            if _focus == "patch" and buildrev.get("available"):
+                meters_dict["build"] = _meters_mod.legal_score(buildrev.get("summary"))
+            if _focus == "spark" and idearev.get("available"):
+                meters_dict["idea"] = _meters_mod.legal_score(idearev.get("summary"))
     except Exception:  # noqa: BLE001
         meters_dict = {"security": None, "legal": None, "ai_slop": None,
                        "test": None, "overall": None}
@@ -475,6 +517,14 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
             f"legal {_mval('legal')}/100, AI slop {_mval('ai_slop')}/100 (lower is cleaner), "
             f"test {_mval('test')}/100, "
             f"overall {_mval('overall')}/100 - each computed from this upload's own findings.")
+    if not _full:
+        _focus_names = {"shield": "Shield — Security", "clause": "Clause — Legal",
+                        "spark": "Spark — Idea Validation", "loop": "Loop — Functional Testing",
+                        "patch": "Patch — Build Quality", "pixel": "Pixel — Look & AI Slop"}
+        exec_summary += (
+            f" This was a focused {_focus_names.get(_focus or '', 'agent')} run: only that "
+            "agent's checks ran, so only its meter was measured and the overall score was "
+            "not blended.")
     try:
         import agents as _agent_mod  # noqa: PLC0415
         agent_count = _agent_mod.AGENT_COUNT
@@ -605,6 +655,9 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         },
         "deep_pass": swarm_stats,
         "legal_review": legal,
+        "focus": _focus,
+        "build_review": buildrev,
+        "idea_review": idearev,
         "ui_review": {"available": ui.get("available"), "summary": ui.get("summary") or {},
                          "files_examined": ui.get("files_examined", 0)},
         "meters": meters_dict,
@@ -827,6 +880,33 @@ def render_markdown(report: dict) -> str:
             if chk.get("evidence"):
                 add(f"  - Evidence: `{chk['evidence']}`")
         add("")
+    for _rkey, _rtitle, _rblurb in (
+            ("build_review", "Build quality review (Patch)",
+             "Static checks over the uploaded files: CI presence and action pinning, "
+             "build/start scripts, lockfiles, Docker base pinning, runtime pinning and "
+             ".env documentation."),
+            ("idea_review", "Idea validation review (Spark)",
+             "Static checks over the uploaded files: README presence and substance, one-line "
+             "pitch, named audience, feature list, setup instructions, license and project name.")):
+        _rev = report.get(_rkey) or {}
+        if _rev.get("available") and _rev.get("checks"):
+            section += 1
+            _rs = _rev.get("summary") or {}
+            add(f"## {section}. {_rtitle}")
+            add("")
+            add(f"{_rblurb} Over {_rev.get('files_examined', 0)} uploaded file(s): "
+                f"{_rs.get('pass', 0)} pass \u00b7 {_rs.get('issue', 0)} issue(s) \u00b7 "
+                f"{_rs.get('needs-review', 0)} needs human review \u00b7 {_rs.get('not-applicable', 0)} not applicable.")
+            add("")
+            for _chk in _rev["checks"]:
+                _label = {"pass": "PASS", "issue": "ISSUE", "needs-review": "NEEDS REVIEW",
+                          "not-applicable": "N/A"}.get(_chk.get("status", ""), str(_chk.get("status", "")))
+                add(f"- **[{_label}] {_chk.get('title', '')}** \u2014 {_chk.get('detail', '')}")
+                if _chk.get("remediation"):
+                    add(f"  - Fix: {_chk['remediation']}")
+                if _chk.get("evidence"):
+                    add(f"  - Evidence: `{_chk['evidence']}`")
+            add("")
     add(f"## {section + 1}. Limitations")
     add("")
     for item in report["limitations"]:

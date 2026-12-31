@@ -373,6 +373,7 @@ def chat_summaries(owner_id: str | None = None) -> list[dict]:
                         "files": int((data.get("source") or {}).get("files") or 0),
                         "status": run.get("status") or "idle",
                         "findings": len(data.get("findings") or []),
+                        "focus": data.get("focus"),
                     }
                 )
         items.sort(key=lambda item: item["updated_at"], reverse=True)
@@ -402,6 +403,7 @@ def chat_summaries(owner_id: str | None = None) -> list[dict]:
                         "files": int((data.get("source") or {}).get("files") or 0),
                         "status": run.get("status") or "idle",
                         "findings": len(data.get("findings") or []),
+                        "focus": data.get("focus"),
                     }
                 )
         _CHAT_SUMMARY_CACHE.update({"at": now, "items": items})
@@ -443,11 +445,12 @@ def prune_empty_chats(keep: str | None = None) -> None:
         shutil.rmtree(_chat_sources(path.stem, str(data.get("owner_id") or "")), ignore_errors=True)
 
 
-def new_chat(title: str = "New scan", owner_id: str = "") -> dict:
+def new_chat(title: str = "New scan", owner_id: str = "", focus: str | None = None) -> dict:
     chat = {
         "id": uuid.uuid4().hex[:12],
         "owner_id": owner_id,
         "title": title,
+        "focus": focus,
         "created_at": time.time(),
         "updated_at": time.time(),
         "target": "",
@@ -1004,6 +1007,14 @@ def start_scan(chat_id: str, instruction: str, target: str | None) -> dict:
         raise ValueError("a scan is already running in this chat")
 
     owner = str(chat.get("owner_id") or "") or None
+    _focus = str(chat.get("focus") or "") or None
+    if _focus in agent_pipeline.FOCUS_IDS and _focus != "merge":
+        # Focused run (one picked agent): skip the generic engine pass —
+        # the picked agent's pipeline stage produces the findings itself.
+        result = agent_pipeline.start_pipeline(chat_id, user_id=owner)
+        return {"ok": bool(result.get("ok")),
+                "reason": None if result.get("ok") else "pipeline",
+                "run_id": result.get("run_id")}
     route = active_route(owner)
     # No API key is required: without a provider the rules-only local engine
     # runs, so an upload can always start a real scan.
@@ -4314,7 +4325,11 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 body = self._body()
                 title = str(body.get("title") or "").strip()[:80] or "New scan"
-                chat = new_chat(title=title, owner_id=uid)
+                _focus_raw = str(body.get("focus") or "").strip().lower()
+                _focus = _focus_raw if _focus_raw in agent_pipeline.FOCUS_IDS else None
+                if _focus == "merge":
+                    _focus = None  # Merge — Overall is the full pipeline
+                chat = new_chat(title=title, owner_id=uid, focus=_focus)
                 store.activity_add(uid, chat["id"], "chat", "New scan chat created.")
                 self._json(HTTPStatus.OK, chat)
                 return
@@ -4799,26 +4814,37 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self, chat_id: str, name: str) -> None:
         """Send a report or patch file from the run that belongs to this chat."""
         chat = load_chat(chat_id, self._uid())
-        if chat is None or not chat.get("run") or not chat["run"].get("run_name"):
-            self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
-            return
-        run_name = str(chat["run"]["run_name"] or "")
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}", run_name) or run_name in {".", ".."}:
+        if chat is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
             return
         if name not in {"fixes.diff", "FIXES.md", "report.md"}:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown file"})
             return
-        runs_base = _runs_base(str(chat.get("owner_id") or ""))
-        run_dir = (runs_base / run_name).resolve()
-        if runs_base.resolve() not in run_dir.parents:
+        run_name = str((chat.get("run") or {}).get("run_name") or "")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,160}", run_name) and run_name not in {".", ".."}:
+            runs_base = _runs_base(str(chat.get("owner_id") or ""))
+            run_dir = (runs_base / run_name).resolve()
+            if runs_base.resolve() in run_dir.parents:
+                path = run_dir / name
+                if path.is_file():
+                    self._send_text(name, path.read_text(encoding="utf-8", errors="replace"))
+                    return
+        # Pipeline-only runs (incl. focused crew scans) keep their report
+        # under reports/<chat_id>/report.md instead of an engine run dir.
+        if name == "report.md":
+            try:
+                reports_root = report_engine._reports_root()
+            except Exception:  # noqa: BLE001
+                reports_root = None
+            if reports_root is not None:
+                cand = (reports_root / chat_id / name).resolve()
+                if reports_root.resolve() in cand.parents and cand.is_file():
+                    self._send_text(name, cand.read_text(encoding="utf-8", errors="replace"))
+                    return
+        if not run_name:
             self._json(HTTPStatus.NOT_FOUND, {"error": "no run for this chat"})
             return
-        path = run_dir / name
-        if not path.is_file():
-            self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not in this run"})
-            return
-        self._send_text(name, path.read_text(encoding="utf-8", errors="replace"))
+        self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not in this run"})
 
     def _static(self, path: str) -> None:
         rel = unquote(path).lstrip("/") or "index.html"

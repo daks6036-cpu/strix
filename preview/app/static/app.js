@@ -887,7 +887,9 @@ async function pollAgentRun(chatId) {
 async function createScanChat() {
   const title = $("#scan-title").value.trim() || "New scan";
   const target = $("#scan-target").value.trim();
-  const chat = await api("/api/chats", { method: "POST", body: { title } });
+  const body = { title };
+  if (S.focusAgent && S.focusAgent !== "merge") body.focus = S.focusAgent;
+  const chat = await api("/api/chats", { method: "POST", body });
   if (target) {
     try { await api(`/api/chats/${chat.id}/rename`, { method: "POST", body: { target } }); } catch (e) { /* optional */ }
   }
@@ -988,6 +990,28 @@ async function loadAgents() {
   renderAgents();
 }
 
+const APP_FOCUS_NOTES = {
+  clause: "Clause — Legal: only legal checks run",
+  shield: "Shield — Security: only the security sweep runs",
+  spark: "Spark — Idea: only idea validation runs",
+  loop: "Loop — Testing: only test review runs",
+  patch: "Patch — Build: only build-quality checks run",
+  pixel: "Pixel — Look & slop: only visual/AI-slop review runs",
+  merge: "Full crew — every check runs",
+};
+
+function selectFocusAgent(id) {
+  if (!APP_FOCUS_NOTES[id]) id = "merge";
+  S.focusAgent = id;
+  document.querySelectorAll("#focus-picks .focus-pick").forEach((b) => {
+    const on = b.dataset.focus === id;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const note = $("#focus-note");
+  if (note) note.textContent = APP_FOCUS_NOTES[id];
+}
+
 function renderAgents() {
   const info = S.agentsInfo || {};
   const agents = info.agents || [];
@@ -1007,6 +1031,31 @@ function renderAgents() {
     return (i ? `<span class="p-arrow">→</span>` : "")
       + `<span class="p-node ${state}"><span class="status-dot ${state || "idle"}"></span>${esc(names[id] || id)}</span>`;
   }).join("");
+
+  /* crew — the seven starter agents sit on top of the full roster */
+  const CREW = [
+    { id: "clause", name: "Clause", role: "Legal review", desc: "Privacy, policy and licensing questions worth taking to counsel.", meta: "70 legal checks" },
+    { id: "shield", name: "Shield", role: "Cybersecurity", desc: "The full security sweep: static rules, detection lenses and specialists.", meta: `${counts.rules || 342} rules \u00b7 ${counts.lenses || 48} lenses` },
+    { id: "spark", name: "Spark", role: "Idea validation", desc: "Does the idea read clearly \u2014 audience, features, setup and license?", meta: "8 idea checks" },
+    { id: "loop", name: "Loop", role: "Testing", desc: "Test coverage and quality signals from your test suite.", meta: "test review" },
+    { id: "patch", name: "Patch", role: "Build quality", desc: "CI, pinned actions, lockfiles, Docker base images and env hygiene.", meta: "8 build checks" },
+    { id: "pixel", name: "Pixel", role: "Look & AI slop", desc: "How the app looks \u2014 plus generated-filler signals.", meta: "22 slop signals + UI review" },
+    { id: "merge", name: "Merge", role: "Overall verdict", desc: "Every agent runs; the overall meter arbitrates your launch score.", meta: `${counts.agents || 13} agents \u00b7 ${counts.swarm_agents || 905} swarm` },
+  ];
+  const crewGrid = $("#crew-grid");
+  if (crewGrid) {
+    crewGrid.innerHTML = CREW.map((c, i) => `<div class="card agent-card crew-card rise rise-${(i % 3) + 1}" role="button" tabindex="0" data-focus="${c.id}" aria-label="Start a scan with ${esc(c.name)}">`
+      + `<div class="ac-head"><span class="agent-avatar">${esc(c.name.slice(0, 2))}</span>`
+      + `<div style="min-width:0"><div class="ac-name">${esc(c.name)}</div><div class="ac-state">${esc(c.role)}</div></div></div>`
+      + `<p class="ac-role">${esc(c.desc)}</p>`
+      + `<div class="ac-foot"><span>${esc(c.meta)}</span><span style="color:var(--accent)">Start scan \u2192</span></div>`
+      + `</div>`).join("");
+    crewGrid.querySelectorAll(".crew-card").forEach((el) => {
+      const go = () => { selectFocusAgent(el.dataset.focus || "merge"); setSection("new-scan"); };
+      el.addEventListener("click", go);
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    });
+  }
 
   /* agent cards */
   $("#agents-grid").innerHTML = agents.map((a, i) => {
@@ -1778,6 +1827,15 @@ function wire() {
   }
 
   /* new scan */
+  S.focusAgent = "merge";
+  const focusPicks = $("#focus-picks");
+  if (focusPicks) {
+    focusPicks.addEventListener("click", (e) => {
+      const btn = e.target.closest ? e.target.closest(".focus-pick") : null;
+      if (!btn) return;
+      selectFocusAgent(btn.dataset.focus || "merge");
+    });
+  }
   const dz = $("#drop-zone");
   $("#dz-zip").addEventListener("click", (e) => { e.stopPropagation(); $("#file-input").click(); });
   $("#dz-folder").addEventListener("click", (e) => { e.stopPropagation(); $("#folder-input").click(); });
@@ -1959,6 +2017,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   wire();
   setSection("dashboard");
   await bootstrap();
+  /* A scan started from the landing page's dropzone lands here: open it. */
+  let pendingChat = null;
+  try {
+    pendingChat = sessionStorage.getItem("smarto_pending_chat");
+    if (pendingChat) sessionStorage.removeItem("smarto_pending_chat");
+  } catch (e) { /* private mode */ }
+  if (pendingChat) openChat(pendingChat);
 });
 
 /* Wave 8: target-app sign-in vault (authenticated-surface scans). The secret

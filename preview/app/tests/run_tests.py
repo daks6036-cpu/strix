@@ -470,6 +470,7 @@ def run_all() -> None:
     status, sw = guest1.post("/api/swarm/start", {"chat_id": gchat_id})
     check("guest swarm launch is refused (ephemeral guarantee)",
           "Guest" in str((sw or {}).get("error") or ""), f"{status} {str(sw)[:160]}")
+    wait_run(guest1, gchat_id)  # let the scan settle so no writer resurrects the chat
     status, del_res = guest1.delete(f"/api/chats/{gchat_id}")
     _, gboot = guest1.get("/api/bootstrap")
     check("deleting the guest chat destroys it",
@@ -1190,6 +1191,152 @@ def run_all() -> None:
     _thin = {c: _tally.get(c, 0) for c in _sw10.vuln_lenses.category_keys() if _tally.get(c, 0) < 2}
     check("every lens category has at least two specialists after ensure",
           not _thin, str(_thin))
+
+    # ---- wave-11: seven-agent crew focuses ----------------------------------
+    section("wave-11: seven-agent crew focuses")
+    import build_review as _br11  # noqa: PLC0415
+    import idea_review as _ir11  # noqa: PLC0415
+
+    _BUILD_BAD11 = {
+        "package.json": "{\"name\": \"x\", \"version\": \"1.0.0\", \"scripts\": {\"test\": \"node --test\"}}\n",
+        "server.js": "console.log('x');\n",
+        "Dockerfile": "FROM node\nCMD [\"node\", \"server.js\"]\n",
+    }
+    _BUILD_GOOD11 = {
+        "package.json": "{\"name\": \"x\", \"version\": \"1.0.0\", \"engines\": {\"node\": \">=20\"}, \"scripts\": {\"build\": \"node build.js\", \"start\": \"node server.js\", \"test\": \"node --test\"}}\n",
+        "package-lock.json": "{}\n",
+        "server.js": "console.log('x');\n",
+        "Dockerfile": "FROM node:20-alpine\nWORKDIR /app\nCOPY . .\nCMD [\"node\", \"server.js\"]\n",
+        ".github/workflows/ci.yml": "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci\n      - run: npm test\n",
+        ".env.example": "PORT=3000\n",
+    }
+    _IDEA_BAD11 = {"src/index.js": "console.log('hi');\n"}
+    _IDEA_GOOD11 = {
+        "README.md": "# Habitly\n\nHabitly helps small teams build daily habits together with gentle streaks and reminders.\n\nBuilt for busy parents and their coaches who want a calmer way to stay consistent.\n\n## Features\n\n- Daily streaks and gentle reminders\n- Team challenges with shared goals\n- Weekly progress summaries for everyone\n\n## Getting started\n\nInstall dependencies with npm install, copy .env.example to .env, then run npm start.\n",
+        "LICENSE": "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n",
+        "package.json": "{\"name\": \"habitly\", \"version\": \"1.0.0\", \"description\": \"Habitly helps busy teams build daily routines together.\", \"license\": \"MIT\"}\n",
+    }
+    _SHIELD_MIX11 = {
+        "app.js": "const vm = require('vm');\nfunction runSnippet(code) { return vm.runInNewContext(code); }\n// TODO: implement the real checkout flow here\nconst note = 'coming soon';\nmodule.exports = { runSnippet };\n",
+        "page.html": "<!DOCTYPE html>\n<html><head><title>Shop</title></head><body><h1>Shop</h1><p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p><img src='hero.png' alt='image'></body></html>\n",
+    }
+    _TEST_BAD11 = {
+        "server.js": "const express = require('express');\nconst app = express();\napp.get('/health', (req, res) => res.json({ ok: true }));\napp.post('/api/login', (req, res) => res.json({ user: 'u1' }));\napp.post('/api/orders', (req, res) => res.json({ id: 42 }));\napp.get('/api/users/:id', (req, res) => res.json({ id: req.params.id }));\nmodule.exports = app;\n",
+        "util.js": "function total(xs) { return xs.reduce((a, b) => a + b, 0); }\nmodule.exports = { total };\n",
+        "tests/app.test.js": "const { createServer } = require('http');\nconst { total } = require('../util');\ntest('total sums values', () => { expect(total([1, 2, 3])).toBe(6); });\ntest('clock snapshot', () => { const day = new Date().toISOString(); expect(day.length).toBeGreaterThan(0); });\ntest('server boots', async () => { const server = createServer(() => {}); expect(server).toBeTruthy(); });\n",
+    }
+    for _lib in ("store", "validate", "format"):
+        _TEST_BAD11[f"lib/{_lib}.js"] = "\n".join(
+            f"function {_lib}{i}(x) {{ return x + {i}; }}" for i in range(12)) + "\nmodule.exports = {};\n"
+
+    def _w11_engine(engine, files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name, text in files.items():
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+            return engine.review(root)
+
+    _out = _w11_engine(_br11, _BUILD_BAD11)
+    _summ = _out.get("summary") or {}
+    check("wave-11 build engine flags a bare project",
+          _summ.get("issue", 0) >= 5, str(_summ))
+    _out = _w11_engine(_br11, _BUILD_GOOD11)
+    _summ = _out.get("summary") or {}
+    check("wave-11 build engine passes a tidy project",
+          _summ.get("issue", 0) == 0 and _summ.get("pass", 0) >= 6, str(_summ))
+    _out = _w11_engine(_ir11, _IDEA_BAD11)
+    _summ = _out.get("summary") or {}
+    check("wave-11 idea engine flags an undocumented project",
+          _summ.get("issue", 0) >= 4, str(_summ))
+    _out = _w11_engine(_ir11, _IDEA_GOOD11)
+    _summ = _out.get("summary") or {}
+    check("wave-11 idea engine passes a documented project",
+          _summ.get("issue", 0) == 0 and _summ.get("pass", 0) >= 7, str(_summ))
+
+    guest1.get("/welcome")
+
+    def _w11_run(actor, focus, files, fname):
+        body = {"title": f"wave11-{focus or 'merge'}"}
+        if focus:
+            body["focus"] = focus
+        status, chat = actor.post("/api/chats", body)
+        cid = chat.get("id") if isinstance(chat, dict) else None
+        if not cid:
+            return None, {}, {}
+        actor.upload(cid, fname, make_zip(files))
+        full = {}
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            _, full = actor.get(f"/api/chats/{cid}")
+            if isinstance(full, dict) and ((full.get("agent_run") or {}).get("status") in {"completed", "done", "error"}):
+                break
+            time.sleep(1.0)
+        status, rep_resp = actor.get(f"/api/report/{cid}")
+        rep = rep_resp.get("report") if isinstance(rep_resp, dict) and "report" in rep_resp else rep_resp
+        return cid, full or {}, rep or {}
+
+    status, bad_focus = guest1.post("/api/chats", {"title": "wave11-bogus", "focus": "nope"})
+    check("invalid crew focus normalizes to full crew",
+          status == 200 and isinstance(bad_focus, dict) and bad_focus.get("focus") is None,
+          f"{status} {str(bad_focus)[:120]}")
+    status, merge_focus = guest1.post("/api/chats", {"title": "wave11-merge", "focus": "merge"})
+    check("merge focus stores as full crew",
+          status == 200 and isinstance(merge_focus, dict) and merge_focus.get("focus") is None,
+          f"{status} {str(merge_focus)[:120]}")
+
+    _cid, _full, _rep = _w11_run(guest1, "patch", _BUILD_BAD11, "build11-bad.zip")
+    _cats = {f.get("category") for f in _full.get("findings") or []}
+    _meters = _rep.get("meters") or {}
+    check("patch focus runs only build-quality checks",
+          len(_full.get("findings") or []) >= 4 and _cats == {"build-quality"}, str(_cats))
+    check("patch focus meters only the build lane",
+          _meters.get("build") is not None and _meters.get("overall") is None
+          and _meters.get("security") is None and _meters.get("legal") is None,
+          str(_meters))
+
+    _cid, _full, _rep = _w11_run(guest1, "spark", _IDEA_BAD11, "idea11-bad.zip")
+    _cats = {f.get("category") for f in _full.get("findings") or []}
+    _meters = _rep.get("meters") or {}
+    check("spark focus runs only idea-validation checks",
+          len(_full.get("findings") or []) >= 3 and _cats == {"idea-validation"}, str(_cats))
+    check("spark focus meters only the idea lane",
+          _meters.get("idea") is not None and _meters.get("overall") is None
+          and _meters.get("security") is None, str(_meters))
+
+    _cid, _full, _rep = _w11_run(guest1, "shield", _SHIELD_MIX11, "shield11-mix.zip")
+    _cats = {f.get("category") for f in _full.get("findings") or []}
+    _meters = _rep.get("meters") or {}
+    check("shield focus finds security issues and no AI-slop findings",
+          len(_full.get("findings") or []) >= 1 and "ai-slop" not in _cats, str(_cats))
+    check("shield focus meters only the security lane",
+          _meters.get("security") is not None and _meters.get("ai_slop") is None
+          and _meters.get("overall") is None and _meters.get("legal") is None,
+          str(_meters))
+    status, md11 = guest1.get(f"/api/chats/{_cid}/report.md")
+    check("focused run still downloads its report.md",
+          status == 200 and str(md11).startswith("#"), f"{status} {str(md11)[:80]}")
+
+    _cid, _full, _rep = _w11_run(guest1, "pixel", _SHIELD_MIX11, "pixel11-mix.zip")
+    _cats = {f.get("category") for f in _full.get("findings") or []}
+    _meters = _rep.get("meters") or {}
+    check("pixel focus runs only look/AI-slop checks",
+          "ai-slop" in _cats and not (_cats & {"static-analysis", "legal", "build-quality"}),
+          str(_cats))
+    check("pixel focus meters only the slop lane",
+          _meters.get("ai_slop") is not None and _meters.get("security") is None
+          and _meters.get("overall") is None, str(_meters))
+
+    _cid, _full, _rep = _w11_run(guest1, "loop", _TEST_BAD11, "test11-bad.zip")
+    _cats = {f.get("category") for f in _full.get("findings") or []}
+    _meters = _rep.get("meters") or {}
+    check("loop focus runs only test checks",
+          len(_full.get("findings") or []) >= 1 and all("test" in str(c) for c in _cats),
+          str(_cats))
+    check("loop focus meters only the test lane",
+          _meters.get("test") is not None and _meters.get("overall") is None
+          and _meters.get("security") is None, str(_meters))
 
     section("supabase backend (real PostgREST endpoint)")
     _, me_alice = alice.get("/api/auth/me")

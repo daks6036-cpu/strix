@@ -210,7 +210,7 @@
       <section class="view" id="view-new-scan" aria-label="New security scan">
         <div class="view-inner">
           <div class="view-head">
-            <div><h2>New security scan</h2><p class="sub">Upload your code and the scan starts immediately. The ten-agent pipeline verifies every finding and writes a structured report. No account or API key is required.</p></div>
+            <div><h2>New security scan</h2><p class="sub">Pick who reviews first (or take the full crew), then drop your code — the scan starts immediately, verifies every finding and writes a structured report. No account or API key is required.</p></div>
           </div>
           <div class="steps">
             <span class="step-chip on"><b>1</b> Name the assessment</span>
@@ -225,6 +225,18 @@
               <label class="field"><span>Target (optional)</span>
                 <input id="scan-target" maxlength="200" placeholder="URL, domain, IP or folder" spellcheck="false" />
               </label>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Who should review it?</h3><span class="side-note" id="focus-note">Full crew — every check runs</span></div>
+            <div class="focus-picks" id="focus-picks" role="radiogroup" aria-label="Choose your reviewer">
+              <button type="button" class="focus-pick" data-focus="clause" role="radio" aria-checked="false"><b>Clause</b><span>Legal</span></button>
+              <button type="button" class="focus-pick" data-focus="shield" role="radio" aria-checked="false"><b>Shield</b><span>Security</span></button>
+              <button type="button" class="focus-pick" data-focus="spark" role="radio" aria-checked="false"><b>Spark</b><span>Idea</span></button>
+              <button type="button" class="focus-pick" data-focus="loop" role="radio" aria-checked="false"><b>Loop</b><span>Testing</span></button>
+              <button type="button" class="focus-pick" data-focus="patch" role="radio" aria-checked="false"><b>Patch</b><span>Build</span></button>
+              <button type="button" class="focus-pick" data-focus="pixel" role="radio" aria-checked="false"><b>Pixel</b><span>Look &amp; slop</span></button>
+              <button type="button" class="focus-pick on" data-focus="merge" role="radio" aria-checked="true"><b>Merge</b><span>Overall — full crew</span></button>
             </div>
           </div>
           <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Upload source code">
@@ -316,6 +328,10 @@
               <select class="search-input" id="agents-project" style="max-width:260px"></select>
               <button class="btn btn-primary" id="agents-run">Run the pipeline</button>
             </div>
+          </div>
+          <div class="card crew-block">
+            <div class="card-head"><h3>Your crew — pick who looks first</h3><span style="color:var(--muted);font-size:12px">Start a scan with just this agent. Merge runs the full crew underneath.</span></div>
+            <div class="grid grid-3" id="crew-grid"></div>
           </div>
           <div class="pipeline" id="agents-pipeline"></div>
           <div class="grid grid-3" id="agents-grid"></div>

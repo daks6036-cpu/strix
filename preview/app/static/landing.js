@@ -1,32 +1,8 @@
-/* Smartoai.code landing — true counts, theme dots, live preview sizes and
-   the sign in / create account dialog. All numbers come from the server. */
+/* Smartoai.code landing — shared theme dots (also used by the guide page)
+   plus the Reviewfloor start panel: pick one of the seven agents, drop
+   your code, and the scan starts as a guest straight into the app. */
 (function () {
   "use strict";
-
-  function fmt(n) {
-    if (typeof n !== "number" || !isFinite(n)) return null;
-    return n.toLocaleString("en-US");
-  }
-
-  function fill(id, value) {
-    var el = document.getElementById(id);
-    if (el && value !== null && !el.dataset.counting) el.textContent = value;
-  }
-
-  fetch("/api/stats")
-    .then(function (res) { return res.ok ? res.json() : null; })
-    .then(function (data) {
-      if (!data) return;
-      fill("st-agents", fmt(data.agents));
-      fill("st-lenses", fmt(data.lenses));
-      fill("st-rules", fmt(data.rules));
-      fill("st-swarm", fmt(data.swarm_agents));
-      fill("st-legal", fmt(data.legal));
-    })
-    .catch(function () { /* offline: the true defaults in the page stay */ });
-
-  var year = document.getElementById("foot-year");
-  if (year) year.textContent = "© " + new Date().getFullYear() + " Smartoai.code";
 
   /* -------------------------------------------------------------- theme */
   var THEMES = [
@@ -39,7 +15,7 @@
     { id: "grove",    name: "Grove",    paper: "#edf1e8", ink: "#1e6b43" },
     { id: "ember",    name: "Ember",    paper: "#f6efe6", ink: "#b4430f" },
     { id: "midnight", name: "Midnight", paper: "#0e141d", ink: "#7dd3fc" },
-    { id: "solar", name: "Solar", paper: "#fbf4e6", ink: "#b45309" },
+    { id: "solar",    name: "Solar", paper: "#fbf4e6", ink: "#b45309" },
     { id: "ultraviolet", name: "Ultraviolet", paper: "#0d0a1a", ink: "#a78bfa" },
   ];
   var THEME_KEY = "smartoai.theme";
@@ -80,541 +56,275 @@
   });
   renderDots();
 
-  /* ------------------------------------------------------- preview sizes */
-  var wrap = document.getElementById("preview-frame-wrap");
-  var sizeButtons = document.querySelectorAll(".preview-tools [data-size]");
-  for (var s = 0; s < sizeButtons.length; s++) {
-    sizeButtons[s].addEventListener("click", function () {
-      if (wrap) wrap.dataset.size = this.getAttribute("data-size");
+  /* ------------------------------------------------- reviewfloor start */
+  var FOCUS = {
+    clause: { label: "Clause — Legal", note: "only the 70 legal & compliance checks run." },
+    shield: { label: "Shield — Security", note: "only the 342-rule security sweep runs." },
+    spark:  { label: "Spark — Idea validation", note: "only idea & product validation runs." },
+    loop:   { label: "Loop — Functional testing", note: "only the test & performance review runs." },
+    patch:  { label: "Patch — Build quality", note: "only build-quality checks run." },
+    pixel:  { label: "Pixel — Look & AI slop", note: "only the visual-design and AI-slop review runs." },
+    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 905-agent swarm behind it." },
+  };
+  var NAME_TO_FOCUS = {
+    Clause: "clause", Shield: "shield", Spark: "spark", Loop: "loop",
+    Patch: "patch", Pixel: "pixel", Merge: "merge",
+  };
+
+  function initStartPanel() {
+    var agentsBox = document.getElementById("rf-agents");
+    if (!agentsBox) return;
+    var dropzone = document.getElementById("rf-dropzone");
+    var fileInput = document.getElementById("rf-files");
+    var folderInput = document.getElementById("rf-folder");
+    var fileList = document.getElementById("rf-file-list");
+    var focusNote = document.getElementById("rf-focus-note");
+    var startBtn = document.getElementById("rf-start");
+    var dialog = document.getElementById("brief-dialog");
+    var currentFocus = "merge";
+    var picked = [];
+    var busy = false;
+    var userPicked = false;
+    var lastTourId = null;
+
+    function selectChip(id) {
+      if (!FOCUS[id]) id = "merge";
+      currentFocus = id;
+      var btns = agentsBox.querySelectorAll(".rf-agent");
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].getAttribute("data-focus") === id;
+        btns[i].classList.toggle("on", on);
+        btns[i].setAttribute("aria-checked", on ? "true" : "false");
+      }
+      if (focusNote) {
+        focusNote.innerHTML = "<b>" + FOCUS[id].label + ":</b> " + FOCUS[id].note;
+      }
+      var runName = document.getElementById("rf-run-name");
+      if (runName) runName.textContent = FOCUS[id].label.split(" — ")[0];
+    }
+
+    agentsBox.addEventListener("click", function (event) {
+      var btn = event.target.closest ? event.target.closest(".rf-agent") : null;
+      if (btn) { userPicked = true; selectChip(btn.getAttribute("data-focus")); }
     });
-  }
 
-  /* ---------------------------------------------------------- auth modal */
-  var modal = document.getElementById("auth-modal");
-  var title = document.getElementById("auth-title");
-  var form = document.getElementById("auth-form");
-  var note = document.getElementById("auth-note");
-  var submit = document.getElementById("auth-submit");
-  var registerFields = document.getElementById("register-fields");
-  var tabSignin = document.getElementById("tab-signin");
-  var tabRegister = document.getElementById("tab-register");
-  var twofaWrap = document.getElementById("twofa-wrap");
-  var mode = "signin";
-
-  function setMode(next) {
-    mode = next;
-    var registering = mode === "register";
-    title.textContent = registering ? "Create your account" : "Sign in";
-    submit.textContent = registering ? "Create account" : "Sign in";
-    registerFields.hidden = !registering;
-    tabSignin.classList.toggle("active", !registering);
-    tabRegister.classList.toggle("active", registering);
-    note.textContent = "";
-    note.className = "form-note";
-    document.getElementById("auth-password").setAttribute(
-      "autocomplete", registering ? "new-password" : "current-password");
-  }
-
-  function openModal(which) {
-    if (!modal) return;
-    setMode(which || "signin");
-    modal.hidden = false;
-    var first = document.getElementById(which === "register" ? "auth-name" : "auth-email");
-    if (first) first.focus();
-  }
-
-  function closeModal() { if (modal) modal.hidden = true; }
-
-  var navSignin = document.getElementById("nav-signin");
-  if (navSignin) navSignin.addEventListener("click", function () { openModal("signin"); });
-  ["hero-register", "cta-register"].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.addEventListener("click", function () { openModal("register"); });
-  });
-  var closeBtn = document.getElementById("auth-close");
-  if (closeBtn) closeBtn.addEventListener("click", closeModal);
-  if (modal) modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(); });
-  if (tabSignin) tabSignin.addEventListener("click", function () { setMode("signin"); });
-  if (tabRegister) tabRegister.addEventListener("click", function () { setMode("register"); });
-
-  if (form) form.addEventListener("submit", function (event) {
-    event.preventDefault();
-    var body = {
-      email: document.getElementById("auth-email").value.trim(),
-      password: document.getElementById("auth-password").value,
-    };
-    if (mode === "register") {
-      body.name = document.getElementById("auth-name").value.trim();
-      body.age = document.getElementById("auth-age").value.trim();
-    } else {
-      var code = document.getElementById("auth-twofa").value.trim();
-      if (code) body.two_factor_code = code;
+    function fmtSize(n) {
+      if (n < 1024) return n + " B";
+      if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+      return (n / (1024 * 1024)).toFixed(1) + " MB";
     }
-    submit.disabled = true;
-    note.textContent = mode === "register" ? "Creating your account…" : "Signing in…";
-    note.className = "form-note";
-    fetch(mode === "register" ? "/api/auth/register" : "/api/auth/login", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
-      .then(function (res) { return res.json().then(function (data) { return { status: res.status, data: data }; }); })
-      .then(function (result) {
-        if (result.data && result.data.ok) {
-          note.textContent = "Done. Opening your console…";
-          note.className = "form-note ok";
-          window.location.href = result.data.next || "/app";
-          return;
-        }
-        if (result.data && result.data.two_factor_required) twofaWrap.hidden = false;
-        note.textContent = (result.data && result.data.error) || "That did not work. Try again.";
-        note.className = "form-note err";
-        submit.disabled = false;
-      })
-      .catch(function () {
-        note.textContent = "The server is not reachable.";
-        note.className = "form-note err";
-        submit.disabled = false;
-      });
-  });
 
-  /* ------------------------------------------------- 3D hero: canvas sphere,
-     pointer tilt cards, scroll parallax. All motion collapses when the user
-     prefers reduced motion; tilt only applies to fine pointers. */
-  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var finePointer = window.matchMedia("(pointer: fine)").matches;
-
-  (function initTilt() {
-    if (reducedMotion || !finePointer) return;
-    var live = null, raf = 0, lastX = 0, lastY = 0;
-    function apply(el, x, y) {
-      var r = el.getBoundingClientRect();
-      var px = (x - r.left) / Math.max(1, r.width);
-      var py = (y - r.top) / Math.max(1, r.height);
-      var max = parseFloat(el.getAttribute("data-tilt") || "6") || 6;
-      el.style.transform =
-        "perspective(950px) rotateX(" + ((0.5 - py) * max).toFixed(2) + "deg)" +
-        " rotateY(" + ((px - 0.5) * max).toFixed(2) + "deg)";
-      el.style.setProperty("--mx", (px * 100).toFixed(1) + "%");
-      el.style.setProperty("--my", (py * 100).toFixed(1) + "%");
-      el.style.setProperty("--mxp", px.toFixed(3));
-      el.style.setProperty("--myp", py.toFixed(3));
-    }
-    document.addEventListener("pointermove", function (ev) {
-      if (ev.pointerType && ev.pointerType !== "mouse") return;
-      lastX = ev.clientX; lastY = ev.clientY;
-      var el = ev.target && ev.target.closest ? ev.target.closest("[data-tilt]") : null;
-      if (el !== live) {
-        if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; }
-        live = el;
-        if (live) live.classList.add("tilt-live");
+    function renderFiles() {
+      if (!fileList) return;
+      fileList.innerHTML = "";
+      var show = Math.min(picked.length, 6);
+      for (var i = 0; i < show; i++) {
+        var li = document.createElement("li");
+        var rel = picked[i].webkitRelativePath || picked[i].name;
+        li.textContent = rel;
+        var size = document.createElement("span");
+        size.textContent = fmtSize(picked[i].size);
+        li.appendChild(size);
+        fileList.appendChild(li);
       }
-      if (!live || raf) return;
-      var x = ev.clientX, y = ev.clientY, target = live;
-      raf = requestAnimationFrame(function () { raf = 0; apply(target, x, y); });
-    }, { passive: true });
-    function overLiveLayout() {
-      // True when the last pointer position is inside live's layout box
-      // (offset chain — unaffected by the tilt transform itself, which
-      // would otherwise rotate the element out from under the pointer
-      // and fire the very leave events that cancel the tilt).
-      var x = lastX + window.scrollX, y = lastY + window.scrollY;
-      var el = live, ox = 0, oy = 0;
-      while (el) { ox += el.offsetLeft; oy += el.offsetTop; el = el.offsetParent; }
-      return x >= ox && x <= ox + live.offsetWidth && y >= oy && y <= oy + live.offsetHeight;
-    }
-    document.addEventListener("pointerleave", function (ev) {
-      // Only clear when the pointer has genuinely left the tilted element:
-      // leave events for its children (or the synthetic chain a fast jump
-      // produces) must not cancel a tilt that is still under the pointer.
-      if (!live || ev.target !== live) return;
-      if (overLiveLayout()) return;
-      live.classList.remove("tilt-live"); live.style.transform = ""; live = null;
-    }, true);
-  })();
-
-  /* ------------------------------------------------- fanned device cards:
-     --fan on .hero goes 0.85 -> 1 as the hero scrolls away, opening the
-     hand of readout cards behind the laptop screen; the stage parallaxes
-     up. One static pose under reduced motion. */
-  (function initFan() {
-    var hero = document.querySelector(".hero");
-    var par = document.querySelector(".device-par");
-    if (!hero || !par) return;
-    if (reducedMotion) { hero.style.setProperty("--fan", "0.85"); return; }
-    var ticking = false;
-    function update() {
-      ticking = false;
-      var rect = hero.getBoundingClientRect();
-      var p = Math.min(1, Math.max(0, -rect.top / Math.max(1, rect.height)));
-      hero.style.setProperty("--fan", (0.85 + 0.15 * p).toFixed(3));
-      par.style.transform = "translateY(" + (p * 46).toFixed(1) + "px)";
-    }
-    function onScroll() {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(update);
-    }
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    update();
-  })();
-
-
-
-  /* ------------------------------------------- motion: typewriter terminal
-     lines, animated stat counters, scroll-reveal for below-fold rises. */
-  (function initTermLines() {
-    var body = document.querySelector(".term-body");
-    if (!body) return;
-    var lines = body.innerHTML.split("\n");
-    body.innerHTML = lines.map(function (l, i) {
-      return '<span class="tline" style="animation-delay:' + (i * 130) + 'ms">' + l + "</span>";
-    }).join("");
-  })();
-
-  (function initCounters() {
-    var strip = document.getElementById("stats");
-    if (!strip || reducedMotion || !("IntersectionObserver" in window)) return;
-    var io = new IntersectionObserver(function (entries) {
-      if (!entries[0].isIntersecting) return;
-      io.disconnect();
-      ["st-agents", "st-lenses", "st-rules", "st-swarm", "st-legal"].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (!el) return;
-        var target = parseInt(el.textContent.replace(/\D/g, ""), 10);
-        if (isNaN(target) || target <= 0) return;
-        el.dataset.counting = "1";
-        var t0 = null;
-        function step(ts) {
-          if (!t0) t0 = ts;
-          var p = Math.min(1, (ts - t0) / 950);
-          var e = 1 - Math.pow(1 - p, 3);
-          el.textContent = String(Math.round(target * e));
-          if (p < 1) requestAnimationFrame(step);
-          else { el.textContent = String(target); delete el.dataset.counting; }
-        }
-        requestAnimationFrame(step);
-      });
-    }, { threshold: 0.35 });
-    io.observe(strip);
-  })();
-
-  (function initMeters() {
-    var cards = document.querySelectorAll(".meter-card");
-    if (!cards.length) return;
-    function run(card) {
-      card.classList.add("in");
-      var target = parseInt(card.getAttribute("data-value") || "0", 10);
-      var valEl = card.querySelector(".meter-val");
-      if (!valEl) return;
-      if (reducedMotion) { valEl.textContent = String(target); return; }
-      var t0 = null;
-      function step(ts) {
-        if (!t0) t0 = ts;
-        var p = Math.min(1, (ts - t0) / 1400);
-        var e = 1 - Math.pow(1 - p, 3);
-        valEl.textContent = String(Math.round(target * e));
-        if (p < 1) requestAnimationFrame(step);
+      if (picked.length > show) {
+        var more = document.createElement("li");
+        more.className = "rf-file-more";
+        more.textContent = "…and " + (picked.length - show) + " more file(s)";
+        fileList.appendChild(more);
       }
-      requestAnimationFrame(step);
+      if (startBtn) startBtn.disabled = !picked.length || busy;
     }
-    if (reducedMotion || !("IntersectionObserver" in window)) {
-      cards.forEach(run);
-      return;
+
+    function setFiles(list) {
+      picked = Array.prototype.slice.call(list || []);
+      renderFiles();
     }
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (en.isIntersecting) { run(en.target); io.unobserve(en.target); }
+
+    function openBrief() {
+      if (dialog && dialog.open) return;
+      var trigger = document.querySelector("[data-open-brief]");
+      if (trigger) trigger.click();
+    }
+
+    if (fileInput) fileInput.addEventListener("change", function () { setFiles(fileInput.files); });
+    if (folderInput) folderInput.addEventListener("change", function () { setFiles(folderInput.files); });
+    var pickFiles = document.getElementById("rf-pick-files");
+    var pickFolder = document.getElementById("rf-pick-folder");
+    if (pickFiles) pickFiles.addEventListener("click", function (ev) { ev.stopPropagation(); if (fileInput) fileInput.click(); });
+    if (pickFolder) pickFolder.addEventListener("click", function (ev) { ev.stopPropagation(); if (folderInput) folderInput.click(); });
+
+    if (dropzone) {
+      dropzone.addEventListener("click", function (ev) {
+        if (ev.target.closest && ev.target.closest("button")) return;
+        if (fileInput) fileInput.click();
       });
-    }, { threshold: 0.3 });
-    cards.forEach(function (c) { io.observe(c); });
-  })();
-
-  (function initDepthParallax() {
-    if (reducedMotion) return;
-    var panel = document.querySelector(".art-panel");
-    var floor = document.querySelector(".floor-wrap");
-    if (!panel && !floor) return;
-    var mx = 0, my = 0, sy = 0, raf = null;
-    function apply() {
-      raf = null;
-      if (panel) {
-        panel.style.transform =
-          "perspective(950px) rotateY(13deg) rotateX(4deg) translate3d(" +
-          (mx * 16).toFixed(1) + "px," + (my * 11 - sy * 0.05).toFixed(1) + "px,0)";
-      }
-      if (floor) floor.style.transform = "translateY(" + (-sy * 0.05).toFixed(1) + "px)";
-    }
-    function queue() { if (!raf) raf = requestAnimationFrame(apply); }
-    var hero = document.querySelector(".hero");
-    if (hero) {
-      hero.addEventListener("pointermove", function (e) {
-        var r = hero.getBoundingClientRect();
-        mx = (e.clientX - r.left) / Math.max(1, r.width) - 0.5;
-        my = (e.clientY - r.top) / Math.max(1, r.height) - 0.5;
-        queue();
-      }, { passive: true });
-    }
-    window.addEventListener("scroll", function () { sy = window.scrollY || 0; queue(); }, { passive: true });
-    apply();
-  })();
-
-  (function initCursorGlow() {
-    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
-    var glow = document.createElement("div");
-    glow.className = "cursor-glow";
-    glow.setAttribute("aria-hidden", "true");
-    document.body.appendChild(glow);
-    var cx = -600, cy = -600, tx = cx, ty = cy, raf = null;
-    function loop() {
-      cx += (tx - cx) * 0.12;
-      cy += (ty - cy) * 0.12;
-      glow.style.transform = "translate3d(" + cx.toFixed(1) + "px," + cy.toFixed(1) + "px,0)";
-      if (Math.abs(tx - cx) > 0.5 || Math.abs(ty - cy) > 0.5) { raf = requestAnimationFrame(loop); }
-      else { raf = null; }
-    }
-    document.addEventListener("pointermove", function (e) {
-      tx = e.clientX; ty = e.clientY;
-      glow.classList.add("on");
-      if (!raf) raf = requestAnimationFrame(loop);
-    }, { passive: true });
-  })();
-
-  (function initMagnetic() {
-    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
-    document.querySelectorAll(".hero-actions .btn, .cta-band .btn-primary").forEach(function (btn) {
-      btn.addEventListener("pointermove", function (e) {
-        var r = btn.getBoundingClientRect();
-        var dx = e.clientX - (r.left + r.width / 2);
-        var dy = e.clientY - (r.top + r.height / 2);
-        btn.style.transform = "translate3d(" + (dx * 0.16).toFixed(1) + "px," + (dy * 0.22).toFixed(1) + "px,0)";
+      ["dragenter", "dragover"].forEach(function (name) {
+        dropzone.addEventListener(name, function (ev) { ev.preventDefault(); dropzone.classList.add("over"); });
       });
-      btn.addEventListener("pointerleave", function () { btn.style.transform = ""; });
+      ["dragleave", "drop"].forEach(function (name) {
+        dropzone.addEventListener(name, function (ev) { ev.preventDefault(); dropzone.classList.remove("over"); });
+      });
+      dropzone.addEventListener("drop", function (ev) {
+        if (ev.dataTransfer && ev.dataTransfer.files.length) setFiles(ev.dataTransfer.files);
+      });
+    }
+
+    /* global drop anywhere on the landing → panel with the files ready */
+    var overlay = document.createElement("div");
+    overlay.id = "rf-drop-overlay";
+    overlay.hidden = true;
+    overlay.textContent = "Drop to start your scan";
+    document.body.appendChild(overlay);
+    var dragDepth = 0;
+    window.addEventListener("dragenter", function (e) {
+      e.preventDefault(); dragDepth += 1; overlay.hidden = false;
     });
-  })();
-
-  (function initWordReveal() {
-    if (reducedMotion || !("IntersectionObserver" in window)) return;
-    document.querySelectorAll(".band h2, .cta-in h2").forEach(function (el) {
-      var idx = 0;
-      function wrap(node) {
-        if (node.nodeType === 3) {
-          var frag = document.createDocumentFragment();
-          node.textContent.split(/(\s+)/).forEach(function (part) {
-            if (!part) return;
-            if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(" ")); return; }
-            var w = document.createElement("span"); w.className = "w";
-            var wi = document.createElement("span"); wi.className = "wi";
-            wi.textContent = part;
-            wi.style.setProperty("--i", idx++);
-            w.appendChild(wi);
-            frag.appendChild(w);
-          });
-          node.parentNode.replaceChild(frag, node);
-        } else if (node.nodeType === 1) {
-          Array.prototype.slice.call(node.childNodes).forEach(wrap);
-        }
+    window.addEventListener("dragover", function (e) { e.preventDefault(); });
+    window.addEventListener("dragleave", function () {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) overlay.hidden = true;
+    });
+    window.addEventListener("drop", function (e) {
+      e.preventDefault(); dragDepth = 0; overlay.hidden = true;
+      if (e.dataTransfer && e.dataTransfer.files.length) {
+        setFiles(e.dataTransfer.files);
+        openBrief();
       }
-      Array.prototype.slice.call(el.childNodes).forEach(wrap);
-      el.classList.remove("rise");
-      var io = new IntersectionObserver(function (entries) {
-        entries.forEach(function (en) {
-          if (en.isIntersecting) { el.classList.add("in"); io.disconnect(); }
+    });
+
+    /* keep the picker in sync with the studio/crew tour agent */
+    function syncFromTitle(el) {
+      if (!el || userPicked) return;
+      var name = (el.textContent || "").trim().split(/\s+/)[0];
+      var id = NAME_TO_FOCUS[name];
+      if (id && id !== lastTourId) { lastTourId = id; selectChip(id); }
+    }
+    ["tour-title", "dossier-title"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var name0 = (el.textContent || "").trim().split(/\s+/)[0];
+      var id0 = NAME_TO_FOCUS[name0];
+      if (id0 && !lastTourId) lastTourId = id0;
+      new MutationObserver(function () { syncFromTitle(el); })
+        .observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    /* the studio tour swaps title nodes as it scrolls — poll as a backstop */
+    setInterval(function () {
+      syncFromTitle(document.getElementById("tour-title"));
+      syncFromTitle(document.getElementById("dossier-title"));
+    }, 800);
+
+    if (dialog) dialog.addEventListener("close", function () {
+      userPicked = false;
+      lastTourId = null;
+      syncFromTitle(document.getElementById("tour-title"));
+      syncFromTitle(document.getElementById("dossier-title"));
+    });
+
+    /* "Review with <agent>" button next to the tour's demo actions */
+    var greet = document.getElementById("tour-greet");
+    if (greet && !document.getElementById("rf-run-tour")) {
+      var runBtn = document.createElement("button");
+      runBtn.type = "button";
+      runBtn.className = "action-button";
+      runBtn.id = "rf-run-tour";
+      runBtn.innerHTML = "<span>Review with </span><b id=\"rf-run-name\">Merge</b>";
+      greet.after(runBtn);
+      runBtn.addEventListener("click", function () { openBrief(); });
+    }
+    selectChip("merge");
+
+    /* live rule count in the hero strip */
+    var statRules = document.getElementById("rf-stat-rules");
+    if (statRules && window.fetch) {
+      fetch("/api/stats", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          var rules = d.rules != null ? d.rules : d.rule_count;
+          if (rules != null) {
+            statRules.textContent = rules;
+            var strip = statRules.closest(".hero-index");
+            if (strip) strip.setAttribute("aria-label", "Seven agents, " + rules + " security rules, one launch verdict");
+          }
+        })
+        .catch(function () { /* static 342 stands */ });
+    }
+
+    function apiJson(method, url, body) {
+      return fetch(url, {
+        method: method, credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) throw new Error(data.error || ("Request failed (" + r.status + ")"));
+          return data;
         });
-      }, { threshold: 0.3 });
-      io.observe(el);
+      });
+    }
+
+    function uploadOne(chatId, file) {
+      var rel = file.webkitRelativePath || file.name;
+      return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/chats/" + chatId + "/upload?auto=1&name=" + encodeURIComponent(rel));
+        xhr.setRequestHeader("X-Filename", encodeURIComponent(rel));
+        xhr.onload = function () {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else {
+            var msg = "Upload failed.";
+            try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) { /* default */ }
+            reject(new Error(msg));
+          }
+        };
+        xhr.onerror = function () { reject(new Error("The upload was interrupted.")); };
+        xhr.send(file);
+      });
+    }
+
+    function titleFromFiles() {
+      if (!picked.length) return "New scan";
+      var rel = picked[0].webkitRelativePath || picked[0].name || "";
+      var first = rel.split("/")[0].replace(/\.(zip|tar\.gz|tgz|tar)$/i, "");
+      return (first || "New scan").slice(0, 80);
+    }
+
+    if (startBtn) startBtn.addEventListener("click", function () {
+      if (busy || !picked.length) return;
+      busy = true;
+      startBtn.disabled = true;
+      if (focusNote) focusNote.textContent = "Creating your guest scan…";
+      var body = { title: titleFromFiles() };
+      if (currentFocus !== "merge") body.focus = currentFocus;
+      apiJson("POST", "/api/chats", body)
+        .then(function (chat) {
+          if (focusNote) focusNote.textContent = "Uploading " + picked.length + " file(s) — the scan starts as soon as they land…";
+          var chain = Promise.resolve();
+          picked.forEach(function (file) {
+            chain = chain.then(function () { return uploadOne(chat.id, file); });
+          });
+          return chain.then(function () { return chat; });
+        })
+        .then(function (chat) {
+          try { sessionStorage.setItem("smarto_pending_chat", chat.id); } catch (e) { /* private mode */ }
+          window.location.href = "/app";
+        })
+        .catch(function (err) {
+          busy = false;
+          startBtn.disabled = !picked.length;
+          if (focusNote) {
+            focusNote.textContent = "Could not start the scan: " + (err && err.message ? err.message : err)
+              + " — you can also open the app and drop the files there.";
+          }
+        });
     });
-  })();
+  }
 
-  (function initScrollFx() {
-    var bar = document.querySelector(".scroll-progress");
-    var cue = document.querySelector(".scroll-cue");
-    var nav = document.querySelector(".nav");
-    var ticking = false;
-    function update() {
-      ticking = false;
-      var y = window.scrollY || 0;
-      var max = document.documentElement.scrollHeight - window.innerHeight;
-      if (bar) bar.style.width = (max > 0 ? (y / max) * 100 : 0).toFixed(2) + "%";
-      if (nav) nav.classList.toggle("scrolled", y > 24);
-      if (cue) cue.classList.toggle("gone", y > 80);
-    }
-    function queue() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-    window.addEventListener("scroll", queue, { passive: true });
-    window.addEventListener("resize", queue);
-    update();
-  })();
-
-  (function initSceneTilt() {
-    if (reducedMotion) return;
-    var wrap = document.querySelector(".scene-tilt");
-    var hero = document.querySelector(".hero");
-    if (!wrap || !hero) return;
-    var trx = 0, tryY = 0, crx = 0, cry = 0, raf = null;
-    function loop() {
-      crx += (trx - crx) * 0.07;
-      cry += (tryY - cry) * 0.07;
-      wrap.style.transform = "rotateX(" + crx.toFixed(2) + "deg) rotateY(" + cry.toFixed(2) + "deg)";
-      if (Math.abs(trx - crx) > 0.05 || Math.abs(tryY - cry) > 0.05) { raf = requestAnimationFrame(loop); }
-      else { raf = null; }
-    }
-    function queue() { if (!raf) raf = requestAnimationFrame(loop); }
-    hero.addEventListener("pointermove", function (e) {
-      var r = hero.getBoundingClientRect();
-      tryY = ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 22;
-      trx = -((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 14;
-      queue();
-    }, { passive: true });
-    hero.addEventListener("pointerleave", function () { trx = 0; tryY = 0; queue(); });
-  })();
-
-  (function initMqSkew() {
-    if (reducedMotion) return;
-    var strips = document.querySelectorAll(".marquee");
-    if (!strips.length) return;
-    var lastY = window.scrollY || 0, vel = 0, raf = null;
-    function loop() {
-      vel *= 0.86;
-      var sk = Math.max(-6, Math.min(6, vel * 0.04));
-      strips.forEach(function (s) { s.style.transform = "skewX(" + sk.toFixed(2) + "deg)"; });
-      if (Math.abs(vel) > 0.15) { raf = requestAnimationFrame(loop); }
-      else {
-        strips.forEach(function (s) { s.style.transform = ""; });
-        raf = null;
-      }
-    }
-    window.addEventListener("scroll", function () {
-      var y = window.scrollY || 0;
-      vel = y - lastY;
-      lastY = y;
-      if (!raf) raf = requestAnimationFrame(loop);
-    }, { passive: true });
-  })();
-
-  (function initCursorRing() {
-    if (reducedMotion || !window.matchMedia("(pointer: fine)").matches) return;
-    var ring = document.createElement("div");
-    ring.className = "cursor-ring";
-    ring.setAttribute("aria-hidden", "true");
-    document.body.appendChild(ring);
-    var cx = -100, cy = -100, tx = cx, ty = cy, hot = false, raf = null;
-    function loop() {
-      cx += (tx - cx) * 0.16;
-      cy += (ty - cy) * 0.16;
-      ring.style.transform = "translate3d(" + cx.toFixed(1) + "px," + cy.toFixed(1) + "px,0) scale(" + (hot ? 1.7 : 1) + ")";
-      if (Math.abs(tx - cx) > 0.4 || Math.abs(ty - cy) > 0.4) { raf = requestAnimationFrame(loop); }
-      else { raf = null; }
-    }
-    document.addEventListener("pointermove", function (e) {
-      tx = e.clientX; ty = e.clientY;
-      ring.classList.add("on");
-      if (!raf) raf = requestAnimationFrame(loop);
-    }, { passive: true });
-    document.addEventListener("pointerover", function (e) {
-      var t = e.target;
-      var hotNow = !!(t && t.closest && t.closest("a, button, [data-tilt], input"));
-      if (hotNow !== hot) {
-        hot = hotNow;
-        ring.classList.toggle("hot", hot);
-        if (!raf) raf = requestAnimationFrame(loop);
-      }
-    }, { passive: true });
-  })();
-
-  (function initReveal() {
-    if (reducedMotion || !("IntersectionObserver" in window)) return;
-    var vh = window.innerHeight || 800;
-    var armed = [];
-    document.querySelectorAll(".rise").forEach(function (el) {
-      if (el.getBoundingClientRect().top > vh * 0.92) { el.classList.add("rv"); armed.push(el); }
-    });
-    if (!armed.length) return;
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (en.isIntersecting) { en.target.classList.remove("rv"); io.unobserve(en.target); }
-      });
-    }, { threshold: 0.06, rootMargin: "0px 0px -4% 0px" });
-    armed.forEach(function (el) { io.observe(el); });
-    setTimeout(function () { armed.forEach(function (el) { el.classList.remove("rv"); }); }, 4000);
-  })();
-
-  /* ------------------------------------------- wave 9: staggered reveals,
-     scroll-drift ghost words, nav scrollspy, arsenal counters. */
-  (function initStagger() {
-    document.querySelectorAll(".stagger").forEach(function (group) {
-      Array.prototype.slice.call(group.children).forEach(function (el, i) {
-        if (el.classList.contains("rise")) el.style.setProperty("--sd", (i * 85) + "ms");
-      });
-    });
-  })();
-
-  (function initGhostDrift() {
-    if (reducedMotion) return;
-    var bands = Array.prototype.slice.call(document.querySelectorAll(".band"));
-    if (!bands.length) return;
-    var ticking = false;
-    function update() {
-      ticking = false;
-      var vh = window.innerHeight || 800;
-      bands.forEach(function (b) {
-        var r = b.getBoundingClientRect();
-        if (r.bottom < -120 || r.top > vh + 120) return;
-        var p = (vh - r.top) / (vh + r.height);
-        p = Math.max(0, Math.min(1, p));
-        b.style.setProperty("--sp", p.toFixed(3));
-      });
-    }
-    function queue() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-    window.addEventListener("scroll", queue, { passive: true });
-    window.addEventListener("resize", queue);
-    update();
-  })();
-
-  (function initScrollspy() {
-    var links = document.querySelectorAll(".nav-links a");
-    if (!links.length || !("IntersectionObserver" in window)) return;
-    var map = {};
-    links.forEach(function (a) { map[a.getAttribute("href")] = a; });
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (!en.isIntersecting) return;
-        links.forEach(function (a) { a.classList.remove("active"); });
-        var link = map["#" + en.target.id];
-        if (link) link.classList.add("active");
-      });
-    }, { rootMargin: "-42% 0px -52% 0px" });
-    ["how", "agents", "platform", "meters", "security", "foundation"].forEach(function (id) {
-      var s = document.getElementById(id);
-      if (s) io.observe(s);
-    });
-  })();
-
-  (function initCountUps() {
-    var els = document.querySelectorAll("[data-count]");
-    if (!els.length) return;
-    function run(el) {
-      var target = parseInt(el.getAttribute("data-count") || "0", 10);
-      if (isNaN(target)) return;
-      if (reducedMotion || !("IntersectionObserver" in window)) { el.textContent = fmt(target); return; }
-      var t0 = null;
-      function step(ts) {
-        if (!t0) t0 = ts;
-        var p = Math.min(1, (ts - t0) / 1150);
-        var e = 1 - Math.pow(1 - p, 3);
-        el.textContent = fmt(Math.round(target * e));
-        if (p < 1) requestAnimationFrame(step);
-      }
-      requestAnimationFrame(step);
-    }
-    if (!("IntersectionObserver" in window)) { els.forEach(run); return; }
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (en.isIntersecting) { run(en.target); io.unobserve(en.target); }
-      });
-    }, { threshold: 0.4 });
-    els.forEach(function (el) { io.observe(el); });
-  })();
-
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initStartPanel);
+  } else {
+    initStartPanel();
+  }
 })();

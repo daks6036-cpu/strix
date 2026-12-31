@@ -887,8 +887,47 @@ PIPELINE_ORDER = ["orchestrator", "recon", "static-analysis", "auth-security", "
                   "dependency-analysis", "frontend-security", "backend-security", "legal-compliance",
                   "ui-review", "verification", "report-generation"]
 
+# The seven Reviewfloor crew members a visitor can pick to lead a scan.
+# ``merge`` (Merge — Overall) is the full pipeline; every other focus runs
+# only its own stage(s) and skips the rest. Focus is stored on the chat.
+FOCUS_AGENTS = {
+    "shield": "Shield — Security",
+    "clause": "Clause — Legal",
+    "spark": "Spark — Idea Validation",
+    "loop": "Loop — Functional Testing",
+    "patch": "Patch — Build Quality",
+    "pixel": "Pixel — Look & AI Slop",
+    "merge": "Merge — Overall",
+}
+FOCUS_IDS = set(FOCUS_AGENTS)
 
-def _live_init(chat_id: str, run_id: str) -> None:
+# Patch and Spark have no 13-agent roster entry of their own (the roster
+# stays at 13 by design); these pseudo-agents carry their focused runs.
+PSEUDO_AGENTS = {
+    "patch": {
+        "id": "patch", "name": "Patch — Build Quality",
+        "role": "Build-quality review over the upload (CI, lockfiles, Docker pins, scripts).",
+        "input": "The chat record and its uploaded source.",
+        "output": "Build-quality findings from the focused Patch run.",
+        "tools": ["build_review"],
+        "runs_when": "Only when Patch is the picked agent for a focused run.",
+        "done_when": "The build review over the source tree has finished.",
+        "categories": [],
+    },
+    "spark": {
+        "id": "spark", "name": "Spark — Idea Validation",
+        "role": "Idea-validation review over the upload (README, pitch, audience, setup, license).",
+        "input": "The chat record and its uploaded source.",
+        "output": "Idea-validation findings from the focused Spark run.",
+        "tools": ["idea_review"],
+        "runs_when": "Only when Spark is the picked agent for a focused run.",
+        "done_when": "The idea review over the source tree has finished.",
+        "categories": [],
+    },
+}
+
+
+def _live_init(chat_id: str, run_id: str, focus: str | None = None) -> None:
     RUNNING[chat_id] = {
         "run_id": run_id,
         "started_at": _iso(),
@@ -897,6 +936,10 @@ def _live_init(chat_id: str, run_id: str) -> None:
                               "log_tail": "", "seconds": 0.0}
                    for a in AGENTS},
     }
+    if focus in PSEUDO_AGENTS:
+        RUNNING[chat_id]["agents"][focus] = {
+            "name": PSEUDO_AGENTS[focus]["name"], "status": "queued",
+            "findings": 0, "log_tail": "", "seconds": 0.0}
 
 
 def _prune_live() -> None:
@@ -939,7 +982,10 @@ def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
     run_id = uuid.uuid4().hex[:12]
     _prune_live()
     _prune_agent_runs(chat_id)
-    _live_init(chat_id, run_id)
+    _focus = str(chat.get("focus") or "") or None
+    if _focus not in FOCUS_IDS:
+        _focus = None
+    _live_init(chat_id, run_id, _focus)
     # The pipeline runs on its own thread; carry the request context (guest
     # routing) into it explicitly so it reads/writes the same ephemeral tree.
     import contexts
@@ -955,18 +1001,80 @@ def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
     return {"ok": True, "run_id": run_id}
 
 
+def _run_focused_review(chat_id: str, run_id: str, agent: dict, engine, root,
+                        category: str, source: str, label: str) -> dict:
+    """Run one checklist-style engine (Patch/Spark) as a focused stage."""
+    ctx = AgentContext(chat_id, agent, run_id)
+    ctx.start(f"chat={chat_id} focus={agent['id']}")
+    try:
+        if root is None:
+            ctx.inactive("no source tree is attached to this chat")
+            return {"available": False}
+        out = engine.review(root)
+        items: list[dict] = []
+        for chk in out.get("checks") or []:
+            if chk.get("status") != "issue":
+                continue
+            ev = str(chk.get("evidence") or "")
+            file_part, _, line_part = ev.partition(":")
+            snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
+            items.append({
+                "title": chk.get("title") or "Review issue",
+                "severity": chk.get("severity") or "medium",
+                "description": chk.get("detail") or "",
+                "remediation": chk.get("remediation") or "",
+                "cwe": "",
+                "category": category,
+                "_source": source,
+                "confidence": "high",
+                "evidence": f"`{snippet}`" if snippet else "",
+                "analysis": f"{label} check `{chk.get('id')}`.",
+                "code_locations": ([{"file": file_part,
+                                     "start_line": int(line_part) if line_part.isdigit() else 1,
+                                     "snippet": ""}] if file_part else []),
+            })
+        added, attributed = _merge_findings(chat_id, agent, items)
+        summ = out.get("summary") or {}
+        ctx.line(f"{label} examined {out.get('files_examined', 0)} file(s): "
+                 f"{summ.get('pass', 0)} pass, {summ.get('issue', 0)} issue(s), "
+                 f"{summ.get('needs-review', 0)} needs review, "
+                 f"{summ.get('not-applicable', 0)} not applicable. "
+                 f"{added} finding(s) recorded, {attributed} already present.")
+        stats = {"files_examined": out.get("files_examined", 0),
+                 "summary": summ, "new_findings": added, "attributed": attributed}
+        ctx.finish("done", stats, findings=added)
+        return stats
+    except Exception as exc:  # noqa: BLE001
+        ctx.line(f"{label} failed: {exc}")
+        ctx.finish("error", {"error": str(exc)})
+        return {"error": str(exc)}
+
+
 def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
     run_started = time.time()
     chat = _read_chat(chat_id)
     root = source_dir_for(chat) if chat else None
     source_note = str(root) if root else ""
     results: dict[str, dict] = {}
+    focus = str((chat or {}).get("focus") or "") or None
+    if focus not in FOCUS_IDS:
+        focus = None
+    _focus_label = FOCUS_AGENTS.get(focus, "") if focus else ""
+
+    def _skip(agent_id: str) -> None:
+        sctx = AgentContext(chat_id, AGENT_BY_ID[agent_id], run_id)
+        sctx.start(f"chat={chat_id} focus={focus}")
+        sctx.inactive(f"Skipped — focused run: only {_focus_label} runs.")
+        results[agent_id] = {"skipped_focus": focus}
+
     try:
         # ---- orchestrator opens the run
         orch = AgentContext(chat_id, AGENT_BY_ID["orchestrator"], run_id)
         orch.start(f"chat={chat_id} source={source_note or 'none'}")
         orch.line(f"Run {run_id} opened for chat {chat_id}.")
         orch.line("Execution order: " + " → ".join(PIPELINE_ORDER[1:]))
+        if focus and focus != "merge":
+            orch.line(f"Focused run: {_focus_label} only — every other stage is skipped.")
         if root is None:
             orch.line("No source tree is attached to this chat; detection agents will report inactive.")
         else:
@@ -993,6 +1101,9 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
         total_added = 0
         for agent_id in detection_ids:
             agent = AGENT_BY_ID[agent_id]
+            if focus in ("clause", "pixel", "loop", "patch", "spark"):
+                _skip(agent_id)
+                continue
             ctx = AgentContext(chat_id, agent, run_id)
             if root is None:
                 ctx.start("source=none")
@@ -1005,58 +1116,64 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 if agent_id == "static-analysis":
                     rule_items, rule_stats = _run_static_rules(ctx, root)
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
-                    import slop_review  # noqa: PLC0415
-                    slop_out = slop_review.review(root)
-                    slop_items = [{
-                        "title": s.get("title") or "AI-slop signal",
-                        "severity": s.get("severity") or "low",
-                        "description": s.get("detail") or "",
-                        "remediation": s.get("remediation") or "",
-                        "cwe": "",
-                        "category": "ai-slop",
-                        "_source": "ai-slop",
-                        "confidence": "high",
-                        "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
-                        "analysis": f"AI-slop signal `{s.get('type')}` (+{s.get('points')} points).",
-                        "code_locations": [{"file": s.get("file") or "",
-                                            "start_line": int(s.get("line") or 1),
-                                            "snippet": s.get("snippet") or ""}],
-                    } for s in (slop_out.get("signals") or [])]
-                    ctx.line(f"AI-slop review: score {slop_out.get('score')}/100 "
-                             f"({slop_out.get('points')} weighted signal point(s) over "
-                             f"{slop_out.get('lines')} lines in {slop_out.get('files_examined')} file(s)); "
-                             f"{len(slop_items)} signal finding(s) recorded.")
-                    import local_model  # noqa: PLC0415
-                    lm_out = local_model.review(root)
-                    lm_items = []
-                    for s in (lm_out.get("findings") or []):
-                        _dim = s.get("dimension") or "security"
-                        lm_items.append({
-                            "title": s.get("title") or "Local model signal",
+                    if focus == "shield":
+                        ctx.line("Focused Shield run: AI-slop and local-model signals belong to Pixel's review, so they are skipped here.")
+                        items = [it for it in rule_items + lens_items
+                                 if it.get("category") != "ai-slop"]
+                        stats = {**rule_stats, **lens_stats}
+                    else:
+                        import slop_review  # noqa: PLC0415
+                        slop_out = slop_review.review(root)
+                        slop_items = [{
+                            "title": s.get("title") or "AI-slop signal",
                             "severity": s.get("severity") or "low",
                             "description": s.get("detail") or "",
                             "remediation": s.get("remediation") or "",
                             "cwe": "",
-                            "category": "ai-slop" if _dim == "slop" else "local-model",
-                            "_source": "local-model",
-                            "confidence": "high" if _dim == "security" else "medium",
+                            "category": "ai-slop",
+                            "_source": "ai-slop",
+                            "confidence": "high",
                             "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
-                            "analysis": f"Local source model signal `{s.get('type')}` (offline, no API key).",
+                            "analysis": f"AI-slop signal `{s.get('type')}` (+{s.get('points')} points).",
                             "code_locations": [{"file": s.get("file") or "",
                                                 "start_line": int(s.get("line") or 1),
                                                 "snippet": s.get("snippet") or ""}],
-                        })
-                    if lm_items:
-                        ctx.line(f"Local source model (offline, no API key): {len(lm_items)} signal(s) "
-                                 f"over {lm_out.get('files_examined')} file(s) - "
-                                 f"{lm_out.get('by_feature')}. Signals recorded as findings.")
-                    items = rule_items + lens_items + slop_items + lm_items
-                    stats = {**rule_stats, **lens_stats,
-                             "slop_score": slop_out.get("score"),
-                             "slop_points": slop_out.get("points"),
-                             "slop_signals": len(slop_items),
-                             "local_model_findings": len(lm_items),
-                             "local_model_by_feature": lm_out.get("by_feature") or {}}
+                        } for s in (slop_out.get("signals") or [])]
+                        ctx.line(f"AI-slop review: score {slop_out.get('score')}/100 "
+                                 f"({slop_out.get('points')} weighted signal point(s) over "
+                                 f"{slop_out.get('lines')} lines in {slop_out.get('files_examined')} file(s)); "
+                                 f"{len(slop_items)} signal finding(s) recorded.")
+                        import local_model  # noqa: PLC0415
+                        lm_out = local_model.review(root)
+                        lm_items = []
+                        for s in (lm_out.get("findings") or []):
+                            _dim = s.get("dimension") or "security"
+                            lm_items.append({
+                                "title": s.get("title") or "Local model signal",
+                                "severity": s.get("severity") or "low",
+                                "description": s.get("detail") or "",
+                                "remediation": s.get("remediation") or "",
+                                "cwe": "",
+                                "category": "ai-slop" if _dim == "slop" else "local-model",
+                                "_source": "local-model",
+                                "confidence": "high" if _dim == "security" else "medium",
+                                "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
+                                "analysis": f"Local source model signal `{s.get('type')}` (offline, no API key).",
+                                "code_locations": [{"file": s.get("file") or "",
+                                                    "start_line": int(s.get("line") or 1),
+                                                    "snippet": s.get("snippet") or ""}],
+                            })
+                        if lm_items:
+                            ctx.line(f"Local source model (offline, no API key): {len(lm_items)} signal(s) "
+                                     f"over {lm_out.get('files_examined')} file(s) - "
+                                     f"{lm_out.get('by_feature')}. Signals recorded as findings.")
+                        items = rule_items + lens_items + slop_items + lm_items
+                        stats = {**rule_stats, **lens_stats,
+                                 "slop_score": slop_out.get("score"),
+                                 "slop_points": slop_out.get("points"),
+                                 "slop_signals": len(slop_items),
+                                 "local_model_findings": len(lm_items),
+                                 "local_model_by_feature": lm_out.get("by_feature") or {}}
                 elif agent_id == "dependency-analysis":
                     lens_items, lens_stats = _run_domain_agent(ctx, root, agent)
                     manifest_items = _manifest_findings(root)
@@ -1089,173 +1206,243 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 ctx.finish("error", {"error": str(exc)})
             results[agent_id] = ctx.output_summary
 
-        # ---- legal & compliance review
-        ctx = AgentContext(chat_id, AGENT_BY_ID["legal-compliance"], run_id)
-        ctx.start(f"chat={chat_id}")
-        try:
-            import legal_review  # noqa: PLC0415
-            legal_agent = AGENT_BY_ID["legal-compliance"]
-            if root is None:
-                ctx.inactive("no source tree is attached to this chat")
-                results["legal-compliance"] = {"available": False}
-            else:
-                legal_out = legal_review.review(root)
-                items: list[dict] = []
-                for chk in legal_out.get("checks") or []:
-                    if chk.get("status") != "issue":
-                        continue
-                    ev = str(chk.get("evidence") or "")
-                    file_part, _, line_part = ev.partition(":")
-                    snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
-                    items.append({
-                        "title": chk.get("title") or "Legal issue",
-                        "severity": chk.get("severity") or "medium",
-                        "description": chk.get("detail") or "",
-                        "remediation": chk.get("remediation") or "",
-                        "cwe": "",
-                        "category": "legal",
-                        "_source": "legal",
-                        "confidence": "high",
-                        "evidence": f"`{snippet}`" if snippet else "",
-                        "analysis": f"Legal & compliance check `{chk.get('id')}`.",
-                        "code_locations": ([{"file": file_part,
-                                             "start_line": int(line_part) if line_part.isdigit() else 1,
-                                             "snippet": ""}] if file_part else []),
-                    })
-                added, attributed = _merge_findings(chat_id, legal_agent, items)
-                total_added += added
-                summ = legal_out.get("summary") or {}
-                ctx.line(f"Legal review examined {legal_out.get('files_examined', 0)} file(s): "
-                         f"{summ.get('pass', 0)} pass, {summ.get('issue', 0)} issue(s), "
-                         f"{summ.get('needs-review', 0)} needs review, "
-                         f"{summ.get('not-applicable', 0)} not applicable. "
-                         f"{added} legal finding(s) recorded, {attributed} already present.")
-                lstats = {"files_examined": legal_out.get("files_examined", 0),
-                          "summary": summ, "new_findings": added, "attributed": attributed}
-                ctx.finish("done", lstats, findings=added)
-                results["legal-compliance"] = lstats
-        except Exception as exc:  # noqa: BLE001
-            ctx.line(f"Legal review failed: {exc}")
-            ctx.finish("error", {"error": str(exc)})
-
-        # ---- UI & accessibility review
-        ctx = AgentContext(chat_id, AGENT_BY_ID["ui-review"], run_id)
-        ctx.start(f"chat={chat_id}")
-        try:
-            import ui_review  # noqa: PLC0415
-            ui_agent = AGENT_BY_ID["ui-review"]
-            if root is None:
-                ctx.inactive("no source tree is attached to this chat")
-                results["ui-review"] = {"available": False}
-            else:
-                ui_out = ui_review.review(root)
-                if not ui_out.get("available"):
-                    ctx.inactive(ui_out.get("note") or "no frontend files in this upload")
-                    results["ui-review"] = {"available": False}
+        # ---- Pixel focused run: AI-slop review (feeds the AI-slop meter)
+        if focus == "pixel":
+            ctx = AgentContext(chat_id, AGENT_BY_ID["static-analysis"], run_id)
+            ctx.start(f"chat={chat_id} focus=pixel")
+            try:
+                import slop_review  # noqa: PLC0415
+                if root is None:
+                    ctx.inactive("no source tree is attached to this chat")
+                    results["static-analysis"] = {"available": False}
                 else:
+                    slop_out = slop_review.review(root)
+                    slop_items = [{
+                        "title": s.get("title") or "AI-slop signal",
+                        "severity": s.get("severity") or "low",
+                        "description": s.get("detail") or "",
+                        "remediation": s.get("remediation") or "",
+                        "cwe": "",
+                        "category": "ai-slop",
+                        "_source": "ai-slop",
+                        "confidence": "high",
+                        "evidence": f"`{s.get('snippet')}`" if s.get("snippet") else "",
+                        "analysis": f"AI-slop signal `{s.get('type')}` (+{s.get('points')} points).",
+                        "code_locations": [{"file": s.get("file") or "",
+                                            "start_line": int(s.get("line") or 1),
+                                            "snippet": s.get("snippet") or ""}],
+                    } for s in (slop_out.get("signals") or [])]
+                    added, attributed = _merge_findings(
+                        chat_id, AGENT_BY_ID["static-analysis"], slop_items)
+                    total_added += added
+                    ctx.line(f"AI-slop review (Pixel focused run): score {slop_out.get('score')}/100 "
+                             f"({slop_out.get('points')} weighted signal point(s) over "
+                             f"{slop_out.get('lines')} lines in {slop_out.get('files_examined')} file(s)); "
+                             f"{len(slop_items)} signal finding(s) recorded.")
+                    pstats = {"slop_score": slop_out.get("score"),
+                              "slop_points": slop_out.get("points"),
+                              "slop_signals": len(slop_items),
+                              "files_examined": slop_out.get("files_examined"),
+                              "new_findings": added, "attributed": attributed}
+                    ctx.finish("done", pstats, findings=added)
+                    results["static-analysis"] = pstats
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Pixel slop review failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
+
+        # ---- Patch / Spark focused runs: build-quality & idea reviews
+        if focus == "patch":
+            import build_review  # noqa: PLC0415
+            results["patch"] = _run_focused_review(
+                chat_id, run_id, PSEUDO_AGENTS["patch"], build_review, root,
+                "build-quality", "build-quality", "Patch build-quality")
+            total_added += (results.get("patch") or {}).get("new_findings") or 0
+        if focus == "spark":
+            import idea_review  # noqa: PLC0415
+            results["spark"] = _run_focused_review(
+                chat_id, run_id, PSEUDO_AGENTS["spark"], idea_review, root,
+                "idea-validation", "idea-validation", "Spark idea-validation")
+            total_added += (results.get("spark") or {}).get("new_findings") or 0
+
+        if focus not in (None, "merge", "clause"):
+            _skip("legal-compliance")
+        else:
+            # ---- legal & compliance review
+            ctx = AgentContext(chat_id, AGENT_BY_ID["legal-compliance"], run_id)
+            ctx.start(f"chat={chat_id}")
+            try:
+                import legal_review  # noqa: PLC0415
+                legal_agent = AGENT_BY_ID["legal-compliance"]
+                if root is None:
+                    ctx.inactive("no source tree is attached to this chat")
+                    results["legal-compliance"] = {"available": False}
+                else:
+                    legal_out = legal_review.review(root)
                     items: list[dict] = []
-                    for chk in ui_out.get("checks") or []:
+                    for chk in legal_out.get("checks") or []:
                         if chk.get("status") != "issue":
                             continue
                         ev = str(chk.get("evidence") or "")
                         file_part, _, line_part = ev.partition(":")
                         snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
                         items.append({
-                            "title": chk.get("title") or "UI issue",
-                            "severity": chk.get("severity") or "low",
+                            "title": chk.get("title") or "Legal issue",
+                            "severity": chk.get("severity") or "medium",
                             "description": chk.get("detail") or "",
                             "remediation": chk.get("remediation") or "",
                             "cwe": "",
-                            "category": "ui-review",
-                            "_source": "ui-review",
+                            "category": "legal",
+                            "_source": "legal",
                             "confidence": "high",
                             "evidence": f"`{snippet}`" if snippet else "",
-                            "analysis": f"UI & accessibility check `{chk.get('id')}`.",
+                            "analysis": f"Legal & compliance check `{chk.get('id')}`.",
                             "code_locations": ([{"file": file_part,
                                                  "start_line": int(line_part) if line_part.isdigit() else 1,
                                                  "snippet": ""}] if file_part else []),
                         })
-                    added, attributed = _merge_findings(chat_id, ui_agent, items)
+                    added, attributed = _merge_findings(chat_id, legal_agent, items)
                     total_added += added
-                    usumm = ui_out.get("summary") or {}
-                    ctx.line(f"UI review examined {ui_out.get('files_examined', 0)} file(s): "
-                             f"{usumm.get('pass', 0)} pass, {usumm.get('issue', 0)} issue(s), "
-                             f"{usumm.get('needs-review', 0)} needs review, "
-                             f"{usumm.get('not-applicable', 0)} not applicable. "
-                             f"{added} UI finding(s) recorded, {attributed} already present.")
-                    ustats = {"files_examined": ui_out.get("files_examined", 0),
-                              "summary": usumm, "new_findings": added, "attributed": attributed}
-                    ctx.finish("done", ustats, findings=added)
-                    results["ui-review"] = ustats
-        except Exception as exc:  # noqa: BLE001
-            ctx.line(f"UI review failed: {exc}")
-            ctx.finish("error", {"error": str(exc)})
+                    summ = legal_out.get("summary") or {}
+                    ctx.line(f"Legal review examined {legal_out.get('files_examined', 0)} file(s): "
+                             f"{summ.get('pass', 0)} pass, {summ.get('issue', 0)} issue(s), "
+                             f"{summ.get('needs-review', 0)} needs review, "
+                             f"{summ.get('not-applicable', 0)} not applicable. "
+                             f"{added} legal finding(s) recorded, {attributed} already present.")
+                    lstats = {"files_examined": legal_out.get("files_examined", 0),
+                              "summary": summ, "new_findings": added, "attributed": attributed}
+                    ctx.finish("done", lstats, findings=added)
+                    results["legal-compliance"] = lstats
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Legal review failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
 
-        # ---- deep review (beyond-rules, cross-line analysis)
-        ctx = AgentContext(chat_id, AGENT_BY_ID["deep-review"], run_id)
-        ctx.start(f"chat={chat_id}")
-        try:
-            import deep_review  # noqa: PLC0415
-            deep_agent = AGENT_BY_ID["deep-review"]
-            if root is None:
-                ctx.inactive("no source tree is attached to this chat")
-                results["deep-review"] = {"available": False}
-            else:
-                auth_mode = False
-                try:
-                    import store as _store
-                    auth_mode = bool(user_id and _store.target_creds_present(str(user_id)))
-                except Exception:  # noqa: BLE001
+        if focus not in (None, "merge", "pixel"):
+            _skip("ui-review")
+        else:
+            # ---- UI & accessibility review
+            ctx = AgentContext(chat_id, AGENT_BY_ID["ui-review"], run_id)
+            ctx.start(f"chat={chat_id}")
+            try:
+                import ui_review  # noqa: PLC0415
+                ui_agent = AGENT_BY_ID["ui-review"]
+                if root is None:
+                    ctx.inactive("no source tree is attached to this chat")
+                    results["ui-review"] = {"available": False}
+                else:
+                    ui_out = ui_review.review(root)
+                    if not ui_out.get("available"):
+                        ctx.inactive(ui_out.get("note") or "no frontend files in this upload")
+                        results["ui-review"] = {"available": False}
+                    else:
+                        items: list[dict] = []
+                        for chk in ui_out.get("checks") or []:
+                            if chk.get("status") != "issue":
+                                continue
+                            ev = str(chk.get("evidence") or "")
+                            file_part, _, line_part = ev.partition(":")
+                            snippet = (ev + " - " + str(chk.get("detail") or "")[:180]).strip(" -")
+                            items.append({
+                                "title": chk.get("title") or "UI issue",
+                                "severity": chk.get("severity") or "low",
+                                "description": chk.get("detail") or "",
+                                "remediation": chk.get("remediation") or "",
+                                "cwe": "",
+                                "category": "ui-review",
+                                "_source": "ui-review",
+                                "confidence": "high",
+                                "evidence": f"`{snippet}`" if snippet else "",
+                                "analysis": f"UI & accessibility check `{chk.get('id')}`.",
+                                "code_locations": ([{"file": file_part,
+                                                     "start_line": int(line_part) if line_part.isdigit() else 1,
+                                                     "snippet": ""}] if file_part else []),
+                            })
+                        added, attributed = _merge_findings(chat_id, ui_agent, items)
+                        total_added += added
+                        usumm = ui_out.get("summary") or {}
+                        ctx.line(f"UI review examined {ui_out.get('files_examined', 0)} file(s): "
+                                 f"{usumm.get('pass', 0)} pass, {usumm.get('issue', 0)} issue(s), "
+                                 f"{usumm.get('needs-review', 0)} needs review, "
+                                 f"{usumm.get('not-applicable', 0)} not applicable. "
+                                 f"{added} UI finding(s) recorded, {attributed} already present.")
+                        ustats = {"files_examined": ui_out.get("files_examined", 0),
+                                  "summary": usumm, "new_findings": added, "attributed": attributed}
+                        ctx.finish("done", ustats, findings=added)
+                        results["ui-review"] = ustats
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"UI review failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
+
+        if focus not in (None, "merge"):
+            _skip("deep-review")
+        else:
+            # ---- deep review (beyond-rules, cross-line analysis)
+            ctx = AgentContext(chat_id, AGENT_BY_ID["deep-review"], run_id)
+            ctx.start(f"chat={chat_id}")
+            try:
+                import deep_review  # noqa: PLC0415
+                deep_agent = AGENT_BY_ID["deep-review"]
+                if root is None:
+                    ctx.inactive("no source tree is attached to this chat")
+                    results["deep-review"] = {"available": False}
+                else:
                     auth_mode = False
-                if auth_mode:
-                    ctx.line("Authenticated-surface mode: this account has a target-app sign-in on file, so authenticated routes get object-level access (IDOR-depth) analysis in Deep Review.")
-                deep_out = deep_review.review(root)
-                items: list[dict] = []
-                for f in deep_out.get("findings") or []:
-                    items.append({
-                        "title": f.get("title") or "Deep review finding",
-                        "severity": f.get("severity") or "medium",
-                        "description": f.get("detail") or "",
-                        "remediation": f.get("remediation") or "",
-                        "cwe": f.get("cwe") or "",
-                        "category": "deep-review",
-                        "_source": "deep-review",
-                        "confidence": "medium",
-                        "evidence": f"`{f.get('snippet')}`" if f.get("snippet") else "",
-                        "analysis": f"Deep review check `{f.get('check')}` (cross-line analysis beyond the rule set).",
-                        "code_locations": [{"file": f.get("file") or "",
-                                            "start_line": int(f.get("line") or 1),
-                                            "snippet": f.get("snippet") or ""}],
-                    })
-                added, attributed = _merge_findings(chat_id, deep_agent, items)
-                total_added += added
-                ctx.line(f"Deep review examined {deep_out.get('files_examined', 0)} file(s) and "
-                         f"produced {len(items)} cross-line finding(s) "
-                         f"({added} new, {attributed} already present) "
-                         f"by check: {deep_out.get('by_check') or {}}.")
-                dstats = {"files_examined": deep_out.get("files_examined", 0),
-                          "authenticated_mode": auth_mode,
-                          "by_check": deep_out.get("by_check") or {},
-                          "new_findings": added, "attributed": attributed}
-                ctx.finish("done", dstats, findings=added)
-                results["deep-review"] = dstats
-        except Exception as exc:  # noqa: BLE001
-            ctx.line(f"Deep review failed: {exc}")
-            ctx.finish("error", {"error": str(exc)})
+                    try:
+                        import store as _store
+                        auth_mode = bool(user_id and _store.target_creds_present(str(user_id)))
+                    except Exception:  # noqa: BLE001
+                        auth_mode = False
+                    if auth_mode:
+                        ctx.line("Authenticated-surface mode: this account has a target-app sign-in on file, so authenticated routes get object-level access (IDOR-depth) analysis in Deep Review.")
+                    deep_out = deep_review.review(root)
+                    items: list[dict] = []
+                    for f in deep_out.get("findings") or []:
+                        items.append({
+                            "title": f.get("title") or "Deep review finding",
+                            "severity": f.get("severity") or "medium",
+                            "description": f.get("detail") or "",
+                            "remediation": f.get("remediation") or "",
+                            "cwe": f.get("cwe") or "",
+                            "category": "deep-review",
+                            "_source": "deep-review",
+                            "confidence": "medium",
+                            "evidence": f"`{f.get('snippet')}`" if f.get("snippet") else "",
+                            "analysis": f"Deep review check `{f.get('check')}` (cross-line analysis beyond the rule set).",
+                            "code_locations": [{"file": f.get("file") or "",
+                                                "start_line": int(f.get("line") or 1),
+                                                "snippet": f.get("snippet") or ""}],
+                        })
+                    added, attributed = _merge_findings(chat_id, deep_agent, items)
+                    total_added += added
+                    ctx.line(f"Deep review examined {deep_out.get('files_examined', 0)} file(s) and "
+                             f"produced {len(items)} cross-line finding(s) "
+                             f"({added} new, {attributed} already present) "
+                             f"by check: {deep_out.get('by_check') or {}}.")
+                    dstats = {"files_examined": deep_out.get("files_examined", 0),
+                              "authenticated_mode": auth_mode,
+                              "by_check": deep_out.get("by_check") or {},
+                              "new_findings": added, "attributed": attributed}
+                    ctx.finish("done", dstats, findings=added)
+                    results["deep-review"] = dstats
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Deep review failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
 
-        # ---- verification
-        ctx = AgentContext(chat_id, AGENT_BY_ID["verification"], run_id)
-        ctx.start(f"chat={chat_id}")
-        try:
-            vstats = _run_verification(ctx, root, chat_id)
-            if vstats["checked"] == 0:
-                ctx.inactive("this chat has no findings to verify")
-            else:
-                ctx.finish("done", vstats, findings=0)
-            results["verification"] = vstats
-        except Exception as exc:  # noqa: BLE001
-            ctx.line(f"Verification failed: {exc}")
-            ctx.finish("error", {"error": str(exc)})
+        if focus not in (None, "merge", "loop"):
+            _skip("verification")
+        else:
+            # ---- verification
+            ctx = AgentContext(chat_id, AGENT_BY_ID["verification"], run_id)
+            ctx.start(f"chat={chat_id}")
+            try:
+                vstats = _run_verification(ctx, root, chat_id)
+                if vstats["checked"] == 0:
+                    ctx.inactive("this chat has no findings to verify")
+                else:
+                    ctx.finish("done", vstats, findings=0)
+                results["verification"] = vstats
+            except Exception as exc:  # noqa: BLE001
+                ctx.line(f"Verification failed: {exc}")
+                ctx.finish("error", {"error": str(exc)})
 
         # ---- report generation
         ctx = AgentContext(chat_id, AGENT_BY_ID["report-generation"], run_id)
@@ -1284,6 +1471,15 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     "status": entry.get("status") or "idle",
                     "findings": entry.get("findings") or 0,
                     "seconds": entry.get("seconds") or 0.0,
+                })
+            if focus in PSEUDO_AGENTS:
+                _pa = PSEUDO_AGENTS[focus]
+                _entry = (live.get("agents") or {}).get(_pa["id"]) or {}
+                agent_states.append({
+                    "id": _pa["id"], "name": _pa["name"],
+                    "status": _entry.get("status") or "idle",
+                    "findings": _entry.get("findings") or 0,
+                    "seconds": _entry.get("seconds") or 0.0,
                 })
             chat_doc["agent_run"] = {
                 "run_id": run_id,
@@ -1329,6 +1525,16 @@ def live_status(chat_id: str) -> dict | None:
                               "findings": entry.get("findings") or 0,
                               "log_tail": entry.get("log_tail") or "",
                               "seconds": entry.get("seconds") or 0.0})
+    for _aid, _entry in ((live.get("agents") or {}).items()):
+        if _aid in {a["id"] for a in AGENTS}:
+            continue
+        _pa = PSEUDO_AGENTS.get(_aid) or {"id": _aid, "name": _aid}
+        out["agents"].append({
+            "id": _aid, "name": _pa["name"],
+            "status": _entry.get("status") or "idle",
+            "findings": _entry.get("findings") or 0,
+            "log_tail": _entry.get("log_tail") or "",
+            "seconds": _entry.get("seconds") or 0.0})
     return out
 
 

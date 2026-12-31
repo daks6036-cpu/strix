@@ -1380,3 +1380,70 @@ chrome, no screen, no deck.
   `top: 42%`), no document overflow at any width, zero console errors.
 - Full suite: **271 executed, 271 passed, 0 failed**, browser section
   included.
+
+---
+
+## Addendum 17 — Wave 11: studio landing, guest entry, seven-agent crew
+
+The user scrapped the wave-9/10 landing outright ("use this one
+[reviewfloor.html]"), asked for a guest mode into the app, drag-and-drop
+to start, and a selectable crew of exactly seven starter agents — tester,
+build quality, idea, legal, cybersecurity, overall, looks/AI-slop — with
+the landing matching the app's dark ultraviolet interface. Everything
+else (engines, counts, guest privacy, reports) stays the same.
+
+- **Landing replaced wholesale** with the uploaded Reviewfloor studio
+  design (3D isometric studio, crew tour, workflow, sample report,
+  playbook, FAQ), surgically rebranded to smartoai.code with honest
+  copy and the true 342-rule stat. `landing.css` remaps the design's
+  cream/green tokens onto the app's ultraviolet tokens and overrides
+  the hard-coded cream/green panels (crew workbench, workflow visual,
+  sample-report lab, playbook, FAQ) so the page reads as one product.
+  The extracted JS/CSS/fonts ship as self-hosted files
+  (`static/reviewfloor.js`, `static/reviewfloor.css`, `rf-*.woff2`) —
+  CSP `script-src 'self'` unchanged, zero console errors. The 3D
+  studio canvas keeps its baked colours by design.
+- **Guest entry + drop-to-start**: "Continue as guest" and the
+  start-a-review dialog both lead into the app with no account. The
+  dialog carries the seven-agent picker, a drop zone (zip, tarball,
+  folder or single files) and a Start button that creates the guest
+  chat, uploads, starts the scan and redirects to `/app`, where the
+  pending chat is consumed and opened. A tour-sync bug (the studio
+  tour overwriting the dialog pick within 800ms) is fixed: a manual
+  pick freezes sync until the dialog closes.
+- **Seven crew agents** (picking one runs *only* that agent; Merge is
+  the full crew underneath — the 13-agent pipeline and 905-agent swarm
+  are untouched): **Clause** legal (70 checks), **Shield**
+  cybersecurity (342 rules + 48 lenses, slop/local-model excluded —
+  including ai-slop-category rule hits, which belong to Pixel),
+  **Spark** idea (new `idea_review.py`, 8 checks), **Loop** testing,
+  **Patch** build quality (new `build_review.py`, 8 checks), **Pixel**
+  look & AI-slop (22 signals + UI review), **Merge** overall verdict.
+  The picker appears in the landing dialog, the app's new-scan view
+  and as crew cards on top of the Agents page roster. Focus is stored
+  on the chat; pipeline stages are gated per focus and focused scans
+  bypass the generic engine pass entirely (closing a leak where
+  unattributed generic findings entered focused runs). Meters report
+  only the picked lane; overall is null unless Merge ran.
+- The legacy `GET /api/chats/<id>/report.md` download now falls back
+  to the pipeline's `reports/<chat_id>/report.md`, so focused and
+  Merge guest runs download correctly (the UI's `/api/report/<id>/md`
+  route was unaffected).
+- Detection totals unchanged: 342 rules · 70 legal · 22 slop signals ·
+  48 lenses · 905/898 swarm · 13 core agents.
+
+### Evidence (executed this run)
+- Browser click-through: landing dialog pick sticks past the tour
+  poll, dropping `build10-bad.zip` lands in `/app` with a Patch-focused
+  run (7 build-quality findings, build meter 0, all other meters
+  null); app picker and Agents-page crew cards preselect correctly.
+- API probes: shield 19 security findings / 0 ai-slop; loop 5
+  test-performance only; pixel ai-slop + ui-review only; merge full
+  crew with overall meter set; invalid/`merge` focus normalizes to
+  full crew; `report.md` downloads for focused and Merge runs.
+- Screenshots: hero, crew tour, workflow, sample report, playbook,
+  FAQ, start dialog, app picker, agents crew — all on-theme, zero
+  console errors.
+- Full suite: **301 executed, 301 passed, 0 failed**, browser section
+  included (landing hooks rewritten for the studio page; guest-delete
+  and overflow checks hardened against scan-write/layout-settle races).
