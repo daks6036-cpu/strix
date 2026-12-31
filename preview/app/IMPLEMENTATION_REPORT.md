@@ -1447,3 +1447,49 @@ else (engines, counts, guest privacy, reports) stays the same.
 - Full suite: **301 executed, 301 passed, 0 failed**, browser section
   included (landing hooks rewritten for the studio page; guest-delete
   and overflow checks hardened against scan-write/layout-settle races).
+
+---
+
+## Addendum 18 — Wave 12: mascot faces in every picker, the Strix foundation, About
+
+The user asked for the mascots' faces on the agent options with plenty
+of animation, more landing content showing how many agents/subagents
+the Strix foundation is made of, an about-ourselves section, and free
+rein on extra ideas ("don't ask me").
+
+- **Mascot faces everywhere an agent can be picked.** The seven badge
+  portraits (plus work/greet/pose variants) were extracted from the
+  studio bundle's embedded WebPs into `static/mascots/` and now appear
+  in the landing start dialog, the app's new-scan picker and the
+  Agents-page crew cards (replacing the initials avatars). Each face
+  idles with a gentle bob (staggered per agent), pops on hover/focus
+  while crossfading to the agent's at-work pose, and pulses a ring
+  when selected. All motion collapses under `prefers-reduced-motion`.
+- **"What Strix is made of" foundation section**: a live stat band
+  (905 swarm specialists · 898 subagents · 342 security rules · 48
+  detection lenses · 70 legal checks · 13 core agents) fed from
+  `/api/stats`, count-up animated on scroll, above a five-layer stack
+  (your crew · core pipeline · detection lenses · rulebook · swarm)
+  with proportional animated bars. A mascot marquee (the whole crew
+  looping, names captioned) divides the section from the workflow.
+- **About Strix section**: an honest product story (local-first,
+  ephemeral guests, evidence-backed findings, demo data labeled as
+  fiction) with four principle cards — real checks only, evidence
+  always, private by default, honest meters — and the four pose
+  mascots floating beneath. Nav and footer gained Foundation + About
+  links; section numbering renumbered 01-08.
+- A phone-overflow bug in the new about-mascots row (fixed-width
+  poses at 390px) is fixed with wrap + smaller poses under 560px.
+
+### Evidence (executed this run)
+- Screenshots: start dialog with all seven faces, foundation stat
+  band + stack mid count-up, about section with floating mascots,
+  app new-scan picker faces, Agents crew cards with faces — zero
+  console errors; hover crossfade verified via computed styles
+  (mascot-pop applied, work-pose opacity reaches 1).
+- Phone (390px) landing overflow measured 0px after the fix.
+- Full suite: **311 executed, 311 passed, 0 failed**, browser section
+  included (wave-12 checks: faces in all three pickers, live
+  foundation counts, fnd-in bars, marquee of 14, about principles;
+  overflow checks now sample settled layout, and the handoff runs
+  before the heavy scroll journey to avoid software-render stalls).

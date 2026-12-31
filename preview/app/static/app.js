@@ -1045,7 +1045,7 @@ function renderAgents() {
   const crewGrid = $("#crew-grid");
   if (crewGrid) {
     crewGrid.innerHTML = CREW.map((c, i) => `<div class="card agent-card crew-card rise rise-${(i % 3) + 1}" role="button" tabindex="0" data-focus="${c.id}" aria-label="Start a scan with ${esc(c.name)}">`
-      + `<div class="ac-head"><span class="agent-avatar">${esc(c.name.slice(0, 2))}</span>`
+      + `<div class="ac-head"><span class="agent-avatar mascot-avatar" aria-hidden="true"><img class="mf-badge" src="/mascots/${c.id}.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/${c.id}-work.webp" alt="" width="104" height="104"></span>`
       + `<div style="min-width:0"><div class="ac-name">${esc(c.name)}</div><div class="ac-state">${esc(c.role)}</div></div></div>`
       + `<p class="ac-role">${esc(c.desc)}</p>`
       + `<div class="ac-foot"><span>${esc(c.meta)}</span><span style="color:var(--accent)">Start scan \u2192</span></div>`

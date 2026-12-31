@@ -237,19 +237,66 @@
 
     /* live rule count in the hero strip */
     var statRules = document.getElementById("rf-stat-rules");
-    if (statRules && window.fetch) {
+    var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var fndCounted = false;
+    function countUp(el) {
+      var target = parseInt(el.getAttribute("data-count") || "0", 10);
+      if (!target) return;
+      if (reducedMotion || !window.requestAnimationFrame) {
+        el.textContent = target.toLocaleString();
+        return;
+      }
+      var t0 = null;
+      function step(ts) {
+        if (!t0) t0 = ts;
+        var prog = Math.min(1, (ts - t0) / 1300);
+        var eased = 1 - Math.pow(1 - prog, 3);
+        el.textContent = Math.round(target * eased).toLocaleString();
+        if (prog < 1) window.requestAnimationFrame(step);
+      }
+      window.requestAnimationFrame(step);
+    }
+    var foundation = document.getElementById("foundation");
+    if (foundation && "IntersectionObserver" in window) {
+      var fndObs = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) return;
+          foundation.classList.add("fnd-in");
+          if (!fndCounted) {
+            fndCounted = true;
+            foundation.querySelectorAll(".fnd-num").forEach(countUp);
+          }
+          fndObs.disconnect();
+        });
+      }, { threshold: 0.12 });
+      fndObs.observe(foundation);
+    } else if (foundation) {
+      foundation.classList.add("fnd-in");
+      fndCounted = true;
+      foundation.querySelectorAll(".fnd-num").forEach(countUp);
+    }
+    if (window.fetch) {
       fetch("/api/stats", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (!d) return;
           var rules = d.rules != null ? d.rules : d.rule_count;
-          if (rules != null) {
-            statRules.textContent = rules;
+          if (statRules && rules != null) {
+            statRules.setAttribute("data-count", rules);
+            countUp(statRules);
             var strip = statRules.closest(".hero-index");
             if (strip) strip.setAttribute("aria-label", "Seven agents, " + rules + " security rules, one launch verdict");
           }
+          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules };
+          document.querySelectorAll("[data-fnd]").forEach(function (el) {
+            var v = FND[el.getAttribute("data-fnd")];
+            if (v != null) {
+              el.setAttribute("data-count", v);
+              if (fndCounted) el.textContent = Number(v).toLocaleString();
+            }
+          });
         })
-        .catch(function () { /* static 342 stands */ });
+        .catch(function () { /* static counts stand */ });
     }
 
     function apiJson(method, url, body) {

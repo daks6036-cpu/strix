@@ -1130,3 +1130,36 @@ input:focus, select:focus, textarea:focus {
 .crew-block { margin-bottom: 18px; }
 .crew-card { cursor: pointer; transition: border-color .18s, transform .18s; }
 .crew-card:hover, .crew-card:focus-visible { border-color: var(--accent); transform: translateY(-2px); outline: none; }
+
+/* wave-12: mascot faces in the crew picker + crew cards */
+@keyframes mascot-bob {
+  0%, 100% { transform: translateY(0) rotate(-1deg); }
+  50% { transform: translateY(-3px) rotate(1.5deg); }
+}
+@keyframes mascot-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18) translateY(-4px) rotate(-3deg); }
+  100% { transform: scale(1.07) translateY(-2px) rotate(0deg); }
+}
+.mascot-face {
+  position: relative; display: block; width: 42px; height: 42px; flex: none;
+  margin-bottom: 6px; border-radius: 11px; overflow: hidden;
+  border: 1px solid var(--line-strong); background: var(--card-2);
+  animation: mascot-bob 2.6s ease-in-out infinite; animation-delay: var(--d, 0s);
+}
+.mascot-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mascot-face .mf-work { opacity: 0; transition: opacity .25s ease; object-position: center top; }
+.focus-pick:hover .mascot-face, .focus-pick:focus-visible .mascot-face,
+.crew-card:hover .mascot-face { animation: mascot-pop .45s ease forwards; }
+.focus-pick:hover .mf-work, .focus-pick:focus-visible .mf-work,
+.crew-card:hover .mf-work { opacity: 1; }
+.focus-pick.on .mascot-face, .focus-pick[aria-checked="true"] .mascot-face {
+  border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent);
+}
+.agent-avatar.mascot-avatar { position: relative; overflow: hidden; padding: 0; }
+.mascot-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.agent-avatar .mf-work { opacity: 0; transition: opacity .25s ease; object-position: center top; }
+.crew-card:hover .agent-avatar .mf-work { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .mascot-face { animation: none !important; }
+}

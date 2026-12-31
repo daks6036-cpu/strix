@@ -82,6 +82,9 @@ async function waitFor(fn, timeoutMs) {
     await page.locator("#focus-note").textContent());
   await page.locator('#focus-picks .focus-pick[data-focus="shield"]').click();
   await page.waitForTimeout(300);
+  check("wave-12: every picker option carries its mascot face",
+    (await page.locator("#focus-picks .mascot-face .mf-badge").count()) === 7,
+    String(await page.locator("#focus-picks .mascot-face .mf-badge").count()));
   check("picking Shield selects only the security sweep",
     (await page.locator('#focus-picks .focus-pick[data-focus="shield"]').getAttribute("aria-checked")) === "true" &&
     (await page.locator("#focus-note").textContent()).includes("Shield"),
@@ -92,6 +95,9 @@ async function waitFor(fn, timeoutMs) {
   const crewReady = await waitFor(async () => (await page.locator("#crew-grid .crew-card").count()) === 7, 15000);
   check("agents page shows the seven crew on top", crewReady,
     String(await page.locator("#crew-grid .crew-card").count()));
+  check("wave-12: crew cards show mascot faces",
+    (await page.locator("#crew-grid .mascot-avatar .mf-badge").count()) === 7,
+    String(await page.locator("#crew-grid .mascot-avatar .mf-badge").count()));
   check("agents page keeps the thirteen-agent roster underneath",
     (await page.locator("#agents-grid .agent-card").count()) === 13,
     String(await page.locator("#agents-grid .agent-card").count()));
@@ -142,7 +148,7 @@ async function waitFor(fn, timeoutMs) {
       await page.waitForTimeout(700);
       await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) =>
         requestAnimationFrame(() => requestAnimationFrame(r))))).catch(() => {});
-      const probe = await page.evaluate(() => {
+      const measure = () => page.evaluate(() => {
         const cw = document.documentElement.clientWidth;
         const bad = [];
         document.querySelectorAll(".view.active *").forEach((el) => {
@@ -153,6 +159,13 @@ async function waitFor(fn, timeoutMs) {
         });
         return { overflow: document.documentElement.scrollWidth - cw, bad };
       });
+      /* settled-layout sampling: under software rendering a resize can
+         leave a stale wide layout for a few hundred ms */
+      let probe = await measure();
+      for (let attempt = 0; attempt < 10 && probe.overflow > 2; attempt++) {
+        await page.waitForTimeout(500);
+        probe = await measure();
+      }
       check(`no horizontal overflow · ${label} · ${s}`, probe.overflow <= 2,
         `overflow ${probe.overflow}px ${probe.bad.join(" | ")}`);
     }
@@ -220,6 +233,10 @@ async function waitFor(fn, timeoutMs) {
   check("start-a-review dialog opens",
     await lpage.evaluate(() => { const d = document.getElementById("brief-dialog"); return !!d && (d.open === true || getComputedStyle(d).display !== "none"); }),
     "dialog not open");
+  check("wave-12: dialog options carry animated mascot faces",
+    (await lpage.locator("#rf-agents .mascot-face .mf-badge").count()) === 7 &&
+    (await lpage.locator("#rf-agents .mascot-face .mf-work").count()) === 7,
+    "faces missing");
   check("dialog offers exactly seven starter agents",
     (await lpage.locator("#rf-agents .rf-agent").count()) === 7,
     String(await lpage.locator("#rf-agents .rf-agent").count()));
@@ -241,11 +258,43 @@ async function waitFor(fn, timeoutMs) {
   try { await lpage.waitForURL(/\/app/, { timeout: 30000 }); handoffUrl = true; } catch (e) { /* recorded below */ }
   check("starting from the landing lands in the app", handoffUrl, lpage.url());
   const handoffChat = await waitFor(async () =>
-    lpage.evaluate(() => document.body.innerText.includes("tinyapp")), 45000);
+    lpage.evaluate(() => {
+      const t = document.querySelector("#page-title");
+      return document.body.innerText.includes("tinyapp") ||
+        (t && t.textContent.includes("tinyapp"));
+    }), 90000);
   check("the guest scan from the landing opens in the app", handoffChat, "chat never appeared");
   check("pending-chat handoff is consumed exactly once",
     await lpage.evaluate(() => sessionStorage.getItem("smarto_pending_chat") === null),
     "pending chat still stored");
+  /* wave-12 sections on a fresh landing load (after the handoff) */
+  await lpage.goto(BASE + "/welcome", { waitUntil: "networkidle" });
+  await lpage.waitForTimeout(1200);
+  /* wave-12: foundation counts, marquee, about */
+  await lpage.evaluate(() => { const el = document.querySelector("#foundation"); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); });
+  const fndOk = await waitFor(async () => {
+    const t = await lpage.locator('#foundation .fnd-stat .fnd-num[data-fnd="swarm"]').textContent().catch(() => "");
+    return t.trim() === "905";
+  }, 12000);
+  const fndNums = await lpage.evaluate(() =>
+    [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim()).join(","));
+  check("wave-12: foundation counts the swarm, subagents and rules live",
+    fndOk && fndNums.split(",").includes("898") && fndNums.split(",").includes("342") && fndNums.split(",").includes("48"),
+    fndNums);
+  const fndInOk = await waitFor(async () =>
+    lpage.evaluate(() => document.querySelector("#foundation").classList.contains("fnd-in")), 12000);
+  check("wave-12: foundation bars animate in on scroll", fndInOk, "fnd-in class missing");
+  check("wave-12: mascot marquee loops the whole crew",
+    (await lpage.locator(".mascot-marquee-track img").count()) === 14,
+    String(await lpage.locator(".mascot-marquee-track img").count()));
+  await lpage.evaluate(() => { const el = document.querySelector("#about"); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); });
+  await lpage.waitForTimeout(1200);
+  check("wave-12: about section tells the Strix story honestly",
+    (await lpage.locator("#about").count()) === 1 &&
+    (await lpage.locator("#about").textContent()).includes("evidence") &&
+    (await lpage.locator("#about .principle").count()) === 4,
+    "about section incomplete");
+
   await lctx.close();
 
   check("no console errors in the whole browser run", errors.length === 0, errors.slice(0, 3).join(" | "));

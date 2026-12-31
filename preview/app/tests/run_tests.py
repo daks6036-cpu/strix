@@ -365,7 +365,8 @@ def run_all() -> None:
     # ---- pages and health -------------------------------------------------
     section("pages & health")
     for path in ["/welcome", "/app", "/privacy", "/terms", "/guide", "/styles.css",
-                 "/app.js", "/themes.css", "/theme-boot.js", "/landing.css", "/landing.js"]:
+                 "/app.js", "/themes.css", "/theme-boot.js", "/landing.css", "/landing.js",
+                 "/mascots/clause.webp", "/mascots/shield-work.webp", "/mascots/merge-greet.webp"]:
         status, body = anon.get(path)
         check(f"GET {path} → 200", status == 200 and len(str(body)) > 100, f"status {status}")
     status, health = anon.get("/healthz")
