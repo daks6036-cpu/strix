@@ -272,15 +272,15 @@ async function waitFor(fn, timeoutMs) {
   await lpage.waitForTimeout(1200);
   /* wave-12: foundation counts, marquee, about */
   await lpage.evaluate(() => { const el = document.querySelector("#foundation"); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); });
+  let fndNums = "";
   const fndOk = await waitFor(async () => {
-    const t = await lpage.locator('#foundation .fnd-stat .fnd-num[data-fnd="swarm"]').textContent().catch(() => "");
-    const n = parseInt(t.replace(/,/g, ""), 10);
-    return Number.isFinite(n) && n >= 941;
-  }, 12000);
-  const fndNums = await lpage.evaluate(() =>
-    [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim().replace(/,/g, "")).join("|"));
+    fndNums = await lpage.evaluate(() =>
+      [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim().replace(/,/g, "")).join("|"));
+    const parts = fndNums.split("|");
+    return parts.includes("1114") && parts.includes("392") && parts.includes("48") && parts.includes("120");
+  }, 30000);
   check("wave-12: foundation counts the swarm, subagents and rules live",
-    fndOk && fndNums.split("|").includes("1114") && fndNums.split("|").includes("392") && fndNums.split("|").includes("48") && fndNums.split("|").includes("120"),
+    fndOk,
     fndNums);
   const fndInOk = await waitFor(async () =>
     lpage.evaluate(() => document.querySelector("#foundation").classList.contains("fnd-in")), 12000);

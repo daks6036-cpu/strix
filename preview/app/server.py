@@ -2012,6 +2012,9 @@ def _dashboard(user_id: str | None) -> dict:
         "security_total": 0, "legal_open": 0,
         "meters": {"security": None, "legal": None, "ai_slop": None, "test": None, "overall": None},
         "fix_rate": None, "task_done": 0, "agents": 0, "cloud": cloud.status(),
+        "by_category": {}, "hot": [],
+        "run_stats": {"last_seconds": None, "avg_seconds": None, "runs": 0},
+        "scans_7d": 0, "scans_today": 0, "files_total": 0, "running": 0,
         "mcp": _mcp_ready(user_id),
     }
     if not ids:
@@ -2065,10 +2068,27 @@ def _dashboard(user_id: str | None) -> dict:
                 verified += 1
 
     # 1) findings recorded in the chats themselves (rule/lens/agent scans)
+    by_category: dict[str, int] = {}
+    hot: list[dict] = []
+    run_seconds_list: list[float] = []
+    scans_7d = scans_today = 0
+    _now_ts = time.time()
+    _titles = {c["id"]: str(c.get("title") or "New scan") for c in chats if c.get("id")}
     for cid in ids:
         chat = load_chat(cid)
         if not chat:
             continue
+        _ar = chat.get("agent_run") or {}
+        if _ar.get("status") == "completed" and isinstance(_ar.get("seconds"), (int, float)):
+            run_seconds_list.append(float(_ar["seconds"]))
+        try:
+            _created_f = float(chat.get("created_at") or 0)
+        except (TypeError, ValueError):
+            _created_f = 0
+        if _created_f and _now_ts - _created_f < 7 * 86400:
+            scans_7d += 1
+        if _created_f and _now_ts - _created_f < 86400:
+            scans_today += 1
         for item in chat.get("findings") or []:
             sev = str(item.get("severity") or "info").lower()
             fp = bool(item.get("false_positive"))
@@ -2086,6 +2106,12 @@ def _dashboard(user_id: str | None) -> dict:
                  str(item.get("agent_name") or ""),
                  str(item.get("verification") or ""), path,
                  open_=(status == "open"))
+            _cat = str(item.get("category") or item.get("source") or "scan")
+            by_category[_cat] = by_category.get(_cat, 0) + 1
+            if status == "open" and sev in ("critical", "high"):
+                hot.append({"title": str(item.get("title") or "Finding")[:120], "severity": sev,
+                            "chat_id": cid, "chat_title": _titles.get(cid, "New scan")[:60],
+                            "file": path})
             _ep_path, _, _ep_line = endpoint.partition(":")
             if _ep_path:
                 seen.add((cid, _ep_path, _ep_line))
@@ -2146,6 +2172,14 @@ def _dashboard(user_id: str | None) -> dict:
         "chats": len(ids),
         "fix_rate": None if total == 0 else round(100.0 * fixed / total, 1),
         "task_done": task_done, "agents": agent_count,
+        "by_category": by_category,
+        "hot": sorted(hot, key=lambda h: (0 if h["severity"] == "critical" else 1))[:5],
+        "run_stats": {"last_seconds": run_seconds_list[0] if run_seconds_list else None,
+                      "avg_seconds": round(sum(run_seconds_list) / len(run_seconds_list), 1) if run_seconds_list else None,
+                      "runs": len(run_seconds_list)},
+        "scans_7d": scans_7d, "scans_today": scans_today,
+        "files_total": sum(int(c.get("files") or 0) for c in chats),
+        "running": sum(1 for c in chats if c.get("status") == "running"),
         "cloud": cloud.status(), "mcp": _mcp_ready(user_id),
     }
 

@@ -1164,3 +1164,46 @@ input:focus, select:focus, textarea:focus {
 @media (prefers-reduced-motion: reduce) {
   .mascot-face { animation: none !important; }
 }
+
+/* Wave 15: dashboard command centre — status pills, donut, crew tiles,
+   engine room, cadence bars and the getting-started checklist. */
+.dash-status-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; min-height: 26px; }
+.dash-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; padding: 4px 12px; }
+.dash-pill b { color: var(--ink); }
+.dash-pill.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: dash-pulse 1.4s ease-in-out infinite; }
+@keyframes dash-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+.dash-sev-flex { display: flex; gap: 22px; align-items: center; }
+.dash-sev-flex .sev-bars { flex: 1; min-width: 0; }
+.dash-donut { width: 128px; height: 128px; border-radius: 50%; flex: none; display: grid; place-items: center; box-shadow: var(--shadow-2); margin: 4px auto; }
+.dash-donut-in { width: 84px; height: 84px; border-radius: 50%; background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.dash-donut-in b { font-size: 22px; line-height: 1.05; }
+.dash-donut-in small { font-size: 9.5px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
+@media (max-width: 640px) { .dash-sev-flex { flex-direction: column; } }
+
+.dash-crew-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.crew-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--card-2); color: var(--ink); cursor: pointer; font: inherit; transition: transform .16s ease, border-color .16s ease; }
+.crew-tile:hover { transform: translateY(-2px); border-color: var(--accent); }
+.crew-tile .mascot-face { width: 44px; height: 44px; margin-bottom: 8px; }
+.crew-tile b { font-size: 14px; }
+.crew-tile small { font-size: 11px; color: var(--muted); line-height: 1.35; }
+@media (max-width: 760px) { .dash-crew-grid { grid-template-columns: repeat(2, 1fr); } }
+
+.engine-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.engine-tile { border: 1px solid var(--line); background: var(--card-2); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.engine-tile b { font-size: 20px; line-height: 1.1; color: var(--accent); }
+.engine-tile span { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+@media (max-width: 560px) { .engine-grid { grid-template-columns: repeat(2, 1fr); } }
+
+.cad-bars { display: flex; align-items: flex-end; gap: 6px; height: 112px; padding-top: 6px; }
+.cad-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 5px; min-width: 0; }
+.cad-bar { width: 100%; max-width: 26px; border-radius: 6px 6px 3px 3px; background: var(--accent); opacity: .85; transition: height .5s ease; }
+.cad-col span { font-size: 10px; color: var(--muted); }
+.cad-note { margin-top: 10px; }
+
+.dash-checklist { display: flex; flex-direction: column; gap: 4px; }
+.check-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; }
+.check-row .grow { flex: 1; font-size: 13.5px; }
+.check-row.done .grow { opacity: .6; text-decoration: line-through; }
+.check-mark { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); color: var(--muted); font-size: 12px; }
+.check-row.done .check-mark { background: var(--ok); border-color: var(--ok); color: #06110a; font-weight: 800; }

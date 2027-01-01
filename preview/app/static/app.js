@@ -376,11 +376,13 @@ async function loadDashboard() {
   const name = (S.me && S.me.name) || "there";
   $("#dash-greeting").innerHTML = `Welcome, <span class="accent-text">${esc(name)}</span>.`;
   try {
-    const [dash, activity] = await Promise.all([
+    const [dash, activity, stats] = await Promise.all([
       api("/api/dashboard").catch(() => null),
       api("/api/activity?limit=12").catch(() => ({ activity: [] })),
+      api("/api/stats").catch(() => null),
     ]);
     S.dashboard = dash || {};
+    S.stats = stats || {};
     S.activity = activity.activity || activity.items || [];
   } catch (err) { S.dashboard = {}; S.activity = []; }
   renderDashboard();
@@ -394,13 +396,24 @@ function renderDashboard() {
   const total = d.total || 0;
 
   animateNumber($("#stat-projects"), chats.length);
-  $("#stat-projects-foot").textContent = chats.length ? "private scan workspaces" : "start your first assessment";
+  $("#stat-projects-foot").textContent = chats.length
+    ? `${d.files_total ? d.files_total.toLocaleString() + " files indexed · " : ""}${d.scans_7d || 0} started this week`
+    : "start your first assessment";
   animateNumber($("#stat-open"), openTotal);
-  $("#stat-open-foot").textContent = total ? `${total} recorded in total` : "nothing recorded yet";
+  $("#stat-open-foot").textContent = total
+    ? `${total} recorded · ${(bySev.critical || 0) + (bySev.high || 0)} critical/high`
+    : "nothing recorded yet";
   const confirmed = (d.by_verification || {}).confirmed || 0;
   animateNumber($("#stat-confirmed"), confirmed);
-  $("#stat-confirmed-foot").textContent = total ? "evidence re-checked in source" : "run a scan to see results";
-  animateNumber($("#stat-agents"), S.counts.agents || 11);
+  $("#stat-confirmed-foot").textContent = total
+    ? `${Math.round(100 * confirmed / total)}% of findings re-checked`
+    : "run a scan to see results";
+  animateNumber($("#stat-agents"), S.counts.agents || 13);
+  const agentsFoot = $("#stat-agents-foot");
+  if (agentsFoot) {
+    const swarmN = (S.stats || {}).swarm_agents;
+    agentsFoot.textContent = swarmN ? `${S.counts.agents || 13} core · ${Number(swarmN).toLocaleString()} swarm specialists` : "real agents, real work";
+  }
 
   const scoreWrap = $("#dash-score-wrap");
   if (d.score !== null && d.score !== undefined && total > 0) {
@@ -474,6 +487,27 @@ function renderDashboard() {
     $$("#dash-severity .sev-fill").forEach((el) => { el.style.width = el.dataset.w + "%"; });
   });
 
+  /* severity donut (theme bar colours, computed from the same counts) */
+  const donut = $("#dash-donut");
+  if (donut) {
+    const cs = getComputedStyle(document.documentElement);
+    const cols = ["--bar-1", "--bar-2", "--bar-3", "--bar-4", "--bar-5"]
+      .map((v) => (cs.getPropertyValue(v) || "").trim() || "#888888");
+    let acc = 0;
+    const segs = SEV_ORDER.map((s, i) => {
+      const n = bySev[s] || 0;
+      const from = total ? Math.round((acc / total) * 360) : 0;
+      acc += n;
+      const to = total ? Math.round((acc / total) * 360) : 0;
+      return n ? `${cols[i]} ${from}deg ${to}deg` : null;
+    }).filter(Boolean);
+    donut.style.background = segs.length
+      ? `conic-gradient(${segs.join(", ")})`
+      : `conic-gradient(${cols[4]} 0deg 360deg)`;
+    const dt = $("#dash-donut-total");
+    if (dt) dt.textContent = total;
+  }
+
   /* verification bars */
   const verBox = $("#dash-verification");
   const bv = d.by_verification || {};
@@ -523,7 +557,9 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${S.counts.rules || 334} rules`],
+    ["Rule engine", true, `${(S.stats || {}).rules ?? S.counts.rules ?? 392} rules`],
+    ["Sandbox red team", true, `${(S.stats || {}).redteam_probes ?? 22} live probes`],
+    ["Chaos tester", true, "strange-input shelling"],
     ["Lens engine", true, `${S.counts.lenses || 48} categories`],
     [`${S.counts.agents || 13}-agent pipeline`, true, "real execution"],
     ["Deep Review", true, "taint + auth-surface"],
@@ -547,6 +583,145 @@ function renderDashboard() {
     <div class="kv"><span class="k">Projects stored</span><span class="v">${chats.length} (private to this account)</span></div>
     <div class="kv"><span class="k">Two-factor auth</span><span class="v">${(S.twoFactor || {}).enabled ? "on" : "off"}</span></div>
     <div class="kv"><span class="k"></span><span class="v"><button class="btn btn-ghost btn-sm" data-goto="apiconfig">Configure API</button> <button class="btn btn-ghost btn-sm" data-goto="settings">Account settings</button></span></div>`;
+
+  /* needs attention: open critical/high findings, one click to the chat */
+  const hotBox = $("#dash-hot");
+  if (hotBox) {
+    const hot = d.hot || [];
+    hotBox.innerHTML = hot.length ? hot.map((h) =>
+      `<div class="list-row"><span class="sev-badge ${esc(h.severity)}">${esc(h.severity)}</span>`
+      + `<span class="grow"><b>${esc(h.title)}</b><small>${esc(h.chat_title)}${h.file ? " · " + esc(h.file) : ""}</small></span>`
+      + `<span class="row-actions"><button class="btn btn-ghost btn-sm" data-open-chat="${esc(h.chat_id)}">Open</button></span></div>`).join("")
+      : `<p class="card-sub">${total ? "Nothing critical or high is open right now — the verified findings and Shield's sandbox journal tell the true story. Keep it that way." : "Run a scan and anything critical or high that's still open will queue up here for one-click access."}</p>`;
+  }
+
+  /* findings by category */
+  const catBox = $("#dash-categories");
+  if (catBox) {
+    const cats = Object.entries(d.by_category || {}).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const maxC = Math.max(1, ...cats.map((c) => c[1]));
+    catBox.innerHTML = cats.length ? cats.map(([name, n]) =>
+      `<div class="sev-row"><span class="lbl">${esc(name)}</span><div class="sev-track"><div class="sev-fill" style="background:var(--accent)" data-w="${Math.round(100 * n / maxC)}"></div></div><span class="num">${n}</span></div>`).join("")
+      : `<p class="card-sub">Categories appear here once scans record findings — security, legal, build-quality, red-team proofs, chaos breaks and more.</p>`;
+    requestAnimationFrame(() => {
+      $$("#dash-categories .sev-fill").forEach((el) => { el.style.width = el.dataset.w + "%"; });
+    });
+  }
+
+  /* crew on duty: pick a specialist, land on the new-scan picker with them chosen */
+  const CREW = [
+    ["clause", "Clause", "Legal — winnable issues"],
+    ["shield", "Shield", "Security — live hack"],
+    ["spark", "Spark", "Idea — demand simulation"],
+    ["loop", "Loop", "Testing — chaos shelling"],
+    ["patch", "Patch", "Build — engineer review"],
+    ["pixel", "Pixel", "Look & AI slop — artist"],
+    ["merge", "Merge", "Overall — full crew"],
+  ];
+  const crewBox = $("#dash-crew");
+  if (crewBox) {
+    crewBox.innerHTML = CREW.map(([id, name, role], i) =>
+      `<button type="button" class="crew-tile" data-dash-focus="${id}">`
+      + `<span class="mascot-face" style="--d:${(i * 0.3).toFixed(1)}s" aria-hidden="true"><img class="mf-badge" src="/mascots/${id}.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/${id}-work.webp" alt="" width="104" height="104"></span>`
+      + `<b>${esc(name)}</b><small>${esc(role)}</small></button>`).join("");
+  }
+
+  /* engine room: the live catalogue behind every scan */
+  const engBox = $("#dash-engines");
+  if (engBox) {
+    const st = S.stats || {};
+    const tiles = [
+      ["Security rules", st.rules ?? S.counts.rules],
+      ["Detection lenses", st.lenses ?? S.counts.lenses],
+      ["Legal checks", st.legal_checks],
+      ["AI-slop signals", st.slop_checks],
+      ["Test signals", st.test_checks],
+      ["Build checks", st.build_checks],
+      ["Idea checks", st.idea_checks],
+      ["Red-team probes", st.redteam_probes],
+      ["Sandbox proofs", st.poc_rules],
+      ["Core agents", st.agents ?? S.counts.agents],
+      ["Swarm specialists", st.swarm_agents],
+      ["Subagents", st.swarm_subagents],
+    ];
+    engBox.innerHTML = tiles.map(([label, v]) =>
+      `<div class="engine-tile"><b>${v === null || v === undefined ? "–" : Number(v).toLocaleString()}</b><span>${esc(label)}</span></div>`).join("");
+  }
+
+  /* assessment cadence: chats touched per day, last 14 days */
+  const cadBox = $("#dash-cadence");
+  if (cadBox) {
+    const days = [];
+    const now = new Date();
+    for (let i = 13; i >= 0; i--) {
+      const dte = new Date(now);
+      dte.setHours(0, 0, 0, 0);
+      dte.setDate(now.getDate() - i);
+      days.push({ day: dte.getTime(), label: dte.toLocaleDateString(undefined, { weekday: "narrow" }), n: 0 });
+    }
+    chats.forEach((c) => {
+      const t = (c.updated_at || 0) * 1000;
+      if (!t) return;
+      const slot = days.find((day) => t >= day.day && t < day.day + 86400000);
+      if (slot) slot.n += 1;
+    });
+    const maxN = Math.max(1, ...days.map((day) => day.n));
+    cadBox.innerHTML = `<div class="cad-bars">` + days.map((day) =>
+      `<div class="cad-col" title="${day.n} assessment(s) touched"><div class="cad-bar" style="height:${day.n ? Math.max(10, Math.round(100 * day.n / maxN)) : 5}%"></div><span>${day.label}</span></div>`).join("")
+      + `</div><p class="card-sub cad-note">${chats.length} assessment(s) in this workspace · ${d.scans_today || 0} started today · ${d.scans_7d || 0} this week</p>`;
+  }
+
+  /* getting-started checklist, computed from real state */
+  const chkBox = $("#dash-checklist");
+  if (chkBox) {
+    const items = [
+      ["Start your first assessment", chats.length > 0, "new-scan"],
+      ["Get findings from a full Overall run", total > 0, "new-scan"],
+      ["Let Shield hack it live in the sandbox", Boolean((d.by_category || {}).redteam), "new-scan"],
+      ["Confirm evidence against the source", confirmed > 0, "findings"],
+      ["Configure an AI provider (optional)", Boolean((S.settings || {}).active), "apiconfig"],
+    ];
+    const doneCount = items.filter((i) => i[1]).length;
+    const note = $("#dash-check-note");
+    if (note) note.textContent = `${doneCount}/${items.length} done`;
+    chkBox.innerHTML = items.map(([label, done, go]) =>
+      `<div class="check-row ${done ? "done" : ""}"><span class="check-mark">${done ? "✓" : "○"}</span>`
+      + `<span class="grow">${esc(label)}</span>`
+      + (done ? "" : `<button class="btn btn-ghost btn-sm" data-goto="${go}">Go</button>`) + `</div>`).join("");
+  }
+
+  /* live status pills under the hero */
+  const statusRow = $("#dash-status-row");
+  if (statusRow) {
+    const rs = d.run_stats || {};
+    const pills = [];
+    if (d.running) pills.push(`<span class="dash-pill live"><i></i>${d.running} scan(s) running now</span>`);
+    if (rs.last_seconds != null) pills.push(`<span class="dash-pill">Last full run <b>${rs.last_seconds}s</b></span>`);
+    if (rs.avg_seconds != null) pills.push(`<span class="dash-pill">Average <b>${rs.avg_seconds}s</b> over ${rs.runs} run(s)</span>`);
+    if (d.scans_today) pills.push(`<span class="dash-pill"><b>${d.scans_today}</b> started today</span>`);
+    if (d.files_total) pills.push(`<span class="dash-pill"><b>${d.files_total.toLocaleString()}</b> files indexed</span>`);
+    statusRow.innerHTML = pills.join("");
+  }
+
+  /* resume the last assessment opened in this browser */
+  const resumeBtn = $("#dash-resume");
+  if (resumeBtn) {
+    let lastId = null;
+    try { lastId = localStorage.getItem("smarto_last_chat"); } catch (e) { /* private mode */ }
+    const has = Boolean(lastId && chats.some((c) => c.id === lastId));
+    resumeBtn.hidden = !has;
+    if (has) resumeBtn.onclick = () => openChat(lastId);
+    else if (lastId) {
+      /* S.chats may not be populated yet on the first render — verify live. */
+      api("/api/bootstrap").then((res) => {
+        const list = (res && (res.chats || res)) || [];
+        if (Array.isArray(list) && list.some((c) => c.id === lastId)) {
+          resumeBtn.hidden = false;
+          resumeBtn.onclick = () => openChat(lastId);
+        }
+      }).catch(() => {});
+    }
+  }
 
   /* findings nav badge */
   const badge = $("#nav-findings-badge");
@@ -1680,6 +1855,7 @@ function wire() {
     const t = event.target.closest("button, [data-goto], [data-chat], [data-open-chat]");
     if (!t) return;
     if (t.dataset.goto) { setSection(t.dataset.goto); return; }
+    if (t.dataset.dashFocus) { setSection("new-scan"); selectFocusAgent(t.dataset.dashFocus); return; }
     if (t.dataset.chat) { await openChat(t.dataset.chat); return; }
     if (t.dataset.openChat) { await openChat(t.dataset.openChat); return; }
     if (t.dataset.openReport) { openReport(t.dataset.openReport); return; }

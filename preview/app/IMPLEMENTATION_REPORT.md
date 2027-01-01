@@ -1657,3 +1657,64 @@ their place mid-scan, no measured Overall duration).
   Patch+Spark stages, live red-team/chaos categories, measured timing,
   persisted journal); browser checks 72/73 → expectation updated for the
   honest idea count (59).
+
+## Addendum 21 — Wave 15: dashboard command centre
+
+The dashboard was the quietest page in the app: the score dial and quality
+meters stayed hidden until data existed, and the backend already computed
+rich aggregates (`by_source`, `by_agent`, `top_files`, `fix_rate`, …) that
+the UI never showed. Wave 15 turns it into a command centre driven entirely
+by live data — no invented numbers, guests see honest zeros with clear
+next steps instead of a dead page.
+
+- **Backend (`server.py`, `_dashboard`)**: new honest aggregates —
+  `by_category` (findings per category), `hot` (top-5 open critical/high
+  findings, critical first, with chat id/title/file), `run_stats`
+  (last/average completed-run seconds + run count from recorded
+  `agent_run` timings), `scans_7d`, `scans_today`, `files_total` (files
+  indexed across the workspace), `running` (scans in flight). The empty
+  workspace returns the same keys with zeros/empties.
+- **Hero**: live status pills under the actions (scans running now with a
+  pulsing dot, last full run 0.41s, average over N runs, started today,
+  files indexed) and a **Resume last assessment** button wired to the
+  wave-14 `smarto_last_chat` memory (verified against `/api/bootstrap` so
+  a deleted chat never resurrects a dead button).
+- **Severity overview**: conic-gradient donut (theme `--bar-*` colours,
+  total in the middle) beside the existing severity bars; verification
+  bars unchanged.
+- **Needs attention**: the `hot` list with severity badges and one-click
+  **Open** into the owning chat; empty state explains what will appear.
+- **Findings by category**: top-6 category bars (animated widths).
+- **Crew on duty**: seven specialist tiles (Clause, Shield, Spark, Loop,
+  Patch, Pixel, Merge) with mascot faces; clicking one lands on the
+  new-scan picker with that expert preselected (idea card visibility
+  follows the wave-14 focus rules).
+- **Engine room**: twelve live catalogue tiles from `/api/stats` (rules
+  392, lenses 48, legal 120, slop 100, test 86, build 58, idea 59,
+  red-team probes 22, sandbox proofs 27, core agents 13, swarm 941,
+  subagents 1,114).
+- **Assessment activity**: 14-day cadence bars from chat timestamps with
+  today/week counters.
+- **Getting started**: five-step checklist computed from real state
+  (first scan, Overall findings, live hack evidence, confirmed findings,
+  provider configured) with deep links for the incomplete steps.
+- **Stat cards** carry richer live feet: files indexed + scans this week,
+  critical/high share of open findings, confirmed percentage, and
+  core-vs-swarm agent counts. The tools card gained the sandbox red team
+  and chaos tester rows; the agents stat default corrected 11 → 13.
+
+### Evidence (executed this run)
+- Live payload vs the wave-14 E2E workspace (97 findings): `hot` leads
+  with the proved SQLi exploits, `by_category` peaks at idea-validation
+  (41), `run_stats` = 0.41s last / 0.4s average over 1 run,
+  `scans_today` 1, `files_total` 7.
+- Screenshots (visually verified, guest + logged-in): `w15-dash-guest.png`,
+  `w15-dash-user.png`, `w15-dash-donut.png`, `w15-dash-crew.png`,
+  `w15-dash-cadence3.png`. Crew tile click preselects Shield on the
+  picker; resume button returns to the last chat.
+- Full suite: **266 executed, 266 passed, 0 failed** (4 new wave-15
+  checks: aggregate keys present, hot list critical-first and well-formed,
+  category/cadence counters reflect a real scan, brand-new workspace gets
+  honest zeros); browser checks **73/73** (foundation count-up check made
+  race-proof by polling the joined counters — it had sampled the 0
+  placeholders once under load).

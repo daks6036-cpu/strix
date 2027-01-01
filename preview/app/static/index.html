@@ -129,7 +129,9 @@
               <div class="hero-actions">
                 <button class="btn btn-primary btn-lg" id="dash-new-scan">Start a new assessment</button>
                 <button class="btn btn-lg" id="dash-open-assistant">Open the assistant</button>
+                <button class="btn btn-lg" id="dash-resume" hidden>Resume last assessment</button>
               </div>
+              <div class="dash-status-row" id="dash-status-row" aria-live="polite"></div>
             </div>
             <div class="score-dial" id="dash-score-wrap" data-tilt="6" hidden>
               <div class="dial" id="dash-dial"><div class="dial-in"><div><b id="dash-score">–</b><small>security score</small></div></div></div>
@@ -164,19 +166,55 @@
             <div class="card stat-card hoverable tilt-glare rise rise-4" data-tilt="5">
               <div class="stat-top"><span class="stat-label">Agents ready</span>
                 <span class="stat-ico violet"><svg viewBox="0 0 24 24" width="17" height="17"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div>
-              <div class="stat-value" id="stat-agents">11</div>
-              <div class="stat-foot">real agents, real work</div>
+              <div class="stat-value" id="stat-agents">13</div>
+              <div class="stat-foot" id="stat-agents-foot">real agents, real work</div>
             </div>
           </div>
 
           <div class="grid grid-2">
             <div class="card rise rise-2">
               <div class="card-head"><h3>Severity overview</h3><span class="side-note" id="sev-total-note"></span></div>
-              <div class="sev-bars" id="dash-severity"></div>
+              <div class="dash-sev-flex">
+                <div class="dash-donut" id="dash-donut" title="Findings by severity"><div class="dash-donut-in"><b id="dash-donut-total">0</b><small>findings</small></div></div>
+                <div class="sev-bars" id="dash-severity"></div>
+              </div>
             </div>
             <div class="card rise rise-3">
               <div class="card-head"><h3>Findings by verification</h3><span class="side-note">honest states</span></div>
               <div class="sev-bars" id="dash-verification"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card rise rise-3">
+              <div class="card-head"><h3>Needs attention</h3><span class="side-note">open critical &amp; high</span></div>
+              <div class="item-list" id="dash-hot"></div>
+            </div>
+            <div class="card rise rise-3">
+              <div class="card-head"><h3>Findings by category</h3><span class="side-note">where the evidence piles up</span></div>
+              <div class="sev-bars" id="dash-categories"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card rise rise-4">
+              <div class="card-head"><h3>Crew on duty</h3><span class="side-note">pick a specialist to lead</span></div>
+              <div class="dash-crew-grid" id="dash-crew"></div>
+            </div>
+            <div class="card rise rise-4">
+              <div class="card-head"><h3>Engine room</h3><span class="side-note">live catalogue counts</span></div>
+              <div class="engine-grid" id="dash-engines"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card rise rise-5">
+              <div class="card-head"><h3>Assessment activity</h3><span class="side-note">last 14 days</span></div>
+              <div class="dash-cadence" id="dash-cadence"></div>
+            </div>
+            <div class="card rise rise-5">
+              <div class="card-head"><h3>Getting started</h3><span class="side-note" id="dash-check-note"></span></div>
+              <div class="dash-checklist" id="dash-checklist"></div>
             </div>
           </div>
 

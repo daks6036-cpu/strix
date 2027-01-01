@@ -1773,6 +1773,37 @@ def run_all() -> None:
           _saout14.get("redteam_booted") is True and len(_saout14.get("redteam_journal") or []) >= 10,
           f"booted={_saout14.get('redteam_booted')} journal={len(_saout14.get('redteam_journal') or [])} err={str(_saout14.get('redteam_boot_error'))[:100]}")
 
+    # ---- wave 15: dashboard command centre aggregates ---------------------------------
+    section("wave15: dashboard feeds every widget from live aggregates")
+    _st15, _dash15 = carol.get("/api/dashboard")
+    _dash15 = _dash15 if isinstance(_dash15, dict) else {}
+    check("wave15: dashboard carries the command-centre aggregates",
+          _st15 == 200 and isinstance(_dash15.get("by_category"), dict)
+          and isinstance(_dash15.get("hot"), list)
+          and {"last_seconds", "avg_seconds", "runs"} <= set((_dash15.get("run_stats") or {}).keys())
+          and isinstance(_dash15.get("scans_7d"), int) and isinstance(_dash15.get("files_total"), int),
+          str({k: _dash15.get(k) for k in ("total", "scans_7d", "files_total")})[:200])
+    check("wave15: needs-attention list leads with critical open findings",
+          _dash15.get("total", 0) > 0 and len(_dash15.get("hot") or []) >= 1
+          and _dash15["hot"][0].get("severity") == "critical"
+          and all(h.get("severity") in ("critical", "high") and h.get("chat_id") and h.get("title") for h in _dash15["hot"]),
+          str(_dash15.get("hot"))[:200])
+    check("wave15: category + cadence counters reflect carol's wave-14 scan",
+          (_dash15.get("by_category") or {}).get("build-quality", 0) > 0
+          and _dash15.get("scans_today", 0) >= 1 and _dash15.get("files_total", 0) > 0
+          and (_dash15.get("run_stats") or {}).get("runs", 0) >= 1,
+          str({k: _dash15.get(k) for k in ("by_category", "scans_today", "run_stats")})[:240])
+    erin15 = Actor("erin15")
+    anon.post("/api/auth/register", {"name": "Erin Fifteen", "email": "erin15@test.local", "password": "s3cure-pass-E!", "age": 33})
+    erin15.post("/api/auth/login", {"email": "erin15@test.local", "password": "s3cure-pass-E!"})
+    _ste15, _dashe15 = erin15.get("/api/dashboard")
+    _dashe15 = _dashe15 if isinstance(_dashe15, dict) else {}
+    check("wave15: a brand-new workspace gets honest zeros, not invented numbers",
+          _ste15 == 200 and _dashe15.get("total") == 0 and _dashe15.get("hot") == []
+          and _dashe15.get("by_category") == {} and _dashe15.get("files_total") == 0
+          and (_dashe15.get("run_stats") or {}).get("runs") == 0,
+          str({k: _dashe15.get(k) for k in ("total", "hot", "by_category", "files_total", "run_stats")})[:200])
+
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:
         section("browser: navigation, themes, responsive")
