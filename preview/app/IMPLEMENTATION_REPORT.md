@@ -1574,3 +1574,86 @@ subagents. All displayed counts are live from `/api/stats`.
 - Full suite: **324 executed, 324 passed, 0 failed**, browser section
   included (wave-13 checks: live lane counts in stats and landing, upstream
   repo/license links, proof verdicts, per-lane +50 catalogues).
+
+## Addendum 20 — Wave 14: real-expert personas, live red team, chaos shelling, idea briefs, honest clocks
+
+Wave 14 turned the six personas into working specialists and removed the
+remaining structural gaps (Patch/Spark missing from Merge, guests losing
+their place mid-scan, no measured Overall duration).
+
+- **Shield, the hacker (`redteam.py`, new)**: boots a sealed sandbox copy of
+  the uploaded app (Flask/FastAPI test clients, stdlib WSGI, or a node
+  `listen()` server on loopback) and attacks the *running code* — 22 live
+  probe types: security headers, cookie flags, CORS credential reflection,
+  unauthenticated protected routes, error- and boolean-based SQLi, login
+  bypass, login throttling, reflected XSS, path traversal, open redirects,
+  mass assignment, verbose errors, HTTP TRACE. Every probe lands in an
+  attack journal (payload, status, evidence) persisted in the run output;
+  proved exploits become findings with request/response evidence. Unbootable
+  apps produce an honest boot error, never invented results. On the
+  deliberately vulnerable fixture app (`tests/fixtures/realapp/`): 14 proved
+  exploits in ~0.1s.
+- **Loop, the chaos tester**: shares Shield's booted sandbox and asks
+  "what happens if we do THIS?" — 200k-char inputs, malformed JSON, missing
+  fields, wrong-typed fields, boundary ids, duplicate parameters, NUL bytes,
+  wrong HTTP methods. Breaks/leaks become `chaos` findings (excluded from the
+  security meter by design; robustness is not attack surface).
+- **Clause, the lawyer; Pixel, the artist; Patch, the engineer**: persona
+  framing lines in their run logs; Clause already files only evidence-backed
+  issues. **Merge gap fixed**: Patch and Spark now run inside Overall
+  (Merge/full) runs, not only as focused stages (live-state seeding and
+  `agent_run` output fixed accordingly — this initially crashed full runs
+  with `KeyError: 'patch'`, found by the suite and fixed with seeded
+  pseudo-agent entries plus defensive `setdefault` live entries).
+- **Spark, the researcher**: Overall/Spark scans now ask for an **idea
+  brief** (name, problem, audience, monetisation, competitors,
+  differentiation) — on the landing start panel and in the app's new-scan
+  view, stored on the chat. Spark cross-checks brief vs. repo (name match,
+  problem/audience/money/competitor/edge completeness, traction evidence)
+  and runs a transparent demand simulation (rubric: problem 25, audience
+  20, monetisation 20, competitor research 15, differentiation 10, traction
+  10). Without a brief it says so (`needs-review`) instead of faking a
+  score. Idea lane: 58 → **59 checks** (live count).
+- **Timing**: `agent_run` already stored per-agent seconds; the app now
+  renders per-stage seconds on every pipeline node, the total, the slowest
+  stage, and expert summary lines (Shield's journal counts, Loop's chaos
+  hits, Spark's demand score).
+- **Guest resume**: the app remembers the last opened assessment in
+  `localStorage` and reopens it on return ("picked up where you left off")
+  — a refresh or closed tab no longer loses the visitor's place, guests
+  included.
+- **Measured Overall duration**: full-crew run over the vulnerable fixture
+  app completed in **2.0s wall clock** (0.41s pipeline) including the live
+  hack and chaos shelling; the suite asserts the timing fields and a sane
+  wall clock.
+- **Landing**: new "Real experts. Not just checklists." section (six persona
+  cards with live counts incl. `redteam_probes`, sandbox/clock/resume
+  strip), idea-brief fields in the start panel (shown for Overall/Spark),
+  FAQ entries for live-hack safety, Overall duration and mid-scan leaving,
+  footer Privacy/Terms links, stale swarm count fixed (905 → 941), dialog
+  made scroll-safe with the longer panel.
+- **Legal pages rewritten**: `privacy.html` (collection incl. idea briefs
+  and sandbox copies, configured-provider sharing only, retention, rights,
+  cookies/local storage, security, 13+) and `terms.html` (authorised-testing
+  responsibility, acceptable use, "findings are leads not verdicts" incl.
+  legal-advice and demand-simulation disclaimers, warranties/liability).
+  `/api/stats` gains `redteam_probes`. Security-meter exclusions aligned
+  across `report.py`, dashboard stats and the suite mirror (chaos out,
+  red-team proved exploits in).
+
+### Evidence (executed this run)
+- Red team on the fixture: 21 journal probes, 14 proved (SQLi ×3 classes,
+  login bypass, XSS, traversal, mass assignment, unauthenticated `/admin`,
+  open redirect, cookie flags, verbose errors); node fixture likewise
+  proved live XSS. Chaos: 5 break/leak hits on the Python fixture.
+- E2E Overall over the fixture app: all 15 stages done (Patch + Spark
+  included), 12 red-team + 3 chaos findings, demand 90/100 with brief,
+  2.0s wall clock.
+- Screenshots: `w14-experts.png`, `w14-brief.png`, `w14-newscan.png`
+  (visually verified; idea fields visible for Overall/Spark).
+- Full suite: **262 executed, 262 passed, 0 failed** (11 new wave-14
+  checks: surface mapping, proved exploits, chaos hits, journal evidence,
+  brief demand scoring, brief absence honesty, brief storage, Merge
+  Patch+Spark stages, live red-team/chaos categories, measured timing,
+  persisted journal); browser checks 72/73 → expectation updated for the
+  honest idea count (59).

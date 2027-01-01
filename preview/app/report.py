@@ -479,9 +479,9 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         import meters as _meters_mod  # noqa: PLC0415
         _sec_visible = [f for f in visible
                         if f.get("source") not in {"legal", "ai-slop", "test-review", "ui-review",
-                                                   "build-quality", "idea-validation"}
+                                                   "build-quality", "idea-validation", "chaos-tester"}
                         and f.get("category") not in {"ai-slop", "test-performance",
-                                                      "build-quality", "idea-validation"}
+                                                      "build-quality", "idea-validation", "chaos"}
                         and f.get("fix_status") not in {"fixed", "patched", "verified"}]
         _sec_counts = _severity_counts(_sec_visible)
         meters_dict = _meters_mod.compute(

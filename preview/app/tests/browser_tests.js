@@ -314,11 +314,11 @@ async function waitFor(fn, timeoutMs) {
   await waitFor(async () => {
     laneNums = await laneRead();
     return laneNums.legal === "120" && laneNums.slop === "100" && laneNums.test === "86" &&
-      laneNums.build === "58" && laneNums.idea === "58";
+      laneNums.build === "58" && laneNums.idea === "59"; /* wave-14: +1 brief gate */
   }, 15000);
   check("wave-13: all six specialist lanes show their live check counts",
     laneNums.legal === "120" && laneNums.slop === "100" && laneNums.test === "86" &&
-    laneNums.build === "58" && laneNums.idea === "58", JSON.stringify(laneNums));
+    laneNums.build === "58" && laneNums.idea === "59", JSON.stringify(laneNums));
   check("wave-13: footer credits the upstream project and license",
     (await lpage.locator('footer a[href="https://github.com/usestrix/strix"]').count()) >= 1 &&
     (await lpage.locator('footer a[href="https://github.com/usestrix/strix/blob/main/LICENSE"]').count()) >= 1,

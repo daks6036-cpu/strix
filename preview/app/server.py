@@ -445,12 +445,14 @@ def prune_empty_chats(keep: str | None = None) -> None:
         shutil.rmtree(_chat_sources(path.stem, str(data.get("owner_id") or "")), ignore_errors=True)
 
 
-def new_chat(title: str = "New scan", owner_id: str = "", focus: str | None = None) -> dict:
+def new_chat(title: str = "New scan", owner_id: str = "", focus: str | None = None,
+             idea: dict | None = None) -> dict:
     chat = {
         "id": uuid.uuid4().hex[:12],
         "owner_id": owner_id,
         "title": title,
         "focus": focus,
+        "idea": idea or None,
         "created_at": time.time(),
         "updated_at": time.time(),
         "target": "",
@@ -2037,10 +2039,12 @@ def _dashboard(user_id: str | None) -> dict:
             # security risk; legal gaps are reported separately (legal_open).
             if open_:
                 legal_open += 1
-        elif source in {"ai-slop", "test-review"}:
+        elif source in {"ai-slop", "test-review", "chaos-tester"}:
             # AI-slop findings measure code cleanliness and test-review findings
             # measure testing/performance health, not attack surface; both are
             # counted in totals/by_source but not in the security score.
+            # Chaos-tester findings (Loop robustness shelling) likewise measure
+            # resilience, not attack surface.
             pass
         else:
             sec_total += 1
@@ -2053,7 +2057,7 @@ def _dashboard(user_id: str | None) -> dict:
             by_verification[verification] = by_verification.get(verification, 0) + 1
         if path:
             files[path] = files.get(path, 0) + 1
-        if open_ and source not in {"legal", "ai-slop", "test-review", "ui-review"}:
+        if open_ and source not in {"legal", "ai-slop", "test-review", "ui-review", "chaos-tester"}:
             open_weight += weights.get(severity, 2)
         else:
             fixed += 1
@@ -3910,6 +3914,11 @@ class Handler(BaseHTTPRequestHandler):
                     payload["poc_rules"] = len(_poc.PROBES)
                 except Exception:  # noqa: BLE001
                     payload["poc_rules"] = 0
+                try:
+                    import redteam as _rt_stats
+                    payload["redteam_probes"] = len(_rt_stats._FINDING_META)
+                except Exception:  # noqa: BLE001
+                    payload["redteam_probes"] = 0
                 payload["specialists"] = agent_pipeline.AGENT_COUNT
                 payload["local_model"] = True
                 try:
@@ -4345,7 +4354,13 @@ class Handler(BaseHTTPRequestHandler):
                 _focus = _focus_raw if _focus_raw in agent_pipeline.FOCUS_IDS else None
                 if _focus == "merge":
                     _focus = None  # Merge — Overall is the full pipeline
-                chat = new_chat(title=title, owner_id=uid, focus=_focus)
+                _idea_raw = body.get("idea") if isinstance(body.get("idea"), dict) else {}
+                _idea = {k: str(_idea_raw.get(k) or "").strip()[:limit]
+                         for k, limit in (("name", 60), ("problem", 400), ("audience", 240),
+                                          ("monetisation", 240), ("competitors", 300),
+                                          ("differentiation", 300))}
+                _idea = {k: v for k, v in _idea.items() if v} or None
+                chat = new_chat(title=title, owner_id=uid, focus=_focus, idea=_idea)
                 store.activity_add(uid, chat["id"], "chat", "New scan chat created.")
                 self._json(HTTPStatus.OK, chat)
                 return

@@ -681,6 +681,9 @@ async function openChat(id, opts = {}) {
   try {
     const chat = await api(`/api/chats/${id}`);
     S.chat = chat;
+    /* Remember this assessment in this browser: leaving and coming back
+       reopens it instead of dropping the visitor on the dashboard. */
+    try { localStorage.setItem("smarto_last_chat", id); } catch (e) { /* private mode */ }
     S.findingsCache[id] = (chat.findings || []).map((f) => ({ ...f, _chat: id, _chatTitle: chat.title }));
     setSection("assistant", { keepEmpty: true });
     $("#page-title").textContent = chat.title || "Assessment";
@@ -766,11 +769,32 @@ function renderThread() {
 
   const agentRun = chat.agent_run;
   if (agentRun && agentRun.status === "completed") {
-    const done = (agentRun.agents || []).filter((a) => a.status === "done").length;
+    const runAgents = agentRun.agents || [];
+    const done = runAgents.filter((a) => a.status === "done").length;
+    const byId = {};
+    runAgents.forEach((a) => { byId[a.id] = a; });
+    const timed = runAgents.filter((a) => (a.seconds || 0) > 0);
+    const slowest = timed.reduce((m, a) => (!m || a.seconds > m.seconds ? a : m), null);
+    const rtOut = (byId["static-analysis"] || {}).output || {};
+    const chaosOut = (byId["verification"] || {}).output || {};
+    const demand = ((byId["spark"] || {}).output || {}).demand || null;
+    let expertLines = "";
+    if (rtOut.redteam_booted) {
+      expertLines += `<div class="tool-line ok"><span class="tick">✓</span> Shield hacked the running app in a sandbox: ${rtOut.redteam_probes || 0} probe(s) journalled, ${rtOut.redteam_proved || 0} proved exploit(s) (${rtOut.redteam_seconds || 0}s)</div>`;
+    } else if (rtOut.redteam_boot_error) {
+      expertLines += `<div class="tool-line">Shield red team: could not boot this app in the sandbox (${esc(rtOut.redteam_boot_error)}) — static rules still ran.</div>`;
+    }
+    if (chaosOut.redteam_booted && chaosOut.chaos_hits != null) {
+      expertLines += `<div class="tool-line ok"><span class="tick">✓</span> Loop chaos shelling: ${chaosOut.chaos_hits} break/leak hit(s) from strange inputs${chaosOut.chaos_hits ? "" : " — the app survived everything"}</div>`;
+    }
+    if (demand && demand.score != null) {
+      expertLines += `<div class="tool-line ok"><span class="tick">✓</span> Spark demand simulation: ${demand.score}/100${(demand.signals || []).length ? " — " + esc((demand.signals || []).join(" · ").slice(0, 140)) : ""}</div>`;
+    }
     html += `<div class="msg agent"><div class="msg-meta"><span class="who">Agent pipeline</span><span class="when">${esc(agentRun.finished_at ? agentRun.finished_at.slice(11, 16) + " UTC" : "")}</span></div><div class="body">`
-      + `<div class="tool-line ok"><span class="tick">✓</span> ${done} of ${(agentRun.agents || []).length || S.counts.agents || 11} agents executed · ${agentRun.new_findings || 0} new findings · ${(agentRun.seconds || 0)}s</div>`
-      + `<div class="pipeline" style="margin-top:var(--sp-2)">` + (agentRun.agents || []).map((a) =>
-        `<span class="p-node ${a.status}"><span class="status-dot ${a.status}"></span>${esc(a.name)}</span>`).join("") + `</div>`
+      + `<div class="tool-line ok"><span class="tick">✓</span> ${done} of ${runAgents.length || S.counts.agents || 11} agents executed · ${agentRun.new_findings || 0} new findings · ${(agentRun.seconds || 0)}s total${slowest ? ` · slowest stage ${esc(slowest.name)} (${slowest.seconds}s)` : ""}</div>`
+      + expertLines
+      + `<div class="pipeline" style="margin-top:var(--sp-2)">` + runAgents.map((a) =>
+        `<span class="p-node ${a.status}" title="${esc(a.name)}: ${esc(a.status)}${a.seconds ? " · " + a.seconds + "s" : ""}${a.findings ? " · " + a.findings + " finding(s)" : ""}"><span class="status-dot ${a.status}"></span>${esc(a.name)}${a.seconds ? ` <span class="p-secs">${a.seconds}s</span>` : ""}</span>`).join("") + `</div>`
       + `</div></div>`;
   }
 
@@ -889,6 +913,18 @@ async function createScanChat() {
   const target = $("#scan-target").value.trim();
   const body = { title };
   if (S.focusAgent && S.focusAgent !== "merge") body.focus = S.focusAgent;
+  const ideaCard = $("#idea-brief-card");
+  if (ideaCard && !ideaCard.hidden) {
+    const idea = {};
+    [["name", "#idea-name"], ["problem", "#idea-problem"], ["audience", "#idea-audience"],
+     ["monetisation", "#idea-money"], ["competitors", "#idea-rivals"], ["differentiation", "#idea-edge"]]
+      .forEach(([k, sel]) => {
+        const el = $(sel);
+        const v = el && el.value ? el.value.trim() : "";
+        if (v) idea[k] = v;
+      });
+    if (Object.keys(idea).length) body.idea = idea;
+  }
   const chat = await api("/api/chats", { method: "POST", body });
   if (target) {
     try { await api(`/api/chats/${chat.id}/rename`, { method: "POST", body: { target } }); } catch (e) { /* optional */ }
@@ -991,13 +1027,13 @@ async function loadAgents() {
 }
 
 const APP_FOCUS_NOTES = {
-  clause: "Clause — Legal: only legal checks run",
-  shield: "Shield — Security: only the security sweep runs",
-  spark: "Spark — Idea: only idea validation runs",
-  loop: "Loop — Testing: only test review runs",
-  patch: "Patch — Build: only build-quality checks run",
-  pixel: "Pixel — Look & slop: only visual/AI-slop review runs",
-  merge: "Full crew — every check runs",
+  clause: "Clause the lawyer: only legal checks run — hunting winnable legal issues",
+  shield: "Shield the hacker: boots your app in a sandbox and attacks the running code for real",
+  spark: "Spark the researcher: idea validation + demand simulation (add the brief below)",
+  loop: "Loop the chaos tester: test review + live “what happens if we do this?” shelling",
+  patch: "Patch the engineer: only build-quality checks run — how the app is actually built",
+  pixel: "Pixel the artist: only visual/AI-slop review runs — the app judged as art",
+  merge: "Full crew — every expert runs, live hacker and chaos tester included",
 };
 
 function selectFocusAgent(id) {
@@ -1010,6 +1046,9 @@ function selectFocusAgent(id) {
   });
   const note = $("#focus-note");
   if (note) note.textContent = APP_FOCUS_NOTES[id];
+  /* Overall and Spark ask about the idea: Spark simulates demand from it. */
+  const ideaCard = $("#idea-brief-card");
+  if (ideaCard) ideaCard.hidden = !(id === "spark" || id === "merge");
 }
 
 function renderAgents() {
@@ -1017,7 +1056,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity, and a Deep Review agent that follows request data beyond the rules into authenticated surfaces when you save a target sign-in — backed by ${counts.lenses || 48} detection lenses and ${counts.rules || 334} static rules. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity, and a Deep Review agent that follows request data beyond the rules into authenticated surfaces when you save a target sign-in — backed by ${counts.lenses || 48} detection lenses and ${counts.rules || 392} static rules, plus a sandbox red team that boots the app and attacks the running code, and a chaos tester that shells it with strange inputs. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
@@ -2024,6 +2063,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (pendingChat) sessionStorage.removeItem("smarto_pending_chat");
   } catch (e) { /* private mode */ }
   if (pendingChat) openChat(pendingChat);
+  if (!pendingChat) {
+    /* Resume where you left off: a refresh or a closed tab reopens the last
+       assessment opened in this browser (guests included — the guest
+       identity rides the cookie, so the chat is still theirs). */
+    let lastChat = null;
+    try { lastChat = localStorage.getItem("smarto_last_chat"); } catch (e) { /* private mode */ }
+    if (lastChat && (S.chats || []).some((c) => c.id === lastChat)) {
+      openChat(lastChat, { toast: "Welcome back — picked up where you left off." });
+    }
+  }
 });
 
 /* Wave 8: target-app sign-in vault (authenticated-surface scans). The secret

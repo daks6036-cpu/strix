@@ -889,7 +889,7 @@ def run_all() -> None:
     # the report number must be reproducible from evidence, not stored magic.
     sec_counts = {}
     for f in ((doc_a or {}).get("findings") or []):
-        if (f.get("source") in {"legal", "ai-slop", "test-review", "ui-review"} or f.get("category") in {"ai-slop", "test-performance"}
+        if (f.get("source") in {"legal", "ai-slop", "test-review", "ui-review", "build-quality", "idea-validation", "chaos-tester"} or f.get("category") in {"ai-slop", "test-performance", "build-quality", "idea-validation", "chaos"}
                 or f.get("false_positive") or f.get("fix_status") in {"fixed", "patched", "verified"}):
             continue
         sev = str(f.get("severity") or "info").lower()
@@ -1613,7 +1613,7 @@ def run_all() -> None:
           f"rules={len(_rule_ids)}")
     check("wave13: every lane gained its 50 checks",
           _legal13.check_count() == 120 and _build13.check_count() == 58
-          and _idea13.check_count() == 58 and _slop13.check_count() >= 100
+          and _idea13.check_count() >= 58 and _slop13.check_count() >= 100
           and _test13.check_count() >= 86,
           f"legal={_legal13.check_count()} build={_build13.check_count()} "
           f"idea={_idea13.check_count()} slop={_slop13.check_count()} test={_test13.check_count()}")
@@ -1691,12 +1691,87 @@ def run_all() -> None:
           _st == 200 and _stats13.get("rules") == 392 and _stats13.get("legal_checks") == 120
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
-          and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == 58
+          and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
           and _stats13.get("swarm_agents", 0) >= 941 and _stats13.get("swarm_subagents") == 1114
           and _stats13.get("poc_rules", 0) >= 20,
           str({k: _stats13.get(k) for k in ("rules", "legal_checks", "slop_checks", "test_checks",
                                             "build_checks", "idea_checks", "swarm_agents",
                                             "swarm_subagents", "poc_rules")}))
+
+    # ---- wave 14: real-expert personas — live hacker, chaos tester, idea brief --------
+    section("wave14: shield hacks the running app, loop shells it, spark simulates demand")
+    import redteam as _rt14
+    _fix14 = APP_DIR / "tests" / "fixtures" / "realapp"
+    _surf14 = _rt14.attack_surface(_fix14)
+    check("wave14: attack surface maps the fixture's routes",
+          _surf14["routes_found"] >= 6 and any(r["path"] == "/admin" and r["protected_hint"] for r in _surf14["routes"]),
+          str([(r["method"], r["path"]) for r in _surf14["routes"]])[:200])
+    _atk14 = _rt14.attack(_fix14)
+    _proved14 = {f.get("fix_rule") for f in _atk14["findings"]}
+    check("wave14: shield actually hacks the running fixture (proved exploits)",
+          _atk14["booted"] and _atk14.get("proved", 0) >= 5
+          and {"redteam:sql-injection-error", "redteam:login-bypass-sqli", "redteam:path-traversal",
+               "redteam:mass-assignment", "redteam:reflected-xss"} <= _proved14,
+          f"booted={_atk14['booted']} proved={_atk14.get('proved')} findings={len(_atk14['findings'])} err={str(_atk14.get('boot_error'))[:100]}")
+    check("wave14: chaos tester breaks the fixture with strange situations",
+          any(f.get("category") == "chaos" for f in _atk14["findings"]),
+          str([f["title"] for f in _atk14["findings"] if f.get("category") == "chaos"])[:200])
+    check("wave14: attack journal notes every probe with evidence",
+          len(_atk14["journal"]) >= 10 and all(j.get("evidence") for j in _atk14["journal"]),
+          f"journal={len(_atk14['journal'])}")
+    _brief14 = {
+        "name": "ShopSphere",
+        "problem": "Small Shopify sellers lose weekend sales because their stock pages crash under flash-sale traffic spikes and they cannot fix it without hiring ops help",
+        "audience": "Solo Shopify sellers doing under $50k a month",
+        "monetisation": "$9 per month per store after a 14-day trial",
+        "competitors": "Shopify native shop app, WooCommerce, freelance builds",
+        "differentiation": "Crash-proof product pages that survive 100x traffic spikes with zero ops work",
+    }
+    _idea14 = _idea13.review(_fix14, _brief14)
+    check("wave14: spark consumes the idea brief and scores demand",
+          (_idea14.get("demand") or {}).get("score", 0) >= 80
+          and any(c["id"] == "idea-brief-problem" and c["status"] == "pass" for c in _idea14["checks"]),
+          str(_idea14.get("demand"))[:200])
+    _idea14b = _idea13.review(_fix14)
+    check("wave14: spark without a brief says so instead of faking demand",
+          (_idea14b.get("demand") or {}).get("score") is None
+          and any(c["id"] == "idea-brief-missing" for c in _idea14b["checks"]),
+          str(_idea14b.get("demand"))[:120])
+
+    # E2E: an Overall (merge) run over the deliberately vulnerable fixture app.
+    _fix_files14 = {}
+    for _p in sorted(_fix14.rglob("*")):
+        if _p.is_file() and "__pycache__" not in _p.parts and _p.suffix != ".pyc":
+            _fix_files14[_p.relative_to(_fix14).as_posix()] = _p.read_text(encoding="utf-8", errors="ignore")
+    _, chat14 = carol.post("/api/chats", {"title": "Wave14 realapp", "idea": _brief14})
+    id14 = chat_id_of(chat14)
+    _t14 = time.time()
+    _st14, _res14 = carol.upload(id14, "realapp.zip", make_zip(_fix_files14)) if id14 else (0, "no chat")
+    doc14 = wait_pipeline(carol, id14, limit=240.0) if id14 else None
+    _wall14 = round(time.time() - _t14, 1)
+    _ar14 = (doc14 or {}).get("agent_run") or {}
+    _ids14 = {a.get("id"): a for a in (_ar14.get("agents") or [])}
+    check("wave14: idea brief is stored on the chat",
+          ((doc14 or {}).get("idea") or {}).get("name") == "ShopSphere",
+          str((doc14 or {}).get("idea"))[:160])
+    check("wave14: Overall run includes Patch and Spark stages",
+          _ar14.get("status") == "completed" and _ids14.get("patch", {}).get("status") == "done"
+          and _ids14.get("spark", {}).get("status") == "done",
+          f"status={_ar14.get('status')} patch={str(_ids14.get('patch'))[:120]} spark={str(_ids14.get('spark'))[:120]}")
+    _cats14 = {(f.get("category") or "") for f in ((doc14 or {}).get("findings") or [])}
+    check("wave14: Overall run recorded live red-team exploits and chaos hits",
+          "redteam" in _cats14 and "chaos" in _cats14, str(sorted(_cats14))[:220])
+    check("wave14: run timing is measured (total + per stage, wall clock sane)",
+          float(_ar14.get("seconds") or 0) > 0
+          and any(float(a.get("seconds") or 0) > 0 for a in (_ar14.get("agents") or []))
+          and 0 < _wall14 < 240,
+          f"total={_ar14.get('seconds')}s wall={_wall14}s")
+    _st14b, _ov14 = carol.get(f"/api/agents?chat_id={id14}") if id14 else (0, {})
+    _sa14 = next((a for a in ((_ov14 or {}).get("agents") or []) if a.get("id") == "static-analysis"), {})
+    _saout14 = ((_sa14.get("last_run") or {}).get("output") or {})
+    check("wave14: shield journal persisted in the run output (notes everything)",
+          _saout14.get("redteam_booted") is True and len(_saout14.get("redteam_journal") or []) >= 10,
+          f"booted={_saout14.get('redteam_booted')} journal={len(_saout14.get('redteam_journal') or [])} err={str(_saout14.get('redteam_boot_error'))[:100]}")
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

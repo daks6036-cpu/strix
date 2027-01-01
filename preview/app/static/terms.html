@@ -47,28 +47,63 @@
   </nav>
 </header>
 <main>
-  <p class="eyebrow">Terms of use</p>
-  <h1>Test only systems you are allowed to test.</h1>
-  <p class="lede">Smartoai.code helps you find and fix security bugs. You stay responsible for where you point it.</p>
+  <p class="eyebrow">Terms &amp; Conditions</p>
+  <h1>The fine print, in plain language.</h1>
+  <p class="lede">By using this Smartoai.code installation you agree to these terms. They cover the review service, the live sandbox testing, your responsibilities, and the limits of what automated findings can promise. Last updated: December 2026.</p>
 
-  <h2>Rules</h2>
-  <h3>Permission</h3>
-  <p>Use Smartoai.code only on code and systems you own, or that you have written permission to test. Scanning a URL or host you do not control may be illegal — the target field exists for systems you are authorised to assess.</p>
-  <h3>No harm</h3>
-  <p>Do not use Smartoai.code to attack, damage, overload or access systems without permission.</p>
-  <h3>Your keys, your providers</h3>
-  <p>You bring your own AI provider keys. You pay and deal with the provider under their own terms. The built-in rule, lens and agent engines work without any key.</p>
-  <h3>Third-party tools</h3>
-  <p>AI coding agents, MCP servers and custom connectors belong to their makers. Their licences and terms apply to their use.</p>
+  <h2>1. The service</h2>
+  <p>Smartoai.code is an automated code-review studio. When you upload source code and start a scan, a crew of specialist agents and engines examines it for security vulnerabilities, legal and compliance issues, build-quality problems, test/performance weaknesses, design (“AI-slop”) signals, and idea/product-clarity issues — and, where an app can be booted safely, attacks a throwaway sandbox copy of it with real probes and chaos inputs, recording the evidence. You receive findings, quality meters and a structured report.</p>
+  <p>The software is open source under the Apache-2.0 license (built on <a href="https://github.com/usestrix/strix" target="_blank" rel="noopener">Strix</a>). These terms govern your use of this hosted installation; the license governs the code itself.</p>
 
-  <h2>What this software promises — and what it does not</h2>
-  <p>The software is provided as is, with no warranty. Findings come from real engines, but static analysis can produce false positives and can miss vulnerabilities that need runtime context. The report states its limitations for that reason.</p>
-  <p>An AI provider can explain and prioritise recorded findings, but it can also be wrong. Review every finding and every suggested fix before you ship it. Findings are marked confirmed, potential, unverified or false positive so you always know what was actually checked.</p>
-  <p>The project is open source under the Apache-2.0 license and is built on the Apache-2.0 Strix foundation. "Strix" belongs to its respective owners; this project is not affiliated with or endorsed by the Strix project.</p>
+  <h2>2. Your code and your responsibility to have the right to test it</h2>
+  <ul>
+    <li><strong>Only upload code and targets you own or are authorised to test.</strong> Uploading a third party's private code, or pointing authenticated-surface scans at systems you do not control, is prohibited.</li>
+    <li><strong>Your code remains yours.</strong> We claim no ownership of anything you upload or of the findings generated from it. By uploading, you grant this installation a limited licence to copy, store and execute that material solely to provide the service (including sandbox copies, deleted after each run).</li>
+    <li><strong>Secrets in uploads are your risk.</strong> Code you upload is processed on this server. Do not upload live production secrets, personal data you have no right to process, or anything you could not afford to expose to the operator's systems.</li>
+  </ul>
+
+  <h2>3. Acceptable use</h2>
+  <p>You agree not to:</p>
+  <ul>
+    <li>Use the service to attack, probe or harm systems you do not own or lack written authorisation to test. Sandbox execution is confined to copies of uploads on loopback; using saved target sign-ins against anyone else's system is your sole responsibility and may be unlawful.</li>
+    <li>Attempt to escape the sandbox, access other users' data, or interfere with the service, its rate limits, or other users.</li>
+    <li>Upload malware samples intended for distribution, illegal content, or material that infringes others' rights.</li>
+    <li>Abuse the service (spam scans, credential attacks, automated scraping beyond normal use). Reasonable rate limits and chat/file quotas apply and may be enforced without notice.</li>
+  </ul>
+  <p>We may suspend or remove accounts and content that violate these terms or applicable law.</p>
+
+  <h2>4. Findings are leads, not verdicts</h2>
+  <ul>
+    <li><strong>Security findings</strong> come from static rules and, where applicable, executed sandbox probes with recorded evidence. A “proved” probe means the exploit reproduced in the sandbox copy — verify against your real deployment before acting, and remember absence of findings is not proof of security.</li>
+    <li><strong>Legal findings are not legal advice</strong> and do not create a lawyer–client relationship. The legal lane flags issues with evidence (for example, promises contradicted by shipped code); whether any issue is actionable in your jurisdiction is for qualified counsel.</li>
+    <li><strong>The demand simulation is an estimate,</strong> computed by a transparent rubric over your idea brief and repository text. It is not a market guarantee, valuation, or investment advice.</li>
+    <li><strong>Meters</strong> summarise measured evidence at scan time. They can miss defects and can disagree with human judgement; the underlying findings and checks are the record to rely on.</li>
+  </ul>
+
+  <h2>5. Accounts and guests</h2>
+  <p>Accounts require users aged 13 or older and accurate registration information. You are responsible for keeping your credentials confidential and for activity under your account. Guest use is ephemeral: guest workspaces are tied to your browser identity, are not converted into registered accounts, and may be cleared when the session ends. Deleting your account removes your data as described in the <a href="/privacy">Privacy Policy</a>.</p>
+
+  <h2>6. Optional integrations you configure</h2>
+  <p>AI-provider API keys and target-app sign-ins are optional and entirely under your control. Content sent to a provider you configure is governed by that provider's terms. You are responsible for the legality of authenticated scanning and for any charges your own provider keys incur. The optional Supabase sync writes to your own Supabase project under your credentials.</p>
+
+  <h2>7. Availability and changes</h2>
+  <p>The service is provided on a best-effort basis. We may add, change or remove features (including engines, agents and limits), and may update these terms; material changes will be posted here with a new date. Quotas described in the app (chats, uploads, rate limits) form part of the service as offered.</p>
+
+  <h2>8. Warranty disclaimer</h2>
+  <p>THE SERVICE IS PROVIDED “AS IS” AND “AS AVAILABLE”, WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY OF FINDINGS, OR NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY LAW, WE DISCLAIM LIABILITY FOR DAMAGES ARISING FROM RELIANCE ON FINDINGS, METERS, SIMULATIONS OR REPORTS, FROM UNAUTHORISED ACCESS TO YOUR ACCOUNT, OR FROM USE OF GENERATED FIXES.</p>
+
+  <h2>9. Liability</h2>
+  <p>Nothing in these terms limits liability that cannot be limited under applicable law. Otherwise, our aggregate liability is limited to the greater of the amount you paid for this installation in the preceding three months (if any) or a nominal amount under local law. You agree to indemnify the operator against claims arising from code, targets or credentials you submit without authorisation, or from your misuse of the service.</p>
+
+  <h2>10. Termination</h2>
+  <p>You may stop using the service at any time; registered users may delete their account in the app. We may suspend or terminate access for violations of these terms or applicable law, with reasonable notice where practicable.</p>
+
+  <h2>11. Contact</h2>
+  <p>Questions about these terms, the Privacy Policy, or a report of misuse: use the support route in the <a href="/app">app</a> (settings/support) so the operator of this installation can respond. If you self-host this software, your deployment's operator is your contact point.</p>
 </main>
 <footer>
-  <span>Open source under the Apache-2.0 license.</span>
-  <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/welcome">Home</a></span>
+  <span>Smartoai.code — built on open-source Strix (Apache-2.0)</span>
+  <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/welcome">Home</a> · <a href="/app">Open the app</a></span>
 </footer>
 </body>
 </html>

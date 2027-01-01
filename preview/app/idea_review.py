@@ -97,10 +97,19 @@ def _has(texts: dict[str, str], pattern: str, subset: list[str] | None = None) -
 # the review
 
 
-def review(root: Path | None) -> dict:
-    """Run the idea-validation checks over ``root``; never raises."""
+def review(root: Path | None, brief: dict | None = None) -> dict:
+    """Run the idea-validation checks over ``root``; never raises.
+
+    ``brief`` is the optional user-supplied idea brief from the scan form
+    (``name``, ``problem``, ``audience``, ``monetisation``,
+    ``competitors``, ``differentiation``). When present, Spark also checks
+    brief-vs-repo consistency and runs a deterministic demand simulation
+    (brief completeness + traction signals in the text); the result rides
+    along as ``demand`` in the returned dict.
+    """
     if root is None or not Path(root).is_dir():
-        return {"available": False, "files_examined": 0, "checks": [], "summary": {}}
+        return {"available": False, "files_examined": 0, "checks": [], "summary": {},
+                "demand": {}}
     texts = _collect(Path(root))
     checks: list[dict] = []
     manifests = _manifest_data(texts)
@@ -264,6 +273,8 @@ def review(root: Path | None) -> dict:
             "Give the project a name in the manifest and as the README's # title.", ""))
 
     checks.extend(_wave13_idea_checks(texts))
+    brief_checks, demand = _wave14_idea_brief_checks(texts, brief)
+    checks.extend(brief_checks)
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -273,7 +284,174 @@ def review(root: Path | None) -> dict:
         "files_examined": len(texts),
         "checks": checks,
         "summary": summary,
+        "demand": demand,
     }
+
+def _wave14_idea_brief_checks(texts: dict[str, str], brief: dict | None) -> tuple[list[dict], dict]:
+    """Spark wave-14: consume the user's idea brief + run the demand simulation.
+
+    The brief is what the visitor typed when they picked Overall or Spark
+    (problem, audience, monetisation, competitors, differentiation). Spark
+    cross-checks it against the upload and scores demand with a transparent,
+    deterministic rubric over brief completeness plus traction signals in
+    the repo text — no web data is touched (the sandbox is offline), and the
+    rubric is reported verbatim so the score can be argued with.
+    """
+    out: list[dict] = []
+    brief = brief if isinstance(brief, dict) else {}
+
+    def _f(key: str) -> str:
+        return str(brief.get(key) or "").strip()
+
+    name = _f("name")
+    problem = _f("problem")
+    audience = _f("audience")
+    money = _f("monetisation") or _f("monetization")
+    rivals = _f("competitors")
+    edge = _f("differentiation")
+    if not any([name, problem, audience, money, rivals, edge]):
+        out.append(_check(
+            "idea-brief-missing", "An idea brief was supplied for the demand check",
+            "needs-review", "medium",
+            "No idea brief accompanied this scan, so Spark judged the repo alone. "
+            "Picking Overall or Spark with a short brief (the problem, who it's for, "
+            "how it makes money, who already competes) turns this from a README "
+            "review into a real demand simulation.",
+            "Re-run with an idea brief: problem, audience, monetisation, competitors, "
+            "and what makes this different.", ""))
+        return out, {"score": None, "brief_supplied": False, "signals": [],
+                     "note": "no brief supplied — repo-only read"}
+
+    corpus = ("\n".join(texts.values())[:400_000] + "\n" +
+              " ".join([name, problem, audience, money, rivals, edge])).lower()
+    signals: list[str] = []
+
+    if name:
+        slug = re.sub(r"[^a-z0-9]+", "", name.lower())
+        hay = re.sub(r"[^a-z0-9]+", "", corpus)
+        if slug and len(slug) >= 3 and slug in hay:
+            out.append(_check(
+                "idea-brief-name-match", "The brief's app name matches the upload",
+                "pass", "low",
+                f"The brief names the app '{name}' and the upload uses the same name "
+                "— pitch and repo agree.", "", ""))
+            signals.append(f"name '{name}' matches the upload")
+        else:
+            out.append(_check(
+                "idea-brief-name-match", "The brief's app name matches the upload",
+                "issue", "medium",
+                f"The brief calls the app '{name}', but that name never appears in "
+                "the upload — pitch and repo disagree, which confuses reviewers, "
+                "users and anyone trying to search for it.",
+                "Align the brief and the repo name (or explain the rename in the README).", ""))
+
+    if len(problem) >= 40:
+        out.append(_check(
+            "idea-brief-problem", "The brief states a concrete problem", "pass", "low",
+            f"The brief describes the problem in {len(problem)} characters — enough "
+            "specifics to simulate demand against.", "", ""))
+        signals.append("problem stated concretely")
+    elif problem:
+        out.append(_check(
+            "idea-brief-problem", "The brief states a concrete problem", "needs-review", "medium",
+            "The problem is stated very thinly — a demand check needs the who-pays-where-it-hurts detail.",
+            "Expand the problem statement: who's hurting, how often, what they do today instead.", ""))
+    else:
+        out.append(_check(
+            "idea-brief-problem", "The brief states a concrete problem", "issue", "medium",
+            "The brief never says what problem this solves — without a problem there is no demand to simulate.",
+            "State the problem in the user's words (one or two sentences is plenty).", ""))
+
+    if len(audience) >= 20:
+        out.append(_check(
+            "idea-brief-audience", "The brief names who this is for", "pass", "low",
+            "The brief names a specific audience — market size and channels can be reasoned about.",
+            "", ""))
+        signals.append("audience named")
+    elif audience:
+        out.append(_check(
+            "idea-brief-audience", "The brief names who this is for", "needs-review", "medium",
+            "The audience is named too vaguely to size a market ('everyone' is not an audience).",
+            "Narrow the audience: a slice small enough to reach this week.", ""))
+    else:
+        out.append(_check(
+            "idea-brief-audience", "The brief names who this is for", "issue", "medium",
+            "The brief never says who this is for — demand cannot be simulated for an unnamed market.",
+            "Name the first audience (role + context, e.g. 'solo founders launching on Product Hunt').", ""))
+
+    if money:
+        out.append(_check(
+            "idea-brief-monetisation", "The brief states how it makes money", "pass", "low",
+            f"Monetisation is stated ('{money[:80]}') — pricing power can be sanity-checked.",
+            "", ""))
+        signals.append("monetisation stated")
+    else:
+        out.append(_check(
+            "idea-brief-monetisation", "The brief states how it makes money", "needs-review", "medium",
+            "No monetisation path in the brief — 'free forever' is a strategy only if it's said out loud with a reason.",
+            "State the pricing model (free / freemium / paid) and the first paid conversion you expect.", ""))
+
+    if rivals:
+        out.append(_check(
+            "idea-brief-competitors", "Competitor research was supplied", "pass", "low",
+            "Competitors are named in the brief — the niche can be checked for crowding.",
+            "", ""))
+        signals.append("competitors researched")
+    else:
+        out.append(_check(
+            "idea-brief-competitors", "Competitor research was supplied", "needs-review", "medium",
+            "No competitor research in the brief — Spark cannot tell a blue ocean from a bloodbath.",
+            "List the 2-3 closest alternatives users would pick instead, and why they'd switch.", ""))
+
+    if edge:
+        out.append(_check(
+            "idea-brief-differentiation", "The brief states the edge", "pass", "low",
+            "A differentiation claim is on the table and can be tested against the repo.",
+            "", ""))
+        signals.append("differentiation claimed")
+    else:
+        out.append(_check(
+            "idea-brief-differentiation", "The brief states the edge", "needs-review", "low",
+            "No differentiation stated — 'AI-powered' alone does not survive contact with an incumbent.",
+            "Say the one thing this does that the named alternatives don't (or do 10x cheaper/faster).", ""))
+
+    traction_hits = re.findall(
+        r"\b(waitlist|[\d][\d,.]*\s*(users|customers|signups|downloads|subscribers)|"
+        r"\$[\d,.]+\s*(mrr|arr|revenue)|\$\d[\d,.]*k\s+(mrr|arr)|product\s*hunt|hacker\s*news|"
+        r"featured\s+on|trending\s+on|#\d+\s+on)\b", corpus)
+    if traction_hits:
+        out.append(_check(
+            "idea-demand-traction-signal", "Demand/traction evidence exists in the text",
+            "pass", "low",
+            "Traction language found in the brief/repo (" +
+            "; ".join(sorted({h[0] for h in traction_hits}))[:120] +
+            ") — real demand signals, not just hopes.", "", ""))
+        signals.append("traction signal present in text")
+    else:
+        out.append(_check(
+            "idea-demand-traction-signal", "Demand/traction evidence exists in the text",
+            "needs-review", "low",
+            "No traction evidence found anywhere in the brief or repo (users, waitlist, revenue, launches). "
+            "That's fine pre-launch — but the demand simulation below then rests on the pitch alone.",
+            "Add any real traction signal you have (waitlist count, beta users, launch reactions) to the brief.", ""))
+
+    score = ((25 if len(problem) >= 40 else 10 if problem else 0) +
+             (20 if len(audience) >= 20 else 8 if audience else 0) +
+             (20 if money else 0) +
+             (15 if rivals else 0) +
+             (10 if edge else 0) +
+             (10 if traction_hits else 0))
+    demand = {
+        "score": score,
+        "brief_supplied": True,
+        "signals": signals,
+        "model": "deterministic rubric (problem 25, audience 20, monetisation 20, "
+                 "competitor research 15, differentiation 10, traction evidence 10) "
+                 "over the brief + repo text; sandbox is offline, no web market data",
+        "note": "simulation, not a guarantee — argue with the rubric, then fix the gaps",
+    }
+    return out, demand
+
 
 # --------------------------------------------------------------------------
 # Wave 13: 48 product-clarity specs + 2 cross-file consistency checks.

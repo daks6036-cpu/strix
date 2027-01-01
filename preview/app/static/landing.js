@@ -58,13 +58,13 @@
 
   /* ------------------------------------------------- reviewfloor start */
   var FOCUS = {
-    clause: { label: "Clause — Legal", note: "only the 120 legal & compliance checks run." },
-    shield: { label: "Shield — Security", note: "only the 392-rule sweep runs — with sandbox proof execution." },
-    spark:  { label: "Spark — Idea validation", note: "only idea & product validation runs." },
-    loop:   { label: "Loop — Functional testing", note: "only the test & performance review runs." },
-    patch:  { label: "Patch — Build quality", note: "only build-quality checks run." },
-    pixel:  { label: "Pixel — Look & AI slop", note: "only the visual-design and AI-slop review runs." },
-    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 941-agent swarm behind it." },
+    clause: { label: "Clause — Legal", note: "Clause the lawyer reads it like a case file: only the 120 legal & compliance checks run, hunting issues you could actually win with." },
+    shield: { label: "Shield — Security", note: "Shield the hacker boots your app in a sealed sandbox and attacks the running code — SQLi, XSS, traversal, login bypass — journaling every probe. Plus the 392-rule sweep." },
+    spark:  { label: "Spark — Idea validation", note: "Spark the researcher checks the pitch, audience, money and competition — add the idea brief below and it simulates demand against your repo." },
+    loop:   { label: "Loop — Functional testing", note: "Loop the chaos tester asks “what happens if we do THIS?” — huge inputs, malformed JSON, missing fields, boundary ids, shelled against the running app." },
+    patch:  { label: "Patch — Build quality", note: "Patch the engineer reviews how it's actually built — CI, lockfiles, Docker pins, scripts — like a senior engineer reviewing a PR." },
+    pixel:  { label: "Pixel — Look & AI slop", note: "Pixel the artist judges the app as art: AI-slop signals and a design-token audit, painter's eye on." },
+    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 941-agent swarm behind it, live hack and chaos shelling included. The clock is on screen the whole way." },
   };
   var NAME_TO_FOCUS = {
     Clause: "clause", Shield: "shield", Spark: "spark", Loop: "loop",
@@ -99,6 +99,9 @@
       if (focusNote) {
         focusNote.innerHTML = "<b>" + FOCUS[id].label + ":</b> " + FOCUS[id].note;
       }
+      /* Overall and Spark ask about the idea — Spark simulates demand from it. */
+      var ideaBox = document.getElementById("rf-idea");
+      if (ideaBox) ideaBox.hidden = !(id === "spark" || id === "merge");
       var runName = document.getElementById("rf-run-name");
       if (runName) runName.textContent = FOCUS[id].label.split(" — ")[0];
     }
@@ -287,7 +290,7 @@
             var strip = statRules.closest(".hero-index");
             if (strip) strip.setAttribute("aria-label", "Seven agents, " + rules + " security rules, one launch verdict");
           }
-          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules, legal_checks: d.legal_checks, slop_checks: d.slop_checks, test_checks: d.test_checks, build_checks: d.build_checks, idea_checks: d.idea_checks };
+          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules, legal_checks: d.legal_checks, slop_checks: d.slop_checks, test_checks: d.test_checks, build_checks: d.build_checks, idea_checks: d.idea_checks, poc_rules: d.poc_rules, redteam_probes: d.redteam_probes };
           document.querySelectorAll("[data-fnd]").forEach(function (el) {
             var v = FND[el.getAttribute("data-fnd")];
             if (v != null) {
@@ -345,6 +348,18 @@
       if (focusNote) focusNote.textContent = "Creating your guest scan…";
       var body = { title: titleFromFiles() };
       if (currentFocus !== "merge") body.focus = currentFocus;
+      var ideaBox = document.getElementById("rf-idea");
+      if (ideaBox && !ideaBox.hidden) {
+        var idea = {};
+        [["name", "rf-idea-name"], ["problem", "rf-idea-problem"], ["audience", "rf-idea-audience"],
+         ["monetisation", "rf-idea-money"], ["competitors", "rf-idea-rivals"], ["differentiation", "rf-idea-edge"]]
+          .forEach(function (pair) {
+            var el = document.getElementById(pair[1]);
+            var v = el && el.value ? el.value.trim() : "";
+            if (v) idea[pair[0]] = v;
+          });
+        if (Object.keys(idea).length) body.idea = idea;
+      }
       apiJson("POST", "/api/chats", body)
         .then(function (chat) {
           if (focusNote) focusNote.textContent = "Uploading " + picked.length + " file(s) — the scan starts as soon as they land…";

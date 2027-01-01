@@ -311,19 +311,28 @@ class AgentContext:
         self.input_summary = ""
         self.output_summary: dict = {}
 
+    def _live_entry(self, live: dict) -> dict:
+        # Seeded by _live_init, but never trust it: pseudo-agents (Patch/Spark
+        # in Overall runs) must not KeyError the whole pipeline.
+        return live["agents"].setdefault(
+            self.agent["id"],
+            {"name": self.agent.get("name", self.agent["id"]), "status": "running",
+             "findings": 0, "log_tail": "", "seconds": 0.0})
+
     def line(self, text: str) -> None:
         self.log.append({"t": _iso(), "line": text})
         live = RUNNING.get(self.chat_id)
         if live is not None:
-            live["agents"][self.agent["id"]]["log_tail"] = text
-            live["agents"][self.agent["id"]]["status"] = "running"
+            entry = self._live_entry(live)
+            entry["log_tail"] = text
+            entry["status"] = "running"
 
     def start(self, input_summary: str) -> None:
         self.input_summary = input_summary
         _run_row_update(self.row_id, status="running", input=input_summary, started_at=_iso())
         live = RUNNING.get(self.chat_id)
         if live is not None:
-            entry = live["agents"][self.agent["id"]]
+            entry = self._live_entry(live)
             entry["status"] = "running"
             entry["started_at"] = _iso()
 
@@ -340,7 +349,7 @@ class AgentContext:
         )
         live = RUNNING.get(self.chat_id)
         if live is not None:
-            entry = live["agents"][self.agent["id"]]
+            entry = self._live_entry(live)
             entry["status"] = status
             entry["findings"] = findings
             entry["finished_at"] = _iso()
@@ -924,7 +933,7 @@ PSEUDO_AGENTS = {
         "input": "The chat record and its uploaded source.",
         "output": "Build-quality findings from the focused Patch run.",
         "tools": ["build_review"],
-        "runs_when": "Only when Patch is the picked agent for a focused run.",
+        "runs_when": "When Patch leads a focused run, and inside every Overall (Merge) run.",
         "done_when": "The build review over the source tree has finished.",
         "categories": [],
     },
@@ -934,7 +943,7 @@ PSEUDO_AGENTS = {
         "input": "The chat record and its uploaded source.",
         "output": "Idea-validation findings from the focused Spark run.",
         "tools": ["idea_review"],
-        "runs_when": "Only when Spark is the picked agent for a focused run.",
+        "runs_when": "When Spark leads a focused run, and inside every Overall (Merge) run.",
         "done_when": "The idea review over the source tree has finished.",
         "categories": [],
     },
@@ -950,9 +959,11 @@ def _live_init(chat_id: str, run_id: str, focus: str | None = None) -> None:
                               "log_tail": "", "seconds": 0.0}
                    for a in AGENTS},
     }
-    if focus in PSEUDO_AGENTS:
-        RUNNING[chat_id]["agents"][focus] = {
-            "name": PSEUDO_AGENTS[focus]["name"], "status": "queued",
+    _seed_pseudo = ([focus] if focus in PSEUDO_AGENTS
+                    else list(PSEUDO_AGENTS) if focus in (None, "merge") else [])
+    for _pid in _seed_pseudo:
+        RUNNING[chat_id]["agents"][_pid] = {
+            "name": PSEUDO_AGENTS[_pid]["name"], "status": "queued",
             "findings": 0, "log_tail": "", "seconds": 0.0}
 
 
@@ -1016,15 +1027,24 @@ def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
 
 
 def _run_focused_review(chat_id: str, run_id: str, agent: dict, engine, root,
-                        category: str, source: str, label: str) -> dict:
+                        category: str, source: str, label: str,
+                        brief: dict | None = None, persona_line: str = "") -> dict:
     """Run one checklist-style engine (Patch/Spark) as a focused stage."""
     ctx = AgentContext(chat_id, agent, run_id)
     ctx.start(f"chat={chat_id} focus={agent['id']}")
+    if persona_line:
+        ctx.line(persona_line)
     try:
         if root is None:
             ctx.inactive("no source tree is attached to this chat")
             return {"available": False}
-        out = engine.review(root)
+        if brief:
+            try:
+                out = engine.review(root, brief)
+            except TypeError:
+                out = engine.review(root)
+        else:
+            out = engine.review(root)
         items: list[dict] = []
         for chk in out.get("checks") or []:
             if chk.get("status") != "issue":
@@ -1055,7 +1075,10 @@ def _run_focused_review(chat_id: str, run_id: str, agent: dict, engine, root,
                  f"{summ.get('not-applicable', 0)} not applicable. "
                  f"{added} finding(s) recorded, {attributed} already present.")
         stats = {"files_examined": out.get("files_examined", 0),
-                 "summary": summ, "new_findings": added, "attributed": attributed}
+                 "summary": summ, "new_findings": added, "attributed": attributed,
+                 "brief_supplied": bool(brief)}
+        if isinstance(out.get("demand"), dict):
+            stats["demand"] = out["demand"]
         ctx.finish("done", stats, findings=added)
         return stats
     except Exception as exc:  # noqa: BLE001
@@ -1080,6 +1103,30 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
         sctx.start(f"chat={chat_id} focus={focus}")
         sctx.inactive(f"Skipped — focused run: only {_focus_label} runs.")
         results[agent_id] = {"skipped_focus": focus}
+
+    def _skip_pseudo(pseudo_id: str) -> None:
+        sctx = AgentContext(chat_id, PSEUDO_AGENTS[pseudo_id], run_id)
+        sctx.start(f"chat={chat_id} focus={focus}")
+        sctx.inactive(f"Skipped — focused run: only {_focus_label} runs.")
+        results[pseudo_id] = {"skipped_focus": focus}
+
+    # Shield's red team and Loop's chaos tester attack the SAME booted
+    # sandbox copy; run it once per pipeline and share the journal.
+    _rt_cache: dict = {}
+
+    def _redteam_once() -> dict:
+        if "result" not in _rt_cache:
+            result = {"booted": False, "journal": [], "findings": [],
+                      "boot_error": "no source tree attached", "seconds": 0.0,
+                      "kind": None, "proved": 0, "suspected": 0}
+            if root is not None:
+                try:
+                    import redteam  # noqa: PLC0415
+                    result = redteam.attack(root)
+                except Exception as exc:  # noqa: BLE001
+                    result["boot_error"] = f"red-team unavailable: {exc}"
+            _rt_cache["result"] = result
+        return _rt_cache["result"]
 
     try:
         # ---- orchestrator opens the run
@@ -1209,6 +1256,42 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 if nothing:
                     ctx.inactive("no file in this upload matches this agent's scope")
                     continue
+                if agent_id == "static-analysis":
+                    # Shield, red team: boot the app in a sandbox and hack the
+                    # running code for real. Proved exploits land as findings
+                    # with request/response evidence; the full journal is kept
+                    # in the run stats ("notes everything").
+                    rt = _redteam_once()
+                    rt_journal = rt.get("journal") or []
+                    hack_items = [f for f in (rt.get("findings") or [])
+                                  if f.get("category") == "redteam"]
+                    items = items + hack_items
+                    stats.update({
+                        "redteam_booted": bool(rt.get("booted")),
+                        "redteam_kind": rt.get("kind"),
+                        "redteam_seconds": rt.get("seconds"),
+                        "redteam_probes": len(rt_journal),
+                        "redteam_proved": rt.get("proved") or 0,
+                        "redteam_suspected": rt.get("suspected") or 0,
+                        "redteam_boot_error": rt.get("boot_error") or "",
+                        "redteam_journal": rt_journal[:40],
+                        "redteam_new": len(hack_items),
+                    })
+                    if rt.get("booted"):
+                        ctx.line(f"Shield (red team): booted this app in a sealed sandbox copy "
+                                 f"({rt.get('kind')}, {rt.get('seconds')}s) and attacked the running code — "
+                                 f"{len(rt_journal)} probe(s) journalled, {rt.get('proved') or 0} proved "
+                                 f"exploit(s), {rt.get('suspected') or 0} suspected. {len(hack_items)} "
+                                 f"live-exploit finding(s) recorded with request/response evidence.")
+                        for _j in rt_journal:
+                            if _j.get("verdict") in ("proved", "suspected"):
+                                ctx.line(f"  hit: {_j.get('method')} {_j.get('target')} "
+                                         f"[{_j.get('probe')}] → {_j.get('status')} ({_j.get('verdict')})")
+                    else:
+                        ctx.line(f"Shield (red team): could not boot this app in the sandbox "
+                                 f"({rt.get('boot_error') or 'unknown reason'}). The static rules above "
+                                 f"still cover the code; dynamic proof needs a bootable entrypoint "
+                                 f"(Flask/FastAPI/WSGI app object or a node listen() server).")
                 added, attributed = _merge_findings(chat_id, agent, items)
                 total_added += added
                 ctx.line(f"{len(items)} engine matches → {added} new findings recorded, "
@@ -1224,6 +1307,9 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
         if focus == "pixel":
             ctx = AgentContext(chat_id, AGENT_BY_ID["static-analysis"], run_id)
             ctx.start(f"chat={chat_id} focus=pixel")
+            ctx.line("Pixel, artist mode: stepping back to look at this app as art — hunting "
+                     "machine-generated slop, generic sameness and craft problems that make "
+                     "people put it down.")
             try:
                 import slop_review  # noqa: PLC0415
                 if root is None:
@@ -1264,19 +1350,29 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 ctx.line(f"Pixel slop review failed: {exc}")
                 ctx.finish("error", {"error": str(exc)})
 
-        # ---- Patch / Spark focused runs: build-quality & idea reviews
-        if focus == "patch":
+        # ---- Patch / Spark: build-quality & idea reviews.
+        # They run as focused stages AND inside Overall (Merge/full) runs, so
+        # an Overall sweep really does cover every expert.
+        _idea_brief = (chat or {}).get("idea") if isinstance((chat or {}).get("idea"), dict) else None
+        if focus == "patch" or focus in (None, "merge"):
             import build_review  # noqa: PLC0415
             results["patch"] = _run_focused_review(
                 chat_id, run_id, PSEUDO_AGENTS["patch"], build_review, root,
-                "build-quality", "build-quality", "Patch build-quality")
+                "build-quality", "build-quality", "Patch build-quality",
+                persona_line="Patch, engineer mode: checking how this is actually built — CI, lockfiles, Docker pins, scripts — the way a senior engineer reviews a PR before merge.")
             total_added += (results.get("patch") or {}).get("new_findings") or 0
-        if focus == "spark":
+        else:
+            _skip_pseudo("patch")
+        if focus == "spark" or focus in (None, "merge"):
             import idea_review  # noqa: PLC0415
             results["spark"] = _run_focused_review(
                 chat_id, run_id, PSEUDO_AGENTS["spark"], idea_review, root,
-                "idea-validation", "idea-validation", "Spark idea-validation")
+                "idea-validation", "idea-validation", "Spark idea-validation", brief=_idea_brief,
+                persona_line="Spark, researcher mode: does this idea have demand? Checking the pitch, who it's for, how it makes money, who already competes — and simulating the market from the signals in the repo."
+                + ("" if _idea_brief else " No idea brief was supplied, so Spark judges from the README/repo alone — sharper with a brief (problem, audience, monetisation)."))
             total_added += (results.get("spark") or {}).get("new_findings") or 0
+        else:
+            _skip_pseudo("spark")
 
         if focus not in (None, "merge", "clause"):
             _skip("legal-compliance")
@@ -1284,6 +1380,9 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
             # ---- legal & compliance review
             ctx = AgentContext(chat_id, AGENT_BY_ID["legal-compliance"], run_id)
             ctx.start(f"chat={chat_id}")
+            ctx.line("Clause, lawyer mode: reading this upload like opposing counsel — checking "
+                     "privacy, terms, licensing, claims and consumer rules for issues you could "
+                     "actually win with. Only provable issues become findings.")
             try:
                 import legal_review  # noqa: PLC0415
                 legal_agent = AGENT_BY_ID["legal-compliance"]
@@ -1449,10 +1548,45 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
             ctx.start(f"chat={chat_id}")
             try:
                 vstats = _run_verification(ctx, root, chat_id)
-                if vstats["checked"] == 0:
-                    ctx.inactive("this chat has no findings to verify")
+                chaos_added = 0
+                if root is not None:
+                    # Loop, chaos mode: "what happens if we do THIS?" — throw
+                    # garbage at the running app (huge inputs, malformed JSON,
+                    # missing/wrong-typed fields, boundary ids, method swaps)
+                    # and record every crash or leak. Shares Shield's booted
+                    # sandbox + journal via _redteam_once().
+                    rt = _redteam_once()
+                    chaos_items = [f for f in (rt.get("findings") or [])
+                                   if f.get("category") == "chaos"]
+                    ctx.line("Loop (chaos mode): \"what happens if we do THIS?\" Throwing strange "
+                             "situations at the running app — huge inputs, malformed JSON, missing "
+                             "and wrong-typed fields, boundary ids, duplicate parameters, wrong "
+                             "HTTP methods — and writing down everything that breaks.")
+                    if rt.get("booted"):
+                        if chaos_items:
+                            chaos_added, chaos_attr = _merge_findings(
+                                chat_id, AGENT_BY_ID["verification"], chaos_items)
+                            ctx.line(f"Loop chaos shelling over: the app broke or leaked on "
+                                     f"{len(chaos_items)} chaos probe(s) ({chaos_added} new "
+                                     f"finding(s), {chaos_attr} already present) — see the "
+                                     f"chaos-tester findings for the exact payloads.")
+                        else:
+                            ctx.line("Loop chaos shelling over: the app survived every strange "
+                                     "situation thrown at it — no crashes, no leaked internals. "
+                                     "Boring is good.")
+                    else:
+                        ctx.line(f"Loop chaos shelling over: could not boot this app in the sandbox "
+                                 f"({rt.get('boot_error') or 'unknown reason'}), so live chaos testing "
+                                 f"was skipped; the static test/performance review above still ran.")
+                    vstats.update({"chaos_hits": len(chaos_items), "chaos_new": chaos_added,
+                                   "redteam_booted": bool(rt.get("booted")),
+                                   "redteam_kind": rt.get("kind"),
+                                   "redteam_seconds": rt.get("seconds")})
+                if vstats["checked"] == 0 and not chaos_added and not vstats.get("test_new"):
+                    ctx.inactive("this chat has no findings to verify and chaos testing found nothing broken")
                 else:
-                    ctx.finish("done", vstats, findings=0)
+                    ctx.finish("done", vstats,
+                               findings=chaos_added + (vstats.get("test_new") or 0))
                 results["verification"] = vstats
             except Exception as exc:  # noqa: BLE001
                 ctx.line(f"Verification failed: {exc}")
@@ -1485,16 +1619,18 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     "status": entry.get("status") or "idle",
                     "findings": entry.get("findings") or 0,
                     "seconds": entry.get("seconds") or 0.0,
+                    "output": entry.get("output") or {},
                 })
-            if focus in PSEUDO_AGENTS:
-                _pa = PSEUDO_AGENTS[focus]
-                _entry = (live.get("agents") or {}).get(_pa["id"]) or {}
-                agent_states.append({
-                    "id": _pa["id"], "name": _pa["name"],
-                    "status": _entry.get("status") or "idle",
-                    "findings": _entry.get("findings") or 0,
-                    "seconds": _entry.get("seconds") or 0.0,
-                })
+            for _pid, _pa in PSEUDO_AGENTS.items():
+                if focus in (None, "merge") or focus == _pid:
+                    _entry = (live.get("agents") or {}).get(_pa["id"]) or {}
+                    agent_states.append({
+                        "id": _pa["id"], "name": _pa["name"],
+                        "status": _entry.get("status") or "idle",
+                        "findings": _entry.get("findings") or 0,
+                        "seconds": _entry.get("seconds") or 0.0,
+                        "output": _entry.get("output") or {},
+                    })
             chat_doc["agent_run"] = {
                 "run_id": run_id,
                 "status": "completed",

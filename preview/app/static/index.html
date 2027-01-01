@@ -228,7 +228,7 @@
             </div>
           </div>
           <div class="card">
-            <div class="card-head"><h3>Who should review it?</h3><span class="side-note" id="focus-note">Full crew — every check runs</span></div>
+            <div class="card-head"><h3>Who should review it?</h3><span class="side-note" id="focus-note">Full crew — every expert runs, live hacker and chaos tester included</span></div>
             <div class="focus-picks" id="focus-picks" role="radiogroup" aria-label="Choose your reviewer">
               <button type="button" class="focus-pick" data-focus="clause" role="radio" aria-checked="false"><span class="mascot-face" style="--d:0s" aria-hidden="true"><img class="mf-badge" src="/mascots/clause.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/clause-work.webp" alt="" width="104" height="104"></span><b>Clause</b><span>Legal</span></button>
               <button type="button" class="focus-pick" data-focus="shield" role="radio" aria-checked="false"><span class="mascot-face" style="--d:0.25s" aria-hidden="true"><img class="mf-badge" src="/mascots/shield.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/shield-work.webp" alt="" width="104" height="104"></span><b>Shield</b><span>Security</span></button>
@@ -237,6 +237,36 @@
               <button type="button" class="focus-pick" data-focus="patch" role="radio" aria-checked="false"><span class="mascot-face" style="--d:1s" aria-hidden="true"><img class="mf-badge" src="/mascots/patch.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/patch-work.webp" alt="" width="104" height="104"></span><b>Patch</b><span>Build</span></button>
               <button type="button" class="focus-pick" data-focus="pixel" role="radio" aria-checked="false"><span class="mascot-face" style="--d:1.25s" aria-hidden="true"><img class="mf-badge" src="/mascots/pixel.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/pixel-work.webp" alt="" width="104" height="104"></span><b>Pixel</b><span>Look &amp; slop</span></button>
               <button type="button" class="focus-pick on" data-focus="merge" role="radio" aria-checked="true"><span class="mascot-face" style="--d:1.5s" aria-hidden="true"><img class="mf-badge" src="/mascots/merge.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/merge-work.webp" alt="" width="104" height="104"></span><b>Merge</b><span>Overall — full crew</span></button>
+            </div>
+          </div>
+          <div class="card" id="idea-brief-card">
+            <div class="card-head"><h3>Tell Spark about the idea</h3><span class="side-note">Optional — powers the demand simulation</span></div>
+            <p class="form-note" style="margin-top:0">Spark is a researcher: it checks who wants this, who pays, and who already competes. A few lines of context turn the idea review from a README read into a demand simulation. Shown for Overall and Spark scans.</p>
+            <div class="form-row">
+              <label class="field"><span>App name</span>
+                <input id="idea-name" maxlength="60" placeholder="For example: ShopSphere" />
+              </label>
+              <label class="field"><span>Who is it for?</span>
+                <input id="idea-audience" maxlength="240" placeholder="Solo Shopify sellers doing under $50k/month" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>The problem it solves</span>
+                <input id="idea-problem" maxlength="400" placeholder="Their product pages crash during flash-sale traffic spikes…" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>How it makes money</span>
+                <input id="idea-money" maxlength="240" placeholder="$9/month per store after a free trial" />
+              </label>
+              <label class="field"><span>Who already competes?</span>
+                <input id="idea-rivals" maxlength="300" placeholder="Shopify native, WooCommerce, freelancers…" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>What makes it different?</span>
+                <input id="idea-edge" maxlength="300" placeholder="Survives 100× traffic spikes with zero ops work" />
+              </label>
             </div>
           </div>
           <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Upload source code">

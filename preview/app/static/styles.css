@@ -745,6 +745,7 @@ code, pre { font-family: var(--font-mono); }
 .pipeline .p-node.done { color: var(--ok); border-color: rgba(var(--ok-rgb), 0.4); }
 .pipeline .p-node.error { color: var(--bad); border-color: rgba(var(--bad-rgb), 0.4); }
 .pipeline .p-arrow { color: var(--dim); font-size: var(--fs-xs); }
+.pipeline .p-secs { font-family: var(--font-mono, monospace); font-size: 10px; color: var(--dim); font-weight: 500; }
 
 /* ------------------------------------------------------------------ tables */
 
