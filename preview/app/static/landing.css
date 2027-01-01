@@ -370,3 +370,44 @@ section.about-section { background: transparent; }
 .rf-idea-note { font-size: 12px; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
 @media (max-width: 560px) { .rf-idea-grid { grid-template-columns: 1fr; } }
 .brief-dialog { max-height: calc(100dvh - 40px); overflow-y: auto; scrollbar-width: thin; }
+
+/* Wave 16: 3D pointer tilt, flipping expert portraits, layered hero depth.
+   The tilt engine mirrors the app's (delegation + rAF, bails on reduced
+   motion / touch). Expert faces flip work→pose in 3D on hover. */
+[data-tilt] { transform-style: preserve-3d; will-change: transform; transition: transform .45s cubic-bezier(.2,.7,.3,1), border-color .2s ease, box-shadow .25s ease; }
+[data-tilt].tilt-live { transition: transform .09s linear, border-color .2s ease, box-shadow .25s ease; }
+.tilt-glare { position: relative; }
+.tilt-glare::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(440px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.22), transparent 46%); opacity: 0; transition: opacity .3s ease; pointer-events: none; z-index: 1; }
+.tilt-glare.tilt-live::after { opacity: 1; }
+.expert-card[data-tilt]:hover, .handoff-card[data-tilt]:hover, .fnd-source-card[data-tilt]:hover { box-shadow: 0 14px 34px rgba(76,29,149,.18); }
+
+.expert-face { position: relative; width: 64px; height: 64px; margin-bottom: 10px; perspective: 520px; }
+.expert-face img { position: absolute; inset: 0; width: 64px; height: 64px; margin: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; transition: transform .6s cubic-bezier(.25,.8,.3,1); }
+.expert-face img.ef-pose { transform: rotateY(180deg); }
+
+.mascot-face { perspective: 420px; }
+.mascot-face img { backface-visibility: hidden; -webkit-backface-visibility: hidden; transition: transform .55s cubic-bezier(.25,.8,.3,1); }
+.mascot-face .mf-work { opacity: 1; transform: rotateY(180deg); transition: transform .55s cubic-bezier(.25,.8,.3,1); }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .expert-card:hover .expert-face img.ef-work, .expert-card:focus-within .expert-face img.ef-work { transform: rotateY(180deg); }
+  .expert-card:hover .expert-face img.ef-pose, .expert-card:focus-within .expert-face img.ef-pose { transform: rotateY(360deg); }
+  .rf-agent:hover .mascot-face .mf-badge, .rf-agent:focus-visible .mascot-face .mf-badge { transform: rotateY(180deg); }
+  .rf-agent:hover .mascot-face .mf-work, .rf-agent:focus-visible .mascot-face .mf-work { transform: rotateY(360deg); }
+  [data-reveal].will-reveal { transform: perspective(950px) rotateX(10deg) translateY(26px); transform-origin: 50% 100%; }
+}
+
+/* Hero copy floats in real depth: each layer sits on its own Z plane and
+   the pointer parallax (landing.js) swings the whole stack gently. The
+   entrance animation must not hold a forwards fill, or it would permanently
+   override the parallax transform. */
+.hero-copy { animation-fill-mode: backwards; transform-style: preserve-3d; will-change: transform; }
+@media (hover: hover) and (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .hero-copy .flag { transform: translateZ(18px); }
+  .hero-copy h1 { transform: translateZ(46px); }
+  .hero-desc { transform: translateZ(26px); }
+  .hero-actions { transform: translateZ(34px); }
+  .hero-index { transform: translateZ(14px); }
+}
+
+.button:not(:disabled):active, .icon-button:active, .chip-button:active { transform: translateY(0) scale(.97); }

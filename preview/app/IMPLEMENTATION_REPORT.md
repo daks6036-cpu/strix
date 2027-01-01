@@ -1718,3 +1718,57 @@ next steps instead of a dead page.
   honest zeros); browser checks **73/73** (foundation count-up check made
   race-proof by polling the joined counters — it had sampled the 0
   placeholders once under load).
+
+## Addendum 22 — Wave 16: real 3D depth + micro-interactions everywhere
+
+The console already had a wave-7 pointer-tilt engine, but it only covered
+the stat cards and meters; the landing was flat outside its WebGL studio,
+and mascot "interaction" was a 2D crossfade. Wave 16 extends genuine CSS
+3D (perspective transforms, preserve-3d layering, backface-hidden flips)
+across both surfaces, all gated for reduced-motion and touch.
+
+- **App console**: tilt + glare extended to the wave-15 widgets (dashboard
+  hero at 3°, severity/verification cards at 4°, crew tiles at 8°, engine
+  tiles at 7°). Mascot faces now **coin-flip in 3D** on hover/focus —
+  badge rotates to its work portrait (backface-hidden pair, 0.55s) — in
+  the new-scan picker and dashboard crew tiles, keeping the pop. The
+  security dial pops in with a rotateX/scale spring when meters appear.
+  Buttons press physically (translateY + scale .97, hover shadow), nav
+  items slide 3px on hover, and running pipeline nodes breathe with a
+  perspective pulse + accent glow.
+- **Landing**: the same tilt engine (new `initFx3d` in `landing.js`,
+  auto-tagging expert/handoff/source cards) with glare on the light
+  palette. Expert portraits flip work→**pose** art on hover (second
+  `<img>` per card, 0.6s flip). The hero copy sits on real Z planes
+  (flag 18px, headline 46px, description 26px, actions 34px, index 14px)
+  inside a preserve-3d stack that swings gently toward the pointer with
+  lerped parallax; the copy-in animation fill was switched to
+  `backwards` so it no longer permanently overrides the parallax
+  transform. Section reveals fold in with perspective rotateX(10deg) —
+  anchored at the **bottom edge** (`transform-origin: 50% 100%`): a top
+  anchor made tall below-fold blocks project ~19px wider than the phone
+  viewport (visual overflow), the bottom anchor never exceeds layout.
+  Hero Z-layers are desktop-only (hover-capable, ≥821px, motion-ok) so
+  phones keep the calm static stack. Start-panel picker mascots flip
+  too, and buttons press with scale.
+- **Gating (both surfaces)**: tilt/parallax/flips require fine pointer +
+  no-preference motion; flips additionally require `hover: hover`.
+  Reduced-motion users get fully static faces and no tilt (tested).
+
+### Evidence (executed this run)
+- Browser probes: crew tile tilt `perspective(950px) rotateX(1.6deg)
+  rotateY(2.24deg)` with badge computed `matrix3d(-1, …)` after flip;
+  expert card tilt + `ef-work` at -1 (pose front); hero h1 computed
+  translateZ 46px inside preserve-3d, parallax inline transform live;
+  reduced-motion context leaves stat-card transform empty.
+- Screenshots (visually verified): `w16-dash-tilt.png` (Shield tile
+  tilted, glare, work portrait showing), `w16-hero.png`,
+  `w16-expert-final.png` (Shield card tilted, pose flipped in).
+- Suites: API **266/266** (unchanged backend); browser **80/80** — 7 new
+  wave-16 checks (tilt on/off incl. reduced-motion, both flips, hero
+  depth + parallax). Two test-authoring bugs found and fixed along the
+  way: the matrix parser counted the `3` in `matrix3d`, and the phone
+  overflow regression from the reveal fold (fixed by the bottom anchor,
+  not by relaxing the check). One concurrent-suite run crashed the
+  browser harness on a networkidle timeout under CPU contention; rerun
+  alone it is clean — the suites should not be run simultaneously.

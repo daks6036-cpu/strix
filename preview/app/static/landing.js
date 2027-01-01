@@ -390,3 +390,78 @@
     initStartPanel();
   }
 })();
+
+/* ------------------------------------------------ wave 16: 3D fx layer */
+/* Pointer-tilt cards (mirrors the app console's engine) plus a gentle
+   depth parallax on the hero copy: each layer already sits on its own
+   translateZ plane in landing.css, and the pointer swings the stack.
+   Disabled entirely for reduced-motion and coarse (touch) pointers. */
+(function initFx3d() {
+  "use strict";
+  if (!window.matchMedia) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!window.matchMedia("(pointer: fine)").matches) return;
+
+  var TAGS = [[".expert-card", "7"], [".handoff-card", "6"], [".fnd-source-card", "6"]];
+  TAGS.forEach(function (pair) {
+    document.querySelectorAll(pair[0]).forEach(function (el) {
+      if (!el.hasAttribute("data-tilt")) el.setAttribute("data-tilt", pair[1]);
+      el.classList.add("tilt-glare");
+    });
+  });
+
+  var live = null, raf = 0;
+  function apply(el, x, y) {
+    var r = el.getBoundingClientRect();
+    var px = (x - r.left) / Math.max(1, r.width);
+    var py = (y - r.top) / Math.max(1, r.height);
+    var max = parseFloat(el.getAttribute("data-tilt") || "6") || 6;
+    el.style.transform =
+      "perspective(950px) rotateX(" + ((0.5 - py) * max).toFixed(2) + "deg)" +
+      " rotateY(" + ((px - 0.5) * max).toFixed(2) + "deg)";
+    el.style.setProperty("--mx", (px * 100).toFixed(1) + "%");
+    el.style.setProperty("--my", (py * 100).toFixed(1) + "%");
+  }
+  document.addEventListener("pointermove", function (ev) {
+    if (ev.pointerType && ev.pointerType !== "mouse") return;
+    var el = ev.target && ev.target.closest ? ev.target.closest("[data-tilt]") : null;
+    if (el !== live) {
+      if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; }
+      live = el;
+      if (live) live.classList.add("tilt-live");
+    }
+    if (!live || raf) return;
+    var x = ev.clientX, y = ev.clientY, target = live;
+    raf = requestAnimationFrame(function () { raf = 0; apply(target, x, y); });
+  }, { passive: true });
+  document.addEventListener("pointerleave", function () {
+    if (live) { live.classList.remove("tilt-live"); live.style.transform = ""; live = null; }
+  }, true);
+
+  /* hero depth parallax: lerp toward the pointer, settle back to flat */
+  var hero = document.querySelector(".hero");
+  var copy = document.querySelector(".hero-copy");
+  if (hero && copy) {
+    var tx = 0, ty = 0, cx = 0, cy = 0, running = false;
+    function loop() {
+      cx += (tx - cx) * 0.08;
+      cy += (ty - cy) * 0.08;
+      copy.style.transform = "perspective(1400px) rotateY(" + cx.toFixed(2) + "deg) rotateX(" + cy.toFixed(2) + "deg)";
+      if (Math.abs(tx - cx) > 0.01 || Math.abs(ty - cy) > 0.01) {
+        requestAnimationFrame(loop);
+      } else {
+        copy.style.transform = "";
+        running = false;
+      }
+    }
+    function kick() { if (!running) { running = true; requestAnimationFrame(loop); } }
+    hero.addEventListener("pointermove", function (ev) {
+      if (ev.pointerType && ev.pointerType !== "mouse") return;
+      var r = hero.getBoundingClientRect();
+      tx = ((ev.clientX - r.left) / Math.max(1, r.width) - 0.5) * 5;
+      ty = (0.5 - (ev.clientY - r.top) / Math.max(1, r.height)) * 3.5;
+      kick();
+    }, { passive: true });
+    hero.addEventListener("pointerleave", function () { tx = 0; ty = 0; kick(); });
+  }
+})();

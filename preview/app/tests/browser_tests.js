@@ -189,7 +189,37 @@ async function waitFor(fn, timeoutMs) {
     return getComputedStyle(el).animationDuration;
   });
   check("animations collapse under prefers-reduced-motion", parseFloat(dur) < 0.01, dur);
+  const rmBox = await rmPage.locator(".stat-card").first().boundingBox();
+  if (rmBox) await rmPage.mouse.move(rmBox.x + 40, rmBox.y + 20, { steps: 6 });
+  await rmPage.waitForTimeout(450);
+  const rmTilt = await rmPage.evaluate(() => document.querySelector(".stat-card").style.transform);
+  check("wave-16: pointer tilt stays off under prefers-reduced-motion", rmTilt === "", rmTilt);
   await rmCtx.close();
+
+  /* wave-16: 3D pointer tilt + flipping mascot portraits (app) */
+  await page.evaluate(() => { if (typeof setSection === "function") setSection("dashboard"); });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { const t = document.querySelector('.crew-tile[data-dash-focus="shield"]'); if (t) t.scrollIntoView({ block: "center" }); });
+  await page.waitForTimeout(500);
+  const w16tile = page.locator('.crew-tile[data-dash-focus="shield"]');
+  const w16box = await w16tile.boundingBox();
+  if (w16box) await page.mouse.move(w16box.x + w16box.width * 0.78, w16box.y + w16box.height * 0.3, { steps: 8 });
+  await page.waitForTimeout(600);
+  const w16tilt = await page.evaluate(() => {
+    const t = document.querySelector('.crew-tile[data-dash-focus="shield"]');
+    const m = t ? t.style.transform : "";
+    const ry = /rotateY\((-?[\d.]+)deg\)/.exec(m);
+    return { ok: Boolean(ry) && Math.abs(parseFloat(ry[1])) > 0.3, m };
+  });
+  check("wave-16: dashboard crew tile tilts in 3D under the pointer", w16tilt.ok, w16tilt.m);
+  const w16flip = await waitFor(async () => page.evaluate(() => {
+    const b = document.querySelector('.crew-tile[data-dash-focus="shield"] .mf-badge');
+    if (!b) return false;
+    const s = getComputedStyle(b).transform;
+    const p = s.slice(s.indexOf("(") + 1, s.lastIndexOf(")")).split(",").map(Number);
+    return p.length === 16 && p[0] < -0.9;
+  }), 8000);
+  check("wave-16: crew mascot flips to its work portrait in 3D on hover", w16flip, "badge never turned");
   await ctx.close();
 
   /* ---- landing (wave-11 studio) ---- */
@@ -324,6 +354,39 @@ async function waitFor(fn, timeoutMs) {
     (await lpage.locator('footer a[href="https://github.com/usestrix/strix/blob/main/LICENSE"]').count()) >= 1,
     "footer upstream links missing");
 
+  /* wave-16: landing tilt, flipping expert portraits, hero depth */
+  await lpage.evaluate(() => window.scrollTo(0, 0));
+  await lpage.waitForTimeout(800);
+  await lpage.mouse.move(420, 320, { steps: 10 });
+  await lpage.waitForTimeout(700);
+  const w16hero = await lpage.evaluate(() => {
+    const copy = document.querySelector(".hero-copy");
+    const h1 = document.querySelector(".hero-copy h1");
+    return {
+      inline: copy.style.transform,
+      h1z: getComputedStyle(h1).transform.includes("46"),
+      p3d: getComputedStyle(copy).transformStyle === "preserve-3d",
+    };
+  });
+  check("wave-16: hero copy carries real Z-depth layers", w16hero.h1z && w16hero.p3d, JSON.stringify(w16hero));
+  check("wave-16: hero parallax swings the copy toward the pointer", /rotateY\(/.test(w16hero.inline), w16hero.inline);
+  await lpage.evaluate(() => document.querySelector("#experts").scrollIntoView());
+  await lpage.waitForTimeout(1300);
+  const w16card = lpage.locator(".expert-card").first();
+  await w16card.scrollIntoViewIfNeeded();
+  const w16cbox = await w16card.boundingBox();
+  if (w16cbox) await lpage.mouse.move(w16cbox.x + w16cbox.width * 0.72, w16cbox.y + w16cbox.height * 0.25, { steps: 10 });
+  await lpage.waitForTimeout(500);
+  const w16ctilt = await lpage.evaluate(() => document.querySelector(".expert-card").style.transform);
+  check("wave-16: expert cards tilt in 3D under the pointer", /rotateY\(/.test(w16ctilt), w16ctilt);
+  const w16eflip = await waitFor(async () => lpage.evaluate(() => {
+    const w = document.querySelector(".expert-card .ef-work");
+    if (!w) return false;
+    const s = getComputedStyle(w).transform;
+    const p = s.slice(s.indexOf("(") + 1, s.lastIndexOf(")")).split(",").map(Number);
+    return p.length === 16 && p[0] < -0.9;
+  }), 8000);
+  check("wave-16: expert portrait flips to its pose in 3D on hover", w16eflip, "work portrait never turned");
   await lctx.close();
 
   check("no console errors in the whole browser run", errors.length === 0, errors.slice(0, 3).join(" | "));

@@ -621,7 +621,7 @@ function renderDashboard() {
   const crewBox = $("#dash-crew");
   if (crewBox) {
     crewBox.innerHTML = CREW.map(([id, name, role], i) =>
-      `<button type="button" class="crew-tile" data-dash-focus="${id}">`
+      `<button type="button" class="crew-tile tilt-glare" data-tilt="8" data-dash-focus="${id}">`
       + `<span class="mascot-face" style="--d:${(i * 0.3).toFixed(1)}s" aria-hidden="true"><img class="mf-badge" src="/mascots/${id}.webp" alt="" width="104" height="104"><img class="mf-work" src="/mascots/${id}-work.webp" alt="" width="104" height="104"></span>`
       + `<b>${esc(name)}</b><small>${esc(role)}</small></button>`).join("");
   }
@@ -645,7 +645,7 @@ function renderDashboard() {
       ["Subagents", st.swarm_subagents],
     ];
     engBox.innerHTML = tiles.map(([label, v]) =>
-      `<div class="engine-tile"><b>${v === null || v === undefined ? "–" : Number(v).toLocaleString()}</b><span>${esc(label)}</span></div>`).join("");
+      `<div class="engine-tile tilt-glare" data-tilt="7"><b>${v === null || v === undefined ? "–" : Number(v).toLocaleString()}</b><span>${esc(label)}</span></div>`).join("");
   }
 
   /* assessment cadence: chats touched per day, last 14 days */
