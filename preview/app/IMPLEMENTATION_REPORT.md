@@ -2098,3 +2098,79 @@ scanned two ways, honestly:
   `max_upload_bytes=10737418240`; `/logo.png`, `/favicon.png`,
   `/apple-touch-icon.png` all 200 image/png; app shell references the
   logo and "up to 10 GB".
+
+---
+
+## Addendum 28 — Wave 22: faster scans, a 3D verdict with field marks, the standalone fix prompt, gap rules
+
+### What changed
+- **Faster scans, proven identical.** `rule_scan` used to run all 488
+  regexes over every file and count newlines per match. Now: a
+  conservative literal prefilter (AND-of-OR mandatory-literal groups
+  extracted from each pattern — group-aware, so `(?:get|post)`-style
+  patterns are covered too) skips any rule that provably cannot match,
+  extension buckets skip irrelevant rules, and line numbers come from a
+  bisect over precomputed line starts. Coverage 492/505 rules. Measured
+  on this repo's own tree (49 files, an adversarial corpus full of
+  rule-shaped strings): **11.13s → 6.20s (1.8×) with byte-identical
+  findings**; equivalence is asserted in the suite (prefiltered vs
+  unfiltered scan compared on a temp corpus) and was verified offline
+  on the loophole app + own tree before shipping. On typical user code
+  (literals absent) the skip rate is far higher than on our own
+  rule-dense tree.
+- **More powerful: 505 rules** (503 unique; the two pre-existing
+  duplicate IDs untouched). 17 verified-absent shapes added: Django
+  `ALLOWED_HOSTS=["*"]`, ElementTree `fromstring` on request bodies,
+  `open()` on variable-joined paths, `.format()`-built SQL, secrets
+  printed/logged, Terraform RDS `publicly_accessible`, IAM `Action:"*"`,
+  plaintext DB passwords in compose files, major-version-only GitHub
+  Action pins, PHP `include $_…`, ERB built from params, Slack webhook
+  URLs, C `strcpy/sprintf/gets…`, `COPY .env` into images, k8s
+  `:latest` images, client-side Supabase service-role keys, and
+  `System.Random` tokens. (A `php-create-function` addition was dropped
+  as a duplicate of an existing rule; `verify=False` was already
+  covered generically.) Risky patterns were FP-checked against our own
+  modules: zero hits on server code.
+- **Field marks: does the app score good or bad in each field?** New
+  `scorecard.py` + `GET /api/chats/<id>/scores`: every field starts at
+  100 and deducts per finding (critical×8, high×4, medium×1.5, low×0.5);
+  grades A–F and verdicts (Excellent/Good/Fair/Poor/Critical, or
+  "No findings") per field; overall = 60% field-average + 40%
+  weakest-field, so one burning field can't be averaged away. The
+  Findings view now shows a scorecard (overall mark, six field cards
+  with counts, the formula in plain text). On the wave-21 loophole app
+  (151 findings): Shield 0/F, Legal 98/A, Spark 87/B, Testing 93/A,
+  Build 85/B, Pixel 100 (no findings recorded), overall 46/F — the
+  marks say plainly where that app is bad.
+- **The standalone prompt.** `GET /api/chats/<id>/fix-prompt` returns one
+  self-contained prompt: overall + field scores, fix-job rules (fix
+  code not tests, preserve behaviour, test every fix, explain false
+  positives instead of changing correct code), and every finding
+  grouped by field with file:line, CWE, what it is and how to fix it
+  (capped at 250 findings with a truncation note). The lib accounts
+  for the loophole app: 42,675 chars covering all 151.
+- **3D verdict on completion.** When a scan finishes, the wave-20
+  completion modal now unhides *beneath* a verdict overlay: a real-time
+  3D armillary of six coloured field rings (pure canvas projection, no
+  assets — ring size/brightness encode each field's score) rotating
+  around the overall percentage counting up, with grade, verdict and
+  six field chips. Buttons: **Copy the full fix prompt**, **See field
+  marks** (jumps to the scorecard), **Keep reviewing** (dismisses the
+  verdict back onto the completion modal). Auto-dismisses after 10s;
+  Esc dismisses; `prefers-reduced-motion` gets a single static frame
+  and instant numbers. The scorecard header can replay it ("3D verdict").
+
+### Evidence (executed this run)
+- Suites: API **301/301** (6 new wave-22 checks: 505 rules, scoring
+  arithmetic, prefilter≡unfiltered equivalence, new TF rule firing,
+  scores endpoint shape on a real scanned chat, fix-prompt contents).
+  Browser checks added (verdict overlay shows, % mark renders, six
+  field chips, dismiss returns to the completion prompt, six score
+  cards in Findings) — **not runnable here** (no Chromium in sandbox,
+  as in waves 20–21); JS syntax-checked, and the wave-20 done-modal
+  flow they wait on is preserved underneath the overlay.
+- Benchmarks: own-tree `rule_scan` 11.13s → 6.20s, findings identical
+  (217/217 excluding the edited file itself; loophole app identical).
+- Live server restarted on wave-22 code: `/api/stats` 505 rules /
+  10 GiB cap; scores endpoint 404s cleanly for unknown chats; verdict
+  overlay + scorecard markup served.

@@ -1688,7 +1688,7 @@ def run_all() -> None:
     _w13_actor = Actor("wave13-stats")
     _st, _stats13 = _w13_actor.req("GET", "/api/stats")
     check("wave13: /api/stats serves every lane count live",
-          _st == 200 and _stats13.get("rules") == 488 and _stats13.get("legal_checks") == 120
+          _st == 200 and _stats13.get("rules") == 505 and _stats13.get("legal_checks") == 120
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
           and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
@@ -1872,7 +1872,7 @@ def run_all() -> None:
                     "dockerfile-latest-base", "gha-unpinned-branch-action", "tf-open-cidr-ingress",
                     "generic-slack-token", "generic-github-token", "py-cryptography-ecb"}
     check("wave19: rulebook is 440 with the new wave-19 rules present and unique",
-          len(_le13.RULES) == 488 and _w19_new_ids <= set(_rule_ids)
+          len(_le13.RULES) == 505 and _w19_new_ids <= set(_rule_ids)
           and len(_rule_ids) - len(set(_rule_ids)) == 2,
           f"rules={len(_le13.RULES)}")
     _w19_tree = _tmp_tree({
@@ -2028,6 +2028,61 @@ def run_all() -> None:
               f"matched={sorted(x for x in _w21_found if x)}")
     finally:
         shutil.rmtree(_w21py, ignore_errors=True)
+
+    # ---- wave22: speed prefilter, 505 rules, field marks + standalone prompt --------
+    section("wave22: prefilter equivalence, field scorecard, fix prompt")
+    check("wave22: stats/report now carry 505 rules",
+          (_stats13.get("rules") == 505), f"rules={_stats13.get('rules')}")
+    import scorecard as _scmod22
+    _synth22 = _scmod22.compute_scores(
+        [{"category": "static-analysis", "severity": "critical", "title": "x"}] * 3
+        + [{"category": "legal", "severity": "info", "title": "y"}])
+    check("wave22: scoring deducts per severity (3 criticals = 76) and separates fields",
+          _synth22["fields"]["shield"]["score"] == 76
+          and _synth22["fields"]["legal"]["score"] == 100
+          and _synth22["fields"]["testing"]["verdict"] == "No findings",
+          str({k: v["score"] for k, v in _synth22["fields"].items()}))
+    _pf_dir22 = Path(tempfile.mkdtemp(prefix="w22pf-"))
+    try:
+        (_pf_dir22 / "a.py").write_text(
+            "import subprocess, hashlib\neval(x)\nsubprocess.run(cmd, shell=True)\n")
+        (_pf_dir22 / "b.js").write_text("eval(y); el.innerHTML = z;\n")
+        (_pf_dir22 / "c.tf").write_text('resource "x" "y" {\n  publicly_accessible = true\n}\n')
+        _files22 = [_pf_dir22 / "a.py", _pf_dir22 / "b.js", _pf_dir22 / "c.tf"]
+        def _sig22(_fs):
+            return [(f.get("fix_rule"), (f.get("code_locations") or [{}])[0].get("file"),
+                     (f.get("code_locations") or [{}])[0].get("start_line")) for f in _fs]
+        _with22 = _sig22(_le13.rule_scan(_files22, _pf_dir22))
+        _saved_pf22 = _le13._prefilter_table
+        _le13._prefilter_table = lambda: [None] * len(_le13.RULES)
+        try:
+            _without22 = _sig22(_le13.rule_scan(_files22, _pf_dir22))
+        finally:
+            _le13._prefilter_table = _saved_pf22
+        check("wave22: prefiltered scan is identical to the unfiltered scan (speed without misses)",
+              _with22 == _without22 and len(_with22) >= 3,
+              f"with={len(_with22)} without={len(_without22)}")
+        check("wave22: TF gap rule fires on a public RDS block",
+              any(s[0] == "tf-rds-publicly-accessible" for s in _with22),
+              f"rules={sorted({s[0] for s in _with22})[:12]}")
+    finally:
+        shutil.rmtree(_pf_dir22, ignore_errors=True)
+    if _wid20:
+        _sc22s, _scores22 = _wanda20.get(f"/api/chats/{_wid20}/scores")
+        _fields22 = (_scores22 or {}).get("fields") or {}
+        check("wave22: scores endpoint returns six field marks (good/bad per field)",
+              _sc22s == 200 and len(_fields22) == 6
+              and all(isinstance(f.get("score"), int) and 0 <= f["score"] <= 100
+                      and f.get("verdict") and f.get("grade") in "ABCDF"
+                      and isinstance(f.get("counts"), dict) for f in _fields22.values())
+              and 0 <= (_scores22 or {}).get("overall", -1) <= 100,
+              f"status={_sc22s} fields={ {k: v.get('score') for k, v in _fields22.items()} }")
+        _fp22s, _fp22 = _wanda20.get(f"/api/chats/{_wid20}/fix-prompt")
+        _prompt22 = (_fp22 or {}).get("prompt") or ""
+        check("wave22: standalone fix prompt carries scores + every field + fix rules",
+              _fp22s == 200 and "Fix EVERY issue" in _prompt22 and "Field scores" in _prompt22
+              and "## Shield" in _prompt22 and "## Legal" in _prompt22 and len(_prompt22) > 400,
+              f"status={_fp22s} chars={len(_prompt22)}")
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

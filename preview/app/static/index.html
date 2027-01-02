@@ -346,6 +346,21 @@
             <div><h2>Findings</h2><p class="sub">Everything the engines and agents recorded across your projects, with evidence and an honest verification state for each one.</p></div>
             <div class="head-actions"><button class="btn" id="findings-export">Export report</button></div>
           </div>
+          <div id="scorecard" class="scorecard" hidden>
+            <div class="scorecard-head">
+              <div>
+                <h3 id="scorecard-title">Field marks</h3>
+                <p class="sub" id="scorecard-sub"></p>
+              </div>
+              <div class="head-actions">
+                <button class="btn btn-ghost btn-sm" id="scorecard-3d" type="button">3D verdict</button>
+                <button class="btn btn-primary btn-sm" id="scorecard-copy" type="button">Copy full fix prompt</button>
+              </div>
+            </div>
+            <div class="score-overall" id="score-overall"></div>
+            <div class="score-grid" id="score-grid"></div>
+            <p class="score-formula" id="score-formula"></p>
+          </div>
           <div class="filter-bar">
             <button class="filter-btn on" data-sev="all">All</button>
             <button class="filter-btn" data-sev="critical">Critical</button>
@@ -618,6 +633,27 @@
       <button class="btn btn-primary" type="button" id="done-report">Open report</button>
       <button class="btn btn-ghost" type="button" id="done-export">Download report</button>
       <button class="btn btn-ghost" type="button" id="done-close">Keep reviewing</button>
+    </div>
+  </div>
+</div>
+
+<!-- wave 22: 3D scan verdict -->
+<div class="verdict" id="verdict-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="verdict-title">
+  <div class="verdict-card">
+    <h2 id="verdict-title">Scan complete</h2>
+    <div class="verdict-stage">
+      <canvas id="verdict-canvas" aria-hidden="true"></canvas>
+      <div class="verdict-center">
+        <div class="verdict-pct" id="verdict-pct">0%</div>
+        <div class="verdict-grade" id="verdict-grade"></div>
+      </div>
+    </div>
+    <div class="verdict-fields" id="verdict-fields"></div>
+    <p class="verdict-sub" id="verdict-sub"></p>
+    <div class="form-actions verdict-actions">
+      <button class="btn btn-primary" type="button" id="verdict-copy">Copy the full fix prompt</button>
+      <button class="btn btn-ghost" type="button" id="verdict-findings">See field marks</button>
+      <button class="btn btn-ghost" type="button" id="verdict-close">Keep reviewing</button>
     </div>
   </div>
 </div>

@@ -4154,6 +4154,21 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._download(match.group(1), match.group(2))
                 return
+            match = re.fullmatch(r"/api/chats/([a-f0-9]{12})/(scores|fix-prompt)", path)
+            if match:
+                chat = self._owned_chat(match.group(1))
+                if chat is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "unknown chat"})
+                    return
+                import scorecard as _scorecard  # noqa: PLC0415
+                _scores = _scorecard.compute_scores(chat.get("findings") or [])
+                if match.group(2) == "scores":
+                    self._json(HTTPStatus.OK, _scores)
+                else:
+                    _prompt = _scorecard.build_fix_prompt(chat, _scores)
+                    self._json(HTTPStatus.OK, {"prompt": _prompt, "chars": len(_prompt),
+                                                "findings": _scores["total_findings"]})
+                return
             self._static(path)
         except BrokenPipeError:
             pass

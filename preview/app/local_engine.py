@@ -22,6 +22,7 @@ from __future__ import annotations
 from envcompat import env_value
 
 import argparse
+import bisect
 import csv
 import json
 import os
@@ -1833,6 +1834,297 @@ def lens_scan(files: list[Path], root: Path) -> list[dict]:
     return found
 
 
+
+
+# ------------------------------------------------- wave 22: scan prefilter
+# Every rule used to run a full regex over every file. Most patterns contain
+# a literal that MUST appear in any match (e.g. "subprocess." or "eval(");
+# checking for that literal with str.__contains__ first lets us skip the
+# regex entirely when it cannot match. The extraction below is deliberately
+# conservative: it only trusts literals at group depth 0, outside character
+# classes, and only before any quantifier that could make them optional.
+# If anything is ambiguous it returns None and the rule runs unfiltered, so
+# the prefilter can only ever cost time, never a finding. Equivalence with
+# the unfiltered scan is asserted by tests/benchmarks on real corpora.
+_PREFILTER: list = []
+_EXT_OK: dict = {}
+
+
+def _split_top_alternatives(src: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    in_class = False
+    class_fresh = False
+    esc = False
+    i = 0
+    while i < len(src):
+        ch = src[i]
+        if esc:
+            cur.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\":
+            cur.append(ch)
+            esc = True
+            i += 1
+            continue
+        if in_class:
+            cur.append(ch)
+            if ch == "]" and not class_fresh:
+                in_class = False
+            elif ch == "^" and class_fresh:
+                pass  # negation: a ] right after ^ is still class content
+            else:
+                class_fresh = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            class_fresh = True
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "|" and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+def _skip_class(alt: str, i: int) -> int:
+    """Index just past the character class starting at alt[i] == '['."""
+    i += 1
+    fresh = True
+    while i < len(alt):
+        ch = alt[i]
+        if ch == "\\":
+            i += 2
+            fresh = False
+            continue
+        if ch == "]" and not fresh:
+            return i + 1
+        if ch == "^" and fresh:
+            i += 1
+            continue
+        fresh = False
+        i += 1
+    return len(alt)
+
+
+def _parse_group(alt: str, i: int):
+    """Parse the group at alt[i] == '('. Returns (kind, content, end) where
+    end is just past the closing paren. kind is 'plain' for capturing and
+    non-capturing groups, 'skip' for lookarounds/comments/flag groups whose
+    contents we never trust as mandatory literals."""
+    j = i + 1
+    kind = "plain"
+    if alt.startswith("?:", j):
+        j += 2
+    elif alt.startswith("?P<", j):
+        gt = alt.find(">", j)
+        if gt == -1:
+            return "skip", "", len(alt)
+        j = gt + 1
+    elif alt.startswith("?=", j) or alt.startswith("?!", j) or alt.startswith("?<=", j) or alt.startswith("?<!", j):
+        kind = "skip"
+        j += 3 if alt.startswith("?<", j) else 2
+    elif alt.startswith("?#", j):
+        close = alt.find(")", j)
+        return "skip", "", (close + 1 if close != -1 else len(alt))
+    elif alt.startswith("?", j):
+        # (?i) flag group or (?i:...) scoped group
+        depth = 0
+        k = i
+        while k < len(alt):
+            ch = alt[k]
+            if ch == "\\":
+                k += 2
+                continue
+            if ch == "[":
+                k = _skip_class(alt, k)
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return "skip", "", k + 1
+            k += 1
+        return "skip", "", len(alt)
+    depth = 1
+    k = j
+    while k < len(alt):
+        ch = alt[k]
+        if ch == "\\":
+            k += 2
+            continue
+        if ch == "[":
+            k = _skip_class(alt, k)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return kind, alt[j:k], k + 1
+        k += 1
+    return "skip", "", len(alt)
+
+
+def _quantifier_min(alt: str, i: int):
+    """(min_reps, next_index) for a quantifier at alt[i:], else (1, i)."""
+    if i >= len(alt):
+        return 1, i
+    ch = alt[i]
+    if ch == "*":
+        i += 1
+        if i < len(alt) and alt[i] in "?+":
+            i += 1
+        return 0, i
+    if ch == "?":
+        i += 1
+        if i < len(alt) and alt[i] in "?+":
+            i += 1
+        return 0, i
+    if ch == "+":
+        i += 1
+        if i < len(alt) and alt[i] in "?+":
+            i += 1
+        return 1, i
+    if ch == "{":
+        j = alt.find("}", i)
+        if j == -1:
+            return 1, i
+        spec = alt[i + 1:j]
+        m = re.match(r"(\d+)", spec)
+        nxt = j + 1
+        if nxt < len(alt) and alt[nxt] in "?+":
+            nxt += 1
+        return (int(m.group(1)) if m else 0), nxt
+    return 1, i
+
+
+def _and_or_groups(alt: str) -> list:
+    """AND-of-OR literal groups for one alternative: a successful match must
+    contain at least one literal from every returned group. Only literals of
+    length >= 3 are kept. Anything ambiguous simply contributes nothing."""
+    groups: list = []
+    run: list[str] = []
+
+    def flush() -> None:
+        if run:
+            groups.append({"".join(run)})
+            run.clear()
+
+    i = 0
+    while i < len(alt):
+        ch = alt[i]
+        if ch == "\\" and i + 1 < len(alt):
+            nxt = alt[i + 1]
+            if nxt in ".\\/+-_":
+                run.append(nxt)
+            else:
+                flush()
+            i += 2
+            continue
+        if ch == "[":
+            flush()
+            i = _skip_class(alt, i)
+            continue
+        if ch == "(":
+            flush()
+            kind, content, end = _parse_group(alt, i)
+            min_reps, end = _quantifier_min(alt, end)
+            if kind == "plain" and min_reps >= 1 and content:
+                branches = _split_top_alternatives(content)
+                if len(branches) == 1:
+                    groups.extend(_and_or_groups(branches[0]))
+                else:
+                    branch_groups = [_and_or_groups(b) for b in branches]
+                    singletons = [
+                        {next(iter(g)) for g in bg if len(g) == 1}
+                        for bg in branch_groups
+                    ]
+                    if all(singletons):
+                        common = set.intersection(*singletons)
+                        for lit in common:
+                            groups.append({lit})
+                        groups.append({max(s, key=len) for s in singletons})
+            i = end
+            continue
+        if ch in ".^$":
+            flush()
+            i += 1
+            continue
+        if ch in "*?+{":
+            min_reps, nxt = _quantifier_min(alt, i)
+            if min_reps == 0 and run:
+                run.pop()  # last char optional; prefix stays mandatory
+                flush()
+            elif min_reps >= 1:
+                flush()
+            i = nxt if nxt > i else i + 1
+            continue
+        if ch == "|":  # defensive; callers split alternatives first
+            flush()
+            i += 1
+            continue
+        run.append(ch)
+        i += 1
+    flush()
+    out = []
+    for g in groups:
+        kept = {lit for lit in g if len(lit) >= 3}
+        if kept:
+            out.append(frozenset(kept))
+    return out
+
+
+def _prefilter_table() -> list:
+    global _PREFILTER
+    if len(_PREFILTER) == len(RULES):
+        return _PREFILTER
+    table: list = []
+    for _rid, _tit, _sev, _cwe, pattern, _exts, _why, _fix in RULES:
+        entry = None
+        try:
+            alts: list = []
+            ok = True
+            for alt in _split_top_alternatives(pattern.pattern):
+                gs = _and_or_groups(alt)
+                if not gs:
+                    ok = False
+                    break
+                alts.append(tuple(gs))
+            if ok and alts:
+                lower = bool(pattern.flags & re.IGNORECASE) or "(?i" in pattern.pattern
+                entry = (tuple(alts), lower)
+        except Exception:  # noqa: BLE001 - any doubt means no prefilter
+            entry = None
+        table.append(entry)
+    _PREFILTER = table
+    return table
+
+
+def _allowed_rule_indexes(suffix: str) -> set:
+    key = (len(RULES), suffix)
+    got = _EXT_OK.get(key)
+    if got is None:
+        got = {i for i, r in enumerate(RULES) if not r[5] or suffix in r[5]}
+        _EXT_OK[key] = got
+    return got
+
+
 def rule_scan(files: list[Path], root: Path) -> list[dict]:
     found: list[dict] = []
     for path in files:
@@ -1865,17 +2157,45 @@ def rule_scan(files: list[Path], root: Path) -> list[dict]:
             continue
         if len(text) > 220_000:
             log(f"  {rel} is large ({len(text) // 1024} KB), so the whole file is read")
-        for rule_id, title, severity, cwe, pattern, exts, why, fix in RULES:
+        _table = _prefilter_table()
+        _allowed = _allowed_rule_indexes(path.suffix.lower())
+        _line_starts = [0] + [m.start() + 1 for m in re.finditer("\n", text)]
+        _text_lower: str | None = None
+        _lit_cache: dict = {}
+        for _idx, (rule_id, title, severity, cwe, pattern, exts, why, fix) in enumerate(RULES):
             if exts == ("FILENAME",):
                 continue
-            if exts and path.suffix.lower() not in exts:
+            if _idx not in _allowed:
                 continue
+            _entry = _table[_idx]
+            if _entry is not None:
+                _alts, _lower = _entry
+                if _lower:
+                    if _text_lower is None:
+                        _text_lower = text.lower()
+                    _hay = _text_lower
+                else:
+                    _hay = text
+
+                def _lit_present(_lit: str, _lower: bool = _lower, _hay: str = _hay) -> bool:
+                    _key = (_lit, _lower)
+                    _got = _lit_cache.get(_key)
+                    if _got is None:
+                        _got = (_lit.lower() if _lower else _lit) in _hay
+                        _lit_cache[_key] = _got
+                    return _got
+
+                # Skip only when EVERY alternative has a literal group that
+                # is completely absent (that alternative cannot match).
+                if all(any(not any(_lit_present(_lit) for _lit in _grp) for _grp in _alt_groups)
+                       for _alt_groups in _alts):
+                    continue
             hits = 0
             for match in pattern.finditer(text):
                 if hits >= MAX_PER_RULE:
                     break
                 hits += 1
-                line_no = text.count("\n", 0, match.start()) + 1
+                line_no = bisect.bisect_right(_line_starts, match.start())
                 snippet = lines[line_no - 1].strip()[:220] if line_no <= len(lines) else ""
                 found.append(
                     finding(
@@ -2731,4 +3051,31 @@ RULES.extend([
     ('py-subprocess-getoutput', 'subprocess.getoutput/getstatusoutput (shell helpers)', 'high', 78, re.compile(r'subprocess\.get(?:status)?output\s*\('), ('.py',), 'getoutput() always runs through a shell — no argv-list safety is possible.', 'Use subprocess.run with an argv list and shell=False.'),
     ('py-sql-text-concat', 'SQL text built by string concatenation', 'high', 89, re.compile(r'(?i)["\']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^"\n]*["\']\s*\+'), ('.py',), 'Concatenating SQL text lets values rewrite the query structure — classic SQL injection, even before execute().', 'Use parameterised queries (%s / ?) with bound values.'),
     ('generic-credential-dict', 'Hard-coded credential pair in a dict literal', 'high', 798, re.compile(r'["\'](?:admin|root|superuser|password)["\']\s*:\s*["\'][^"\']+["\']'), None, 'A username:password pair written in source is a published credential.', 'Load credentials from a secret store/env and hash stored passwords with bcrypt/scrypt/argon2.'),
+])
+
+# Wave 22: gap rules — shapes verified absent from the 488-rule catalogue
+# (Django ALLOWED_HOSTS, XML fromstring on request bodies, variable-mediated
+# path joins, .format() SQL, secret logging, RDS/ IAM Terraform exposure,
+# compose plaintext DB passwords, branch/major-only CI pins done right,
+# PHP include/create_function, ERB on user input, Slack webhook URLs,
+# C buffer functions, COPY .env into images, unpinned k8s :latest images,
+# client-side Supabase service-role keys, predictable dotnet Random).
+RULES.extend([
+    ('py-django-allowed-hosts-star', 'Django ALLOWED_HOSTS accepts any host', 'high', 20, re.compile(r'ALLOWED_HOSTS\s*=\s*\[[^\]]*["\']\*["\']'), ('.py',), 'ALLOWED_HOSTS = ["*"] disables Django Host-header validation, enabling cache poisoning and password-reset poisoning.', 'List your real hostnames explicitly.'),
+    ('py-et-fromstring-request', 'XML parsed from a request body with ElementTree', 'low', 611, re.compile(r'(?:ET|ElementTree)\.fromstring\s*\(\s*request\.'), ('.py',), 'Parsing raw request XML is only safe by accident of defaults; entity-expansion (“billion laughs”) and parser swaps are classic regressions. defusedxml lxml is the hardened path.', 'Parse untrusted XML with defusedxml, or validate against a schema first.'),
+    ('py-open-pathjoin-var', 'open() on a path joined from a variable', 'medium', 22, re.compile(r'open\s*\(\s*(?:os\.path\.join|Path\s*\()\s*\([^)]*,\s*[a-z_][\w.]*\s*\)'), ('.py',), 'A variable joined into a path and opened can escape the intended directory when the variable carries ../ or an absolute path.', 'Resolve the result and require it to stay under your base directory (Path.resolve().is_relative_to(base)).'),
+    ('py-sql-format-execute', 'execute() called on a .format()-built string', 'high', 89, re.compile(r'execute\s*\([^)]*\.format\s*\('), ('.py',), 'str.format() splicing values into SQL text is injection even though it looks cleaner than concatenation.', 'Use bound parameters (%s / ?) — never build SQL text from values.'),
+    ('py-log-secret-print', 'Secret-looking value printed or logged', 'medium', 532, re.compile(r'(?:print|log(?:ger)?\.(?:info|debug|warning|error|exception))\s*\([^)]*\b(?:password|passwd|secret|token|api[_-]?key)\b'), ('.py',), 'Secrets written to logs/stdout end up in log files, CI output and shipped diagnostics — a copy of the credential in every aggregator.', 'Log identifiers and lengths, never the secret value itself.'),
+    ('tf-rds-publicly-accessible', 'RDS instance publicly accessible', 'high', 200, re.compile(r'publicly_accessible\s*=\s*true'), ('.tf',), 'publicly_accessible = true gives the database a public endpoint reachable from the internet.', 'Keep databases private (no public IP); reach them from inside the VPC only.'),
+    ('tf-iam-wildcard-action', 'IAM policy grants every action ("*")', 'high', 284, re.compile(r'(?i)(?:actions?|Action)\s*[:=]\s*(\[\s*)?["\']\*["\']'), ('.tf', '.json'), 'Action "*" is a master key: any compromised workload holding it can do anything in the account.', 'Scope actions to the specific services and verbs the workload needs.'),
+    ('docker-compose-plaintext-db-password', 'Database password hard-coded in a compose file', 'medium', 798, re.compile(r'(?:MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|POSTGRES_PASSWORD|MONGODB_PASSWORD|DB_PASSWORD)\s*[:=]\s*["\']?[^\s"\']+'), ('.yml', '.yaml'), 'Compose files are committed and shared; a plaintext DB password in one is a published credential (and the DB port is usually bound nearby).', 'Inject passwords from the environment/secret store; never commit them.'),
+    ('w22-gha-major-pin', 'GitHub Action pinned only to a major-version tag', 'low', 1355, re.compile(r'uses:\s*[\w.-]+/[\w.-]+@v\d+(?=[ \t]*(?:#.*)?(?:\n|$))'), ('.yml', '.yaml'), 'A major-version tag (@v4) is mutable: the action owner can silently change what your CI runs tomorrow. Branch pins are worse; SHA pins are the fix.', 'Pin actions to a full commit SHA (with the version as a comment).'),
+    ('php-include-superglobal', 'PHP include/require of superglobal input', 'critical', 98, re.compile(r'include(?:_once)?\s*\(?\s*\$_|require(?:_once)?\s*\(?\s*\$_'), ('.php',), 'Including a file named by the request is local file inclusion → remote code execution with one parameter.', 'Include only fixed paths from your own code; never from request data.'),
+    ('rb-erb-user-input', 'ERB template built from caller input', 'high', 94, re.compile(r'ERB\.new\s*\([^)]*(?:params|request)'), ('.rb',), 'ERB.new() compiles the string as Ruby; caller text inside it executes as code in your process.', 'Render templates from fixed strings; pass caller values as data bindings only.'),
+    ('generic-slack-webhook-url', 'Slack webhook URL committed to source', 'high', 798, re.compile(r'hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+'), None, 'A webhook URL in source lets anyone spam/post to your Slack channels and exfiltrate through them until rotated.', 'Keep webhook URLs in secrets/env and rotate this one.'),
+    ('c-unsafe-buffer-funcs', 'Unbounded C string functions (strcpy/sprintf/gets…)', 'medium', 120, re.compile(r'\b(?:strcpy|strcat|sprintf|vsprintf|gets|alloca)\s*\('), ('.c', '.cpp', '.cc', '.cxx', '.h', '.hpp'), 'These functions write without length checks; overflow of a stack/heap buffer is the classic C memory-corruption primitive.', 'Use the _s variants (strcpy_s, snprintf) or length-checked APIs, and ban gets outright.'),
+    ('docker-copy-env', 'Dockerfile copies an .env file into the image', 'medium', 200, re.compile(r'(?m)^(?:COPY|ADD)\s+[^\n]*\.env\b(?![^\n]*(?:example|sample|template))'), None, 'COPY .env bakes your secrets into an image layer that anyone with the image can extract — .dockerignore does not help once copied.', 'Inject configuration at runtime (env/secrets); keep .env out of the build context entirely.'),
+    ('kube-image-latest-tag', 'Container image pinned to :latest', 'low', 1355, re.compile(r'image:\s*\S+:latest\b'), ('.yaml', '.yml'), ':latest is a moving target: deploys become non-reproducible and a bad push rolls out silently to the whole cluster.', 'Pin images to an immutable tag or digest.'),
+    ('js-supabase-service-key-client', 'Supabase service-role key used in client code', 'high', 798, re.compile(r'createClient\s*\([^)]*service_role|SUPABASE_SERVICE(?:_ROLE)?_KEY\s*[:=]'), ('.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'), 'The service-role key bypasses Row Level Security entirely; in browser/bundled code it is public to every visitor.', 'Use the anon key client-side with RLS policies; keep service-role only on your server.'),
+    ('dotnet-random-token', 'Security-shaped value drawn from System.Random', 'medium', 338, re.compile(r'(?i)(?:token|secret|session|password)\w*\s*=.*new\s+Random\s*\('), ('.cs',), 'System.Random is a predictable PRNG (seeded from the clock in older runtimes); tokens drawn from it can be reconstructed.', 'Use RandomNumberGenerator for tokens, keys and codes.'),
 ])

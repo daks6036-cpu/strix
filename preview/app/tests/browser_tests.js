@@ -147,6 +147,28 @@ async function waitFor(fn, timeoutMs) {
   const promptOk20 = await waitFor(async () =>
     page.evaluate(() => { const m = document.getElementById("done-modal"); return !!m && !m.hidden; }), 180000);
   check("wave-20: a prompt appears when the test finishes", promptOk20, "completion prompt never showed");
+  /* wave-22: 3D verdict + field marks */
+  const verdictOk22 = await waitFor(async () =>
+    page.evaluate(() => { const v = document.getElementById("verdict-overlay"); return !!v && !v.hidden; }), 30000);
+  check("wave-22: 3D verdict overlay appears when the scan completes", verdictOk22, "verdict never showed");
+  if (verdictOk22) {
+    const pct22 = (await page.locator("#verdict-pct").textContent().catch(() => "") || "").trim();
+    check("wave-22: verdict shows the overall percentage mark", /^\d+%$/.test(pct22), pct22 || "?");
+    const chips22 = await page.locator("#verdict-fields .vf-chip").count();
+    check("wave-22: verdict shows all six field marks", chips22 === 6, String(chips22));
+    await page.locator("#verdict-close").click();
+    await page.waitForTimeout(300);
+    check("wave-22: verdict dismisses back to the completion prompt",
+      await page.evaluate(() => document.getElementById("verdict-overlay").hidden && !document.getElementById("done-modal").hidden),
+      "dismiss failed");
+  }
+  await page.locator('.nav-item[data-section="findings"]').click();
+  await page.evaluate(() => { try { renderFindings(); } catch (e) { /* not global in module builds */ } }).catch(() => {});
+  const scorecardOk22 = await waitFor(async () => page.evaluate(() => {
+    const b = document.getElementById("scorecard");
+    return !!b && !b.hidden && document.querySelectorAll("#score-grid .score-card").length === 6;
+  }), 30000);
+  check("wave-22: findings view shows six field score cards (good/bad per field)", scorecardOk22, "scorecard missing");
   if (promptOk20) {
     await page.locator("#done-close").click();
     await page.waitForTimeout(300);

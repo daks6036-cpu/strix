@@ -860,6 +860,7 @@ function findingRowHtml(f, idx) {
 }
 
 function renderFindings() {
+  loadScorecard();
   const box = $("#findings-list");
   const items = currentFindings();
   if (!items.length) {
@@ -1123,7 +1124,240 @@ function promptTestDone(chat) {
   $("#done-report").onclick = () => { modal.hidden = true; openReport(chat.id); };
   $("#done-export").onclick = () => { window.open(`/api/report/${chat.id}/md`, "_blank"); };
   $("#done-close").onclick = () => { modal.hidden = true; };
+  showVerdict(chat);
 }
+
+/* ------------------------------------------------ wave 22: field marks + 3D verdict */
+
+function scorecardChatId() {
+  const sel = S.findingsProject;
+  if (sel && sel !== "all") return sel;
+  return (S.chat && S.chat.id) || null;
+}
+
+function scoreCountsText(c) {
+  const bits = [];
+  if (c.critical) bits.push(`${c.critical} critical`);
+  if (c.high) bits.push(`${c.high} high`);
+  if (c.medium) bits.push(`${c.medium} medium`);
+  if (c.low) bits.push(`${c.low} low`);
+  return bits.length ? `${bits.join(" · ")} (${c.total} total)` : "No findings recorded";
+}
+
+function countUp(el, target, dur = 1100) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduced || !dur) { el.textContent = String(target); return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = String(Math.round(target * eased));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+async function loadScorecard(force) {
+  const box = $("#scorecard");
+  if (!box) return;
+  const chatId = scorecardChatId();
+  if (!chatId) { box.hidden = true; return; }
+  const n = ((S.findingsCache || {})[chatId] || []).length;
+  const key = `${chatId}:${n}`;
+  if (!force && S._scoreKey === key && S._scores) { renderScorecard(S._scores, chatId); return; }
+  try {
+    const data = await api(`/api/chats/${chatId}/scores`);
+    S._scores = data; S._scoresChatId = chatId; S._scoreKey = key;
+    renderScorecard(data, chatId);
+  } catch (err) { box.hidden = true; }
+}
+
+function renderScorecard(data, chatId) {
+  const box = $("#scorecard");
+  if (!box || !data || !data.fields) return;
+  const chat = (S.chats || []).find((c) => c.id === chatId) || S.chat;
+  $("#scorecard-title").textContent = `Field marks${chat && chat.title ? ` — ${chat.title}` : ""}`;
+  $("#scorecard-sub").textContent = "How good (or bad) this app scores in each of the six review fields. A clean field means no findings were recorded — not a guarantee.";
+  const ov = $("#score-overall");
+  ov.innerHTML = `<span class="ov-score" id="ov-score-num">0</span><span>/100 overall</span>`
+    + `<span class="ov-grade">${data.overall_grade}</span>`
+    + `<span class="ov-verdict">${data.overall_verdict} · ${data.total_findings} finding(s) total</span>`
+    + (data.weakest_field ? `<span class="ov-verdict">Weakest: ${data.fields[data.weakest_field].name}</span>` : "");
+  countUp($("#ov-score-num"), data.overall);
+  const order = Object.keys(data.fields);
+  $("#score-grid").innerHTML = order.map((k) => {
+    const f = data.fields[k];
+    const slug = f.verdict.toLowerCase().replace(/[^a-z]/g, "");
+    return `<div class="score-card" style="--fc:${f.colour}">`
+      + `<div class="score-card-top"><span class="score-field">${f.name}</span><span class="score-grade g${f.grade}">${f.grade}</span></div>`
+      + `<div class="score-short">${f.short}</div>`
+      + `<div class="score-big"><span class="score-num" data-target="${f.score}">0</span><span class="score-of">/100</span></div>`
+      + `<div class="score-verdict v-${slug}">${f.verdict}</div>`
+      + `<div class="score-bar"><i data-w="${f.score}"></i></div>`
+      + `<div class="score-counts">${scoreCountsText(f.counts)}</div></div>`;
+  }).join("");
+  $("#score-formula").textContent = `How marks work: ${data.formula}.`;
+  box.hidden = false;
+  /* animate numbers + bars after paint */
+  requestAnimationFrame(() => {
+    document.querySelectorAll("#score-grid .score-num").forEach((el) => countUp(el, Number(el.dataset.target || 0)));
+    document.querySelectorAll("#score-grid .score-bar i").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
+  });
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+async function copyFixPrompt(chatId, btn) {
+  if (!chatId || !btn) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Preparing prompt…";
+  try {
+    const data = await api(`/api/chats/${chatId}/fix-prompt`);
+    const ok = await copyTextToClipboard(data.prompt || "");
+    btn.textContent = ok ? "Prompt copied ✓" : "Copy failed — try again";
+  } catch (err) {
+    btn.textContent = "Could not load the prompt";
+  }
+  setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 2200);
+}
+
+/* ---- 3D verdict: six field rings orbiting in 3D (canvas projection) ---- */
+let verdictAnim = null;
+let verdictTimer = null;
+
+function startVerdict3d(scores) {
+  const canvas = $("#verdict-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const fields = Object.entries(scores.fields || {});
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(320, Math.round(rect.width * dpr));
+  canvas.height = Math.max(240, Math.round(rect.height * dpr));
+  const pts = [];
+  fields.forEach(([key, f], fi) => {
+    const n = 110;
+    const tilt = (fi / Math.max(1, fields.length)) * Math.PI;
+    const score = Math.max(0, Math.min(1, (f.score || 0) / 100));
+    for (let k = 0; k < n; k++) {
+      pts.push({
+        a: (k / n) * Math.PI * 2 + fi * 0.7,
+        tilt, score,
+        colour: f.colour || "#ffffff",
+        size: 1 + ((k * 37) % 10) / 6,
+      });
+    }
+  });
+  let raf = null;
+  const t0 = performance.now();
+  function frame(now) {
+    const t = reduced ? 0 : (now - t0) / 1000;
+    const w = canvas.width, h = canvas.height;
+    const cx = w / 2, cy = h / 2;
+    const R = Math.min(w, h) * 0.40;
+    const focal = Math.min(w, h) * 1.6;
+    const yaw = t * 0.5;
+    const pitch = 0.45 + Math.sin(t * 0.33) * 0.18;
+    ctx.clearRect(0, 0, w, h);
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.5);
+    glow.addColorStop(0, "rgba(140,140,255,0.10)");
+    glow.addColorStop(1, "rgba(140,140,255,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+    const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+    const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+    for (const p of pts) {
+      const r = R * (0.42 + 0.60 * p.score);
+      let x = Math.cos(p.a) * r, y = 0, z = Math.sin(p.a) * r;
+      const ct = Math.cos(p.tilt), st = Math.sin(p.tilt);
+      const y2 = y * ct - z * st, z2 = y * st + z * ct;
+      y = y2; z = z2;
+      const x3 = x * cosY - z * sinY, z3 = x * sinY + z * cosY;
+      const y4 = y * cosP - z3 * sinP, z4 = y * sinP + z3 * cosP;
+      const s = focal / (focal + z4);
+      const px = cx + x3 * s, py = cy + y4 * s;
+      const alpha = (0.16 + 0.84 * p.score) * (0.35 + 0.65 * s);
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, alpha));
+      ctx.fillStyle = p.colour;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(0.6, p.size * s * dpr), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    if (!reduced) raf = requestAnimationFrame(frame);
+  }
+  frame(performance.now());
+  verdictAnim = { stop() { if (raf) cancelAnimationFrame(raf); raf = null; } };
+}
+
+function hideVerdict() {
+  const ov = $("#verdict-overlay");
+  if (ov) ov.hidden = true;
+  if (verdictAnim) { verdictAnim.stop(); verdictAnim = null; }
+  if (verdictTimer) { clearTimeout(verdictTimer); verdictTimer = null; }
+}
+
+async function showVerdict(chat) {
+  if (!chat || !chat.id) return;
+  const ov = $("#verdict-overlay");
+  if (!ov) return;
+  let scores = null;
+  try { scores = await api(`/api/chats/${chat.id}/scores`); } catch (err) { return; }
+  if (!scores || !scores.fields) return;
+  S._scores = scores; S._scoresChatId = chat.id;
+  $("#verdict-title").textContent = `Scan complete — ${(chat.title || "this app")}`;
+  const pctEl = $("#verdict-pct");
+  pctEl.textContent = "0%";
+  countUp({ set textContent(v) { pctEl.textContent = `${v}%`; } }, scores.overall, 1300);
+  $("#verdict-grade").textContent = `${scores.overall_grade} · ${scores.overall_verdict}`;
+  $("#verdict-fields").innerHTML = Object.entries(scores.fields).map(([k, f]) =>
+    `<span class="vf-chip" style="--fc:${f.colour}"><span class="vf-dot"></span>${f.name} ${f.score}/100 · ${f.verdict}</span>`).join("");
+  $("#verdict-sub").textContent = `${scores.total_findings} finding(s) recorded. `
+    + "Copy the standalone prompt to hand every fix — scores, evidence and all — to any engineer or AI. "
+    + "A high mark means few recorded findings, not a guarantee of safety.";
+  const modal = $("#done-modal");
+  $("#verdict-copy").onclick = (e) => { cancelVerdictAutoHide(); copyFixPrompt(chat.id, e.currentTarget); };
+  $("#verdict-findings").onclick = () => {
+    cancelVerdictAutoHide();
+    hideVerdict();
+    if (modal) modal.hidden = true;
+    setSection("findings");
+    S.findingsProject = chat.id;
+    const sel = $("#findings-project");
+    if (sel) sel.value = chat.id;
+    renderFindings();
+    loadScorecard(true);
+  };
+  $("#verdict-close").onclick = () => { cancelVerdictAutoHide(); hideVerdict(); };
+  ov.hidden = false;
+  startVerdict3d(scores);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced) {
+    verdictTimer = setTimeout(hideVerdict, 10000);
+  }
+}
+
+function cancelVerdictAutoHide() {
+  if (verdictTimer) { clearTimeout(verdictTimer); verdictTimer = null; }
+}
+
 
 async function pollAgentRun(chatId) {
   if (S.agentTimer) clearInterval(S.agentTimer);
@@ -1987,6 +2221,21 @@ async function handleGlobalDrop(files) {
 /* -------------------------------------------------------------------- wire */
 
 function wire() {
+  /* Wave 22: scorecard actions + Esc dismisses only the 3D verdict (the
+     wave-20 completion modal underneath stays for the user to act on). */
+  const _scCopy = $("#scorecard-copy");
+  if (_scCopy) _scCopy.addEventListener("click", () => copyFixPrompt(scorecardChatId(), _scCopy));
+  const _sc3d = $("#scorecard-3d");
+  if (_sc3d) _sc3d.addEventListener("click", () => {
+    const cid = scorecardChatId();
+    const chat = (S.chats || []).find((c) => c.id === cid) || S.chat;
+    if (chat) showVerdict(chat);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const ov = $("#verdict-overlay");
+    if (ov && !ov.hidden) hideVerdict();
+  });
   /* Wave 20: a guest who leaves the console (closes/navigates away) has
      everything wiped server-side — the beacon deletes their temp chats,
      uploads and activity, and the server expires the visitor cookie, so
