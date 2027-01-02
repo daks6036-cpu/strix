@@ -465,3 +465,52 @@
     hero.addEventListener("pointerleave", function () { tx = 0; ty = 0; kick(); });
   }
 })();
+
+/* Wave 18: header shadow on scroll + launch-score tween. The score counts
+   up the first time it scrolls into view, then pops; both effects are
+   skipped entirely under reduced motion. */
+(function initFx18() {
+  try {
+    var header = document.querySelector(".site-header");
+    if (header) {
+      var onScrollFx18 = function () {
+        header.classList.toggle("scrolled", window.scrollY > 10);
+      };
+      window.addEventListener("scroll", onScrollFx18, { passive: true });
+      onScrollFx18();
+    }
+    var scoreEl = document.getElementById("overall-score");
+    if (scoreEl && "IntersectionObserver" in window) {
+      var target = parseInt(scoreEl.textContent, 10) || 0;
+      var done = false;
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var tween = function () {
+        if (done) return;
+        done = true;
+        var wrap = scoreEl.closest ? scoreEl.closest(".score-number") : null;
+        var finish = function () { if (wrap) wrap.classList.add("w18-scored"); };
+        if (reduce || !window.requestAnimationFrame) {
+          scoreEl.textContent = target;
+          finish();
+          return;
+        }
+        var t0 = null;
+        var step = function (ts) {
+          if (!t0) t0 = ts;
+          var p = Math.min(1, (ts - t0) / 1100);
+          var eased = 1 - Math.pow(1 - p, 3);
+          scoreEl.textContent = Math.round(target * eased);
+          if (p < 1) window.requestAnimationFrame(step);
+          else finish();
+        };
+        window.requestAnimationFrame(step);
+      };
+      var obs = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) { tween(); obs.disconnect(); }
+        });
+      }, { threshold: 0.4 });
+      obs.observe(scoreEl);
+    }
+  } catch (err) { /* motion is decoration; the page stands without it */ }
+})();

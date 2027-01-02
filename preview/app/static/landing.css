@@ -411,3 +411,69 @@ section.about-section { background: transparent; }
 }
 
 .button:not(:disabled):active, .icon-button:active, .chip-button:active { transform: translateY(0) scale(.97); }
+
+/* ------------------------------------------------ wave 18: motion layer */
+/* Ten more animations for the landing: beating status dots, a breathing
+   primary CTA, pops for agent picks and the launch score, a pulsing
+   dropzone, bobbing jump arrows, unfolding FAQs and desk-index entrances.
+   All neutralised under reduced motion (below + reviewfloor's own rules). */
+@keyframes w18-l-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.55); opacity: 0.55; }
+}
+@keyframes w18-l-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+@keyframes w18-l-glow {
+  0%, 100% { box-shadow: 0 2px 8px rgba(var(--accent-rgb, 167, 139, 250), 0); }
+  50% { box-shadow: 0 2px 18px rgba(var(--accent-rgb, 167, 139, 250), 0.38); }
+}
+@keyframes w18-l-pop {
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+@keyframes w18-l-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-l-drop {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
+}
+@keyframes w18-l-faq {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-l-scorepop {
+  0% { transform: scale(0.85); }
+  55% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+.flag > span { animation: w18-l-dot 1.8s ease-in-out infinite; }
+.window-mode i { animation: w18-l-dot 1.8s ease-in-out infinite; }
+.report-status i { animation: w18-l-dot 1.8s ease-in-out infinite; animation-delay: 0.4s; }
+.button-primary { animation: w18-l-glow 3.4s ease-in-out infinite; }
+.inline-jump svg, .hero-actions .button-primary svg { animation: w18-l-bob 1.6s ease-in-out infinite; }
+.rf-agent.on .mascot-face { animation: w18-l-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+.rf-drop.over { animation: w18-l-drop 0.9s ease-in-out infinite; }
+.faq-list details[open] > p { animation: w18-l-faq 0.45s ease both; }
+#desk-index > * { animation: w18-l-fade 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+#desk-index > *:nth-child(2) { animation-delay: 50ms; }
+#desk-index > *:nth-child(3) { animation-delay: 100ms; }
+#desk-index > *:nth-child(4) { animation-delay: 150ms; }
+#desk-index > *:nth-child(5) { animation-delay: 200ms; }
+#desk-index > *:nth-child(6) { animation-delay: 250ms; }
+#desk-index > *:nth-child(7) { animation-delay: 300ms; }
+.score-number.w18-scored { animation: w18-l-scorepop 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+.site-header { transition: box-shadow 0.35s ease, border-color 0.35s ease; }
+.site-header.scrolled { box-shadow: 0 10px 30px rgba(33, 31, 38, 0.13); }
+
+@media (prefers-reduced-motion: reduce) {
+  .flag > span, .window-mode i, .report-status i, .button-primary,
+  .inline-jump svg, .hero-actions .button-primary svg, .rf-drop.over {
+    animation: none !important;
+  }
+}

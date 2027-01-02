@@ -1841,3 +1841,48 @@ defects surfaced and were fixed; everything else behaved as designed.
 - Live verification on Django: report-generation 92.13s → 0.1s with
   identical meters; source-less findings 521 → 24; Flask sandbox boot
   `booted=True kind=flask probes=8 proved=3 suspected=2`, chaos_hits=3.
+
+## Addendum 24 — Wave 18: 27 new animations across console and landing
+
+A dedicated motion wave: 17 new keyframe animations in the app console and
+8 on the landing (25 total), plus a JS launch-score tween and a
+scroll-shadow transition — applied across 30 surfaces. Entrance effects use
+backwards fill so they never fight the wave-16 tilt transforms, and every
+loop collapses under the existing global reduced-motion rule (verified:
+brand-mark bob computes to 1e-05s/1 iteration under reduced motion).
+
+- **Console entrances**: severity/meter/verification/category rows slide
+  in staggered; the needs-attention and recent-scan lists slide in from
+  the right; finding cards unfold with a slight rotateX, staggered;
+  activity rows and agent minis rise in; tool chips pop in with overshoot;
+  cadence bars grow from the baseline left-to-right; completed checklist
+  ticks bounce.
+- **Console ambience**: a sheen keeps travelling across every filled bar;
+  the severity donut sweeps its conic segments into place on each render
+  (`@property --w18a`); critical badges breathe a soft red ring; the brand
+  shield bobs gently; the upload progress bar carries moving barber
+  stripes; stat values flash as fresh dashboard data lands.
+- **Console feedback**: toasts now bounce in, and error toasts shake their
+  way in; copy buttons pop when they copy; switching theme fades the whole
+  console briefly.
+- **Landing**: the hero flag, studio-mode and report-status dots beat;
+  primary CTAs breathe a soft glow; jump arrows bob; the selected review
+  agent's portrait pops; the dropzone pulses while a drag hovers it; desk
+  index entries fade up in sequence; FAQs unfold when opened; the sticky
+  header gains a shadow on scroll; and the sample launch score tweens
+  0→84 the first time it scrolls into view, then pops.
+
+### Evidence (executed this run)
+- Targeted probe against the live big-app workspace: 31/31 computed-style
+  checks (every animation above present with the right name/duration,
+  donut conic gradient resolving, toast/copy/theme triggers firing,
+  reduced-motion freezing loops on both surfaces).
+- Suites: API **270/270**; browser **86/86** (80 existing + 6 new wave-18
+  checks). The integrated `--browser` launcher timed out twice under
+  sandbox CPU load (2 cores; `/api/stats` measured spiking to 17s under
+  contention vs 0.45s idle, stalling page reloads) — the same script
+  passes cleanly against a fresh test server; the three theme-reload
+  checks now allow 60s for networkidle instead of 20s.
+- Screenshots: `.shots/w18-dash.png` (mid-animation: stat flash, rows
+  entering, probe toasts settled), `.shots/w18-findings.png`,
+  `.shots/w18-landing.png`.

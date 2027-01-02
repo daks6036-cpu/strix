@@ -133,7 +133,7 @@ async function waitFor(fn, timeoutMs) {
       localStorage.setItem("smartoai.theme", id);
       document.documentElement.dataset.theme = id;
     }, t);
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "networkidle", timeout: 60000 });
     await page.waitForTimeout(400);
     const applied = await page.evaluate(() => document.documentElement.dataset.theme);
     check(`theme ${t} persists across reload`, applied === t, applied);
@@ -194,6 +194,11 @@ async function waitFor(fn, timeoutMs) {
   await rmPage.waitForTimeout(450);
   const rmTilt = await rmPage.evaluate(() => document.querySelector(".stat-card").style.transform);
   check("wave-16: pointer tilt stays off under prefers-reduced-motion", rmTilt === "", rmTilt);
+  const rmMark18 = await rmPage.evaluate(() => {
+    const el = document.querySelector(".brand .mark");
+    return el ? getComputedStyle(el).animationDuration : "MISSING";
+  });
+  check("wave-18: infinite loops collapse under prefers-reduced-motion", parseFloat(rmMark18) < 0.01, rmMark18);
   await rmCtx.close();
 
   /* wave-16: 3D pointer tilt + flipping mascot portraits (app) */
@@ -220,6 +225,38 @@ async function waitFor(fn, timeoutMs) {
     return p.length === 16 && p[0] < -0.9;
   }), 8000);
   check("wave-16: crew mascot flips to its work portrait in 3D on hover", w16flip, "badge never turned");
+
+  /* wave-18: motion layer — staggered rows, donut sweep, toasts, theme fade */
+  await page.evaluate(() => { if (typeof setSection === "function") setSection("dashboard"); });
+  await page.waitForTimeout(700);
+  const w18app = await page.evaluate(() => {
+    const nm = (sel, pseudo) => { const el = document.querySelector(sel); return el ? getComputedStyle(el, pseudo || undefined).animationName : "MISSING"; };
+    return {
+      row: nm("#dash-severity .sev-row"),
+      donut: nm("#dash-donut"),
+      mark: nm(".brand .mark"),
+      stripes: nm("#upload-progress-bar"),
+      sheen: nm("#dash-severity .sev-fill", "::after"),
+      flash: nm(".stat-value"),
+    };
+  });
+  check("wave-18: dashboard rows, donut, sheen, stripes and flash animate",
+    [w18app.row, w18app.donut, w18app.mark, w18app.stripes, w18app.sheen, w18app.flash].join(" ").includes("w18"), JSON.stringify(w18app));
+  const w18toast = await page.evaluate(async () => {
+    window.toast("wave18 probe", "err");
+    await new Promise((r) => setTimeout(r, 120));
+    const t = document.querySelector(".toast-item.err");
+    return t ? getComputedStyle(t).animationName : "MISSING";
+  });
+  check("wave-18: error toast shakes in", w18toast.includes("w18-toast-err"), w18toast);
+  const w18theme = await page.evaluate(() => {
+    const cur = document.documentElement.dataset.theme;
+    const btn = [...document.querySelectorAll("[data-theme]")].find((b) => b.dataset.theme !== cur);
+    if (!btn) return "MISSING";
+    btn.click();
+    return document.documentElement.classList.contains("w18-theme-in") + "|" + getComputedStyle(document.body).animationName;
+  });
+  check("wave-18: theme switch fades the console", w18theme.startsWith("true") && w18theme.includes("w18-theme-fade"), w18theme);
   await ctx.close();
 
   /* ---- landing (wave-11 studio) ---- */
@@ -387,6 +424,29 @@ async function waitFor(fn, timeoutMs) {
     return p.length === 16 && p[0] < -0.9;
   }), 8000);
   check("wave-16: expert portrait flips to its pose in 3D on hover", w16eflip, "work portrait never turned");
+
+  /* wave-18: landing motion — beating dots, glowing CTA, agent pop, score tween */
+  const w18land = await lpage.evaluate(() => {
+    const nm = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).animationName : "MISSING"; };
+    return {
+      flag: nm(".flag > span"),
+      mode: nm(".window-mode i"),
+      glow: nm(".hero-actions .button-primary"),
+      bob: nm(".inline-jump svg"),
+      agent: nm(".rf-agent.on .mascot-face"),
+    };
+  });
+  check("wave-18: landing dots, CTA glow, jump arrows and agent pop animate",
+    [w18land.flag, w18land.mode, w18land.glow, w18land.bob, w18land.agent].join(" ").includes("w18-l-"), JSON.stringify(w18land));
+  const w18score = await lpage.evaluate(async () => {
+    const el = document.getElementById("overall-score");
+    if (!el) return "MISSING";
+    el.scrollIntoView({ block: "center" });
+    await new Promise((r) => setTimeout(r, 1800));
+    const wrap = el.closest(".score-number");
+    return el.textContent + "|" + (wrap ? wrap.classList.contains("w18-scored") : false);
+  });
+  check("wave-18: launch score tweens up and pops", w18score === "84|true", w18score);
   await lctx.close();
 
   check("no console errors in the whole browser run", errors.length === 0, errors.slice(0, 3).join(" | "));

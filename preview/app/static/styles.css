@@ -1259,3 +1259,192 @@ input:focus, select:focus, textarea:focus {
   .pipeline .p-node.running { animation: none; }
   .nav-item:hover, .nav-item:active { transform: none; }
 }
+
+/* ------------------------------------------------ wave 18: motion layer */
+/* 18 new animations for the console. Entrance effects use backwards fill so
+   they never fight the wave-16 tilt transforms; infinite loops are subtle
+   and all of them are neutralised by the global reduced-motion rule above. */
+@property --w18a {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes w18-row-in {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-slide-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-card-in {
+  from { opacity: 0; transform: perspective(900px) rotateX(6deg) translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes w18-chip-in {
+  0% { opacity: 0; transform: scale(0.7); }
+  60% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes w18-cad-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes w18-check-pop {
+  0% { transform: scale(0.4); }
+  55% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+@keyframes w18-crit-pulse {
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.20), 0 0 0 0 rgba(var(--bad-rgb), 0.45); }
+  50% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.20), 0 0 0 6px rgba(var(--bad-rgb), 0); }
+}
+@keyframes w18-sheen {
+  from { transform: translateX(-170%) skewX(-18deg); }
+  to { transform: translateX(430%) skewX(-18deg); }
+}
+@keyframes w18-donut-sweep {
+  from { --w18a: -140deg; }
+  to { --w18a: 0deg; }
+}
+@keyframes w18-toast-in {
+  0% { opacity: 0; transform: translateX(26px) scale(0.94); }
+  70% { opacity: 1; transform: translateX(-3px) scale(1.015); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes w18-toast-err {
+  0% { opacity: 0; transform: translateX(26px); }
+  30% { opacity: 1; transform: translateX(-4px); }
+  45% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  75% { transform: translateX(1px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes w18-copy-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(0.88); }
+  75% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+@keyframes w18-theme-fade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+@keyframes w18-stat-flash {
+  0% { background: rgba(var(--accent-rgb), 0.28); }
+  100% { background: transparent; }
+}
+@keyframes w18-mark-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(-3deg); }
+}
+@keyframes w18-stripes {
+  to { background-position: 15px 0, 0 0; }
+}
+
+/* dashboard bar rows slide in, staggered */
+.sev-bars .sev-row { animation: w18-row-in 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+.sev-bars .sev-row:nth-child(2) { animation-delay: 60ms; }
+.sev-bars .sev-row:nth-child(3) { animation-delay: 120ms; }
+.sev-bars .sev-row:nth-child(4) { animation-delay: 180ms; }
+.sev-bars .sev-row:nth-child(5) { animation-delay: 240ms; }
+.sev-bars .sev-row:nth-child(6) { animation-delay: 300ms; }
+
+/* a sheen keeps travelling across every filled bar */
+.sev-fill { position: relative; overflow: hidden; }
+.sev-fill::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: translateX(-170%) skewX(-18deg);
+  animation: w18-sheen 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.sev-bars .sev-row:nth-child(2) .sev-fill::after { animation-delay: 0.8s; }
+.sev-bars .sev-row:nth-child(3) .sev-fill::after { animation-delay: 1.6s; }
+.sev-bars .sev-row:nth-child(4) .sev-fill::after { animation-delay: 2.4s; }
+
+/* severity donut sweeps its segments into place on each render */
+.dash-donut { animation: w18-donut-sweep 1.1s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+
+/* hot list + recent scans slide in from the right, staggered */
+#dash-hot .list-row, #dash-recent .list-row {
+  animation: w18-slide-in 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+}
+#dash-hot .list-row:nth-child(2), #dash-recent .list-row:nth-child(2) { animation-delay: 60ms; }
+#dash-hot .list-row:nth-child(3), #dash-recent .list-row:nth-child(3) { animation-delay: 120ms; }
+#dash-hot .list-row:nth-child(4), #dash-recent .list-row:nth-child(4) { animation-delay: 180ms; }
+#dash-hot .list-row:nth-child(5), #dash-recent .list-row:nth-child(5) { animation-delay: 240ms; }
+
+/* finding cards unfold in, staggered (hover translate composes after) */
+#findings-list .finding-row { animation: w18-card-in 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+#findings-list .finding-row:nth-child(2) { animation-delay: 45ms; }
+#findings-list .finding-row:nth-child(3) { animation-delay: 90ms; }
+#findings-list .finding-row:nth-child(4) { animation-delay: 135ms; }
+#findings-list .finding-row:nth-child(5) { animation-delay: 180ms; }
+#findings-list .finding-row:nth-child(6) { animation-delay: 225ms; }
+#findings-list .finding-row:nth-child(7) { animation-delay: 270ms; }
+#findings-list .finding-row:nth-child(8) { animation-delay: 315ms; }
+
+/* cadence bars grow from the baseline, left to right */
+.cad-bar {
+  transform-origin: bottom;
+  animation: w18-cad-grow 0.6s cubic-bezier(0.2, 0.8, 0.3, 1.15) backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+
+/* activity feed + agent minis rise in */
+.activity-row { animation: w18-fade-up 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+.activity-row:nth-child(2) { animation-delay: 50ms; }
+.activity-row:nth-child(3) { animation-delay: 100ms; }
+.activity-row:nth-child(4) { animation-delay: 150ms; }
+.activity-row:nth-child(5) { animation-delay: 200ms; }
+.activity-row:nth-child(6) { animation-delay: 250ms; }
+.activity-row:nth-child(7) { animation-delay: 300ms; }
+.activity-row:nth-child(8) { animation-delay: 350ms; }
+.agent-mini {
+  animation: w18-fade-up 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+
+/* tool chips pop in with a slight overshoot */
+.tool-chip {
+  animation: w18-chip-in 0.45s cubic-bezier(0.2, 1.3, 0.4, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+/* completed checklist ticks bounce once */
+.check-row.done .check-mark { animation: w18-check-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+.check-row.done:nth-child(2) .check-mark { animation-delay: 80ms; }
+.check-row.done:nth-child(3) .check-mark { animation-delay: 160ms; }
+.check-row.done:nth-child(4) .check-mark { animation-delay: 240ms; }
+.check-row.done:nth-child(5) .check-mark { animation-delay: 320ms; }
+
+/* critical badges breathe a soft red ring */
+.sev-badge.critical { animation: w18-crit-pulse 2.2s ease-in-out infinite; }
+
+/* toasts bounce in; error toasts shake their way in */
+.toast-item { animation: w18-toast-in 0.5s cubic-bezier(0.2, 1.3, 0.35, 1) both; }
+.toast-item.err { animation: w18-toast-err 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+.toast-item.out { animation: toast-out var(--t-med) both; }
+
+/* copy buttons pop when they copy (class added by app.js) */
+.w18-pop { animation: w18-copy-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+
+/* whole-console fade when the theme changes (class added by app.js) */
+html.w18-theme-in body { animation: w18-theme-fade 0.45s ease both; }
+
+/* stat values flash as fresh dashboard data lands (class added by app.js) */
+.stat-value.w18-flash { animation: w18-stat-flash 0.9s ease-out both; border-radius: var(--r-sm); }
+
+/* the brand shield gently bobs, forever unbothered */
+.brand .mark { animation: w18-mark-bob 3.6s ease-in-out infinite; }
+
+/* upload progress carries moving barber stripes */
+.progress > i {
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0 7px, rgba(255, 255, 255, 0) 7px 15px), linear-gradient(90deg, var(--accent), var(--accent-2));
+  animation: w18-stripes 0.65s linear infinite;
+}

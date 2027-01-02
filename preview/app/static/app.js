@@ -46,7 +46,16 @@ function themeCurrent() {
 
 function themeApply(id) {
   const theme = THEMES.find((t) => t.id === id) || THEMES[0];
+  const _fadeTheme = document.documentElement.dataset.theme !== theme.id
+    && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   document.documentElement.dataset.theme = theme.id;
+  if (_fadeTheme) {
+    const _root = document.documentElement;
+    _root.classList.remove("w18-theme-in");
+    void _root.offsetWidth;
+    _root.classList.add("w18-theme-in");
+    setTimeout(() => _root.classList.remove("w18-theme-in"), 500);
+  }
   try { localStorage.setItem(THEME_KEY, theme.id); } catch (e) { /* private mode */ }
   const meta = $("#meta-theme-color");
   if (meta) meta.setAttribute("content", theme.paper);
@@ -164,6 +173,13 @@ function toast(message, kind = "") {
   item.textContent = message;
   stack.appendChild(item);
   setTimeout(() => { item.classList.add("out"); setTimeout(() => item.remove(), 300); }, 3800);
+}
+
+function w18Pop(el) {
+  if (!el) return;
+  el.classList.remove("w18-pop");
+  void el.offsetWidth;
+  el.classList.add("w18-pop");
 }
 
 function askConfirm(title, text, yesLabel = "Yes") {
@@ -409,6 +425,11 @@ function renderDashboard() {
     ? `${Math.round(100 * confirmed / total)}% of findings re-checked`
     : "run a scan to see results";
   animateNumber($("#stat-agents"), S.counts.agents || 13);
+  $$(".stat-value").forEach((el) => {
+    el.classList.remove("w18-flash");
+    void el.offsetWidth;
+    el.classList.add("w18-flash");
+  });
   const agentsFoot = $("#stat-agents-foot");
   if (agentsFoot) {
     const swarmN = (S.stats || {}).swarm_agents;
@@ -502,8 +523,11 @@ function renderDashboard() {
       return n ? `${cols[i]} ${from}deg ${to}deg` : null;
     }).filter(Boolean);
     donut.style.background = segs.length
-      ? `conic-gradient(${segs.join(", ")})`
-      : `conic-gradient(${cols[4]} 0deg 360deg)`;
+      ? `conic-gradient(from var(--w18a, 0deg), ${segs.join(", ")})`
+      : `conic-gradient(from var(--w18a, 0deg), ${cols[4]} 0deg 360deg)`;
+    donut.style.animation = "none";
+    void donut.offsetWidth;
+    donut.style.animation = "";
     const dt = $("#dash-donut-total");
     if (dt) dt.textContent = total;
   }
@@ -552,8 +576,8 @@ function renderDashboard() {
 
   /* agent minis */
   const agentBox = $("#dash-agents");
-  agentBox.innerHTML = (S.agents.length ? S.agents : [{ id: "orchestrator", name: "Orchestrator" }]).map((a) =>
-    `<span class="agent-mini"><span class="status-dot idle"></span>${esc(a.name)}</span>`).join("");
+  agentBox.innerHTML = (S.agents.length ? S.agents : [{ id: "orchestrator", name: "Orchestrator" }]).map((a, ai) =>
+    `<span class="agent-mini" style="--i:${ai}"><span class="status-dot idle"></span>${esc(a.name)}</span>`).join("");
 
   /* tools */
   const tools = [
@@ -571,8 +595,8 @@ function renderDashboard() {
     ["AI provider", Boolean((S.settings || {}).active), (S.settings || {}).active ? "configured" : "not configured"],
     ["Cloud sync", Boolean((S.cloud || {}).configured), (S.cloud || {}).configured ? "configured" : "off"],
   ];
-  $("#dash-tools").innerHTML = tools.map(([name, on, note]) =>
-    `<span class="tool-chip"><span class="tdot ${on ? "" : "off"}"></span>${esc(name)} · ${esc(note)}</span>`).join("");
+  $("#dash-tools").innerHTML = tools.map(([name, on, note], ti) =>
+    `<span class="tool-chip" style="--i:${ti}"><span class="tdot ${on ? "" : "off"}"></span>${esc(name)} · ${esc(note)}</span>`).join("");
 
   /* account summary */
   const idn = S.identity || {};
@@ -666,8 +690,8 @@ function renderDashboard() {
       if (slot) slot.n += 1;
     });
     const maxN = Math.max(1, ...days.map((day) => day.n));
-    cadBox.innerHTML = `<div class="cad-bars">` + days.map((day) =>
-      `<div class="cad-col" title="${day.n} assessment(s) touched"><div class="cad-bar" style="height:${day.n ? Math.max(10, Math.round(100 * day.n / maxN)) : 5}%"></div><span>${day.label}</span></div>`).join("")
+    cadBox.innerHTML = `<div class="cad-bars">` + days.map((day, di) =>
+      `<div class="cad-col" style="--i:${di}" title="${day.n} assessment(s) touched"><div class="cad-bar" style="height:${day.n ? Math.max(10, Math.round(100 * day.n / maxN)) : 5}%"></div><span>${day.label}</span></div>`).join("")
       + `</div><p class="card-sub cad-note">${chats.length} assessment(s) in this workspace · ${d.scans_today || 0} started today · ${d.scans_7d || 0} this week</p>`;
   }
 
@@ -1926,6 +1950,7 @@ function wire() {
       return;
     }
     if (t.dataset.copy) {
+      w18Pop(t);
       const pre = document.getElementById(t.dataset.copy);
       if (pre) {
         navigator.clipboard.writeText(pre.innerText).then(() => toast("Copied.", "ok")).catch(() => toast("Copy failed.", "err"));
@@ -1933,6 +1958,7 @@ function wire() {
       return;
     }
     if (t.dataset.copyText) {
+      w18Pop(t);
       navigator.clipboard.writeText(t.dataset.copyText).then(() => toast("Copied.", "ok")).catch(() => toast("Copy failed.", "err"));
       return;
     }
@@ -2147,6 +2173,7 @@ function wire() {
   $("#remove-key").addEventListener("click", removeKey);
   $("#token-form").addEventListener("submit", createToken);
   $("#token-copy").addEventListener("click", () => {
+    w18Pop($("#token-copy"));
     navigator.clipboard.writeText($("#token-value").textContent).then(() => toast("Token copied.", "ok")).catch(() => toast("Copy failed.", "err"));
   });
   $("#mcp-add-btn").addEventListener("click", () => { $("#mcp-modal").hidden = false; });
@@ -2164,6 +2191,7 @@ function wire() {
   $("#twofa-enable-btn").addEventListener("click", enableTwofa);
   $("#twofa-disable-btn").addEventListener("click", disableTwofa);
   $("#twofa-copy-btn").addEventListener("click", () => {
+    w18Pop($("#twofa-copy-btn"));
     navigator.clipboard.writeText($("#twofa-secret").textContent).then(() => toast("Secret copied.", "ok")).catch(() => toast("Copy failed.", "err"));
   });
   $("#key-alerts-save").addEventListener("click", async () => {
