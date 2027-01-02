@@ -498,3 +498,6 @@ section.about-section { background: transparent; }
 .honest-card h3 { font-size: 16px; margin: 0 0 8px; }
 .honest-card p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
 @media (max-width: 860px) { .honest-grid { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------ wave 21: app logo */
+.brand-logo { width: 35px; height: 35px; border-radius: 8px; display: block; flex: none; }

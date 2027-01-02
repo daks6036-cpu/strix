@@ -87,7 +87,10 @@ RATE_GUARD = threading.Lock()
 AUTOPILOT_WAKE = threading.Event()
 AUTOPILOT_THREAD_NAME = "vigil-autopilot"
 
-MAX_UPLOAD = 8 * 1024 * 1024 * 1024  # 8 GiB per file
+try:
+    MAX_UPLOAD = int(env_value("SMARTOAI_MAX_UPLOAD_BYTES") or 0) or (10 * 1024 * 1024 * 1024)
+except (TypeError, ValueError):
+    MAX_UPLOAD = 10 * 1024 * 1024 * 1024  # 10 GiB per file
 MAX_JSON_BODY = 1 * 1024 * 1024  # 1 MiB for JSON requests
 MAX_CHATS_PER_USER = int(env_value("MAX_CHATS") or 200)
 MAX_UNPACKED_FILES = 300_000
@@ -2774,7 +2777,9 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "Smartoai"
     sys_version = ""
     protocol_version = "HTTP/1.1"
-    timeout = 20
+    # Per-socket-operation idle timeout. 20s aborted legit multi-GB uploads
+    # on slow links; 120s still stops a stalled/slowloris socket.
+    timeout = 120
 
     def version_string(self) -> str:
         return "Smartoai"
@@ -3981,6 +3986,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     payload["swarm_agents"] = 0
                     payload["swarm_subagents"] = 0
+                payload["max_upload_bytes"] = MAX_UPLOAD
                 self._json(HTTPStatus.OK, payload)
                 return
             if path == "/api/agents":
@@ -4817,6 +4823,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         tmp_dir = DATA_DIR / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
+        # Production guard: never start a giant upload the disk cannot hold.
+        try:
+            if shutil.disk_usage(tmp_dir).free < length:
+                self._json(HTTPStatus.INSUFFICIENT_STORAGE,
+                           {"error": "not enough disk space on the server for an upload this size"})
+                return
+        except OSError:
+            pass
         tmp = tmp_dir / f"{chat['id']}-{uuid.uuid4().hex[:8]}-{name}"
         if not UPLOAD_SLOTS.acquire(blocking=False):
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "The upload queue is full. Try again in a moment."})

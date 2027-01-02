@@ -585,6 +585,32 @@ def review(root: str | Path | None) -> dict:
                                 "Inject or freeze the clock in tests instead of reading the live one.",
                                 largest_rel, 1, "", 0))
 
+    # ---- wave 21: vacuous tests (assert-True / empty bodies) ----
+    _w21_assert_true = 0
+    _w21_empty_tests = 0
+    _w21_first_rel = ""
+    for _path in _files:
+        if _path.suffix.lower() not in _CODE_EXTS:
+            continue
+        _text = local_engine.read_text(_path)
+        if not _text:
+            continue
+        try:
+            _rel = _path.relative_to(root).as_posix()
+        except ValueError:
+            _rel = _path.name
+        _hits = len(re.findall(r"(?m)^\s*assert\s+True\b", _text))
+        _hits += len(re.findall(r"def\s+test_\w+\s*\([^)]*\):\s*\n\s*pass\b", _text))
+        if _hits:
+            _w21_assert_true += _hits
+            _w21_first_rel = _w21_first_rel or _rel
+    if _w21_assert_true >= 1:
+        signals.append(_sig("vacuous-test", "medium",
+                            "Tests that assert nothing (assert True / empty bodies)",
+                            f"{_w21_assert_true} vacuous test(s) found (first in {_w21_first_rel}). A test that only asserts True — or has an empty body — passes forever and proves nothing; it inflates coverage while bugs sail through.",
+                            "Delete vacuous tests or make them assert on real behaviour (returned data, side effects, error cases).",
+                            _w21_first_rel or largest_rel, 1, "", 0))
+
     # ---- performance subscore ----
     if code_files == 0:
         perf_score = None

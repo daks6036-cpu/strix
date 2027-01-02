@@ -275,6 +275,7 @@ def review(root: Path | None, brief: dict | None = None) -> dict:
     checks.extend(_wave13_idea_checks(texts))
     brief_checks, demand = _wave14_idea_brief_checks(texts, brief)
     checks.extend(brief_checks)
+    checks.extend(_wave21_idea_checks(texts))
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -673,3 +674,36 @@ def check_count() -> int:
         with _tf.TemporaryDirectory() as _td:
             _W13_COUNT_CACHE = len(review(Path(_td)).get("checks") or [])
     return _W13_COUNT_CACHE
+
+
+_W21_BILLION_RX = re.compile(r"\b\d{1,3}(?:,\d{3}){3,}\b|\b\d{10,}\b")
+_W21_SUPERIOR_RX = re.compile(r"(?i)\b\d+(?:\.\d+)?\s*x\s+better\s+than\b|\bworld'?s\s+(?:first|best|only)\b")
+
+
+def _wave21_idea_checks(texts):
+    """Wave 21: catch idea-stage figures that no lane covered before — bare
+    billion-scale numbers used as market sizes with no source, and bare
+    superiority superlatives ('10x better than everyone')."""
+    out = []
+    for rel, text in sorted(texts.items()):
+        m = _W21_BILLION_RX.search(text or "")
+        if m:
+            line_no = (text or "").count("\n", 0, m.start()) + 1
+            out.append(_check(
+                "idea-unsourced-billion", "Billion-scale figure stated without a source", "issue", "medium",
+                f"`{m.group(0)}` appears in {rel}:{line_no} with no citation. Billion-scale numbers in a pitch "
+                "are usually TAMs copied from a headline; without the source (report, year, geography) nobody "
+                "can tell whether they describe your market or someone else's.",
+                "Cite the source, year and geography for every market figure, or replace it with your own bottom-up estimate.", f"{rel}:{line_no}"))
+            break
+    for rel, text in sorted(texts.items()):
+        m = _W21_SUPERIOR_RX.search(text or "")
+        if m:
+            line_no = (text or "").count("\n", 0, m.start()) + 1
+            out.append(_check(
+                "idea-superiority-claim", "Unsupported superiority claim", "needs-review", "low",
+                f"`{m.group(0)}` in {rel}:{line_no} claims clear superiority with no evidence attached. "
+                "Buyers and investors discount these on sight; they also set a bar your own marketing must then meet.",
+                "Replace the claim with the measured comparison (what, against whom, by how much, measured how).", f"{rel}:{line_no}"))
+            break
+    return out

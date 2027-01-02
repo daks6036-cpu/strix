@@ -2001,3 +2001,100 @@ app is stdlib-only) and is serving again on port 3000.
 - Restarted preview server verified over HTTP: landing honest section
   present, guest leave wipe 200→`guest_wiped:true`→404, `/api/stats`
   440 rules / 1,500 / 10,000 / 13.
+
+---
+
+## Addendum 27 — Wave 21: the app logo, 10 GB imports, 48 more rules, a bigger loophole test, production hardening
+
+### What changed
+- **The app logo is now everywhere.** The uploaded artwork (1254×1254)
+  was resized to `static/logo.png` (512×512), `static/favicon.png`
+  (192×192) and `static/apple-touch-icon.png` (180×180), and wired into
+  the app shell sidebar brand mark, the landing header + footer brand
+  marks, the guide, and the privacy/terms pages, plus `og:image` on the
+  landing page. The old inline data-SVG favicons are gone.
+- **File import is 10 GB.** `MAX_UPLOAD` 8 GiB → 10 GiB
+  (`SMARTOAI_MAX_UPLOAD_BYTES` can override), UI copy updated, and
+  `/api/stats` now reports `max_upload_bytes` (10,737,418,240). Because
+  a 10 GB limit is only honest with the guards to match: a disk-space
+  pre-check returns 507 before streaming starts instead of filling the
+  disk mid-upload, and the handler socket timeout went 20s → 120s (20s
+  aborted legitimate multi-GB uploads on slow links; 120s still stops a
+  stalled/slowloris socket).
+- **Production hardening from a self-scan of our own code.** Running
+  `rule_scan` over our nine server modules produced 45 findings. Triage:
+  the one real code fix was an unbounded connector stdout queue —
+  now bounded (8,192 lines; the stderr buffer was already capped). The
+  rest were false positives by design, verified by reading the code:
+  our own SSRF denylist strings trip `metadata-endpoint-call`;
+  placeholder-bound SQL and internal migration f-strings (code-controlled
+  identifiers only) trip the SQL families; connector `install` strings
+  are display hints (execution is argv-list `Popen`, no shell). Auth was
+  verified sound: scrypt (N=16384, r=8, p=1, 16-byte salt,
+  compare_digest), `secrets` tokens, HttpOnly/SameSite cookies,
+  secret-masked error responses. Uploads already streamed to disk with
+  zip-slip guards and unpack caps (300k files / 16 GiB).
+- **48 more Shield rules: 440 → 488** (486 unique IDs; two pre-existing
+  duplicate IDs from earlier waves were left untouched). Forty cover
+  shapes no rule covered before: `os.exec`/`__import__`/`compile()` on
+  caller input, `executescript` of caller SQL, `read_pickle`,
+  requests without timeouts, JS `sendFile`/filesystem sinks, JWT
+  `alg:none` signing, Handlebars `noEscape`, Go/Java/PHP/Ruby sinks,
+  Kubernetes token automount, Docker `apk add` cache, GitHub Actions
+  `write-all`/privileged triggers, unencrypted Terraform volumes, and
+  more committed-secret shapes (npm/PyPI/Azure tokens, `sshpass -p`).
+  Eight further rules came from the loophole run below (variable-form
+  `urlopen`, literal `../` opens, `random.choice` token building,
+  HMAC-SHA1, `==` on fetched secrets, `subprocess.getoutput`,
+  SQL-text concatenation, credential dicts) — all eight verified to
+  produce **zero** false positives on our own modules.
+- **The other five fields got detectors too**, per the brief to focus
+  beyond cybersecurity: Spark now flags unsourced billion-scale figures
+  (`idea-unsourced-billion`) and bare superiority claims like "10x better
+  than everyone" (`idea-superiority-claim`); the Tester lane flags
+  vacuous tests — `assert True` and empty test bodies
+  (`vacuous-test` signal). Both verified against planted fixtures and
+  covered in the suite.
+
+### The bigger deliberate-loophole test (executed)
+A new fixture app (6 files, **52 planted mistakes** across all six
+fields: 38 Shield, 4 Legal, 3 Idea, 3 Testing, 3 Look, 1 Build) was
+scanned two ways, honestly:
+- **Shield rule scan, line-exact: 36/38 Shield plants caught (95%).**
+  The 2 misses: stdlib `ET.fromstring` on a request body (ElementTree
+  does not resolve external entities — flagging it would be a false
+  alarm) and a path join mediated by a variable assignment (needs
+  dataflow analysis, not regex). Overall line-exact across all fields:
+  37/52, because Legal/Idea/Testing/Look plants are lane-detector
+  territory, not regex rules.
+- **Full pipeline (keyless, isolated server): 151 findings**, every
+  lane firing — static-analysis 72, build-quality 13, deep-review 10,
+  test-performance 10 (incl. the planted `time.sleep`),
+  idea-validation 9, legal 2, plus injection/secrets/crypto categories.
+  Exact-line mapping through pipeline dedupe/attachment: 29/52 — the
+  pipeline surfaces fewer exact lines than the raw scan but far more
+  total coverage. Both numbers are reported because they measure
+  different things.
+- **Together-work (Tester pressure-test + Spark research):** the 1,500
+  swarm agents worked the same tree concurrently, keyless
+  (`model=""`): done, 38 agents touched files, 21 produced findings,
+  45 swarm findings across 16 distinct agents; the 13 pipeline agents
+  all ran on the same chat, Spark/idea-validation included.
+- Remaining honest misses, deliberately not regexed: price plausibility
+  (judgement, not pattern), markup-shaped plants written as strings
+  inside Python files (the Look lane scans markup files), and
+  legal absence-of-feature plants (flagged at app level, not line level).
+
+### Evidence (executed this run)
+- Suites: API **295/295** (7 new wave-21 checks: 10 GB stats, logo/
+  favicon/touch-icon served as PNG, app shell logo + "up to 10 GB" with
+  no 8 GB remnants, landing logo + og:image, Spark lane detectors,
+  Tester vacuous-test detector, gap rules firing; the two older
+  `rules == 440` assertions updated to 488). Browser checks from wave
+  20 remain written-but-unrun: this sandbox has no Chromium and the
+  browser download host is outside the egress allowlist.
+- Live server (restarted on wave-21 code, port 3000): `/api/stats`
+  488 rules / 1,500 swarm agents / 10,000 subagents /
+  `max_upload_bytes=10737418240`; `/logo.png`, `/favicon.png`,
+  `/apple-touch-icon.png` all 200 image/png; app shell references the
+  logo and "up to 10 GB".

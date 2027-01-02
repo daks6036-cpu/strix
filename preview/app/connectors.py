@@ -1080,7 +1080,7 @@ def _mcp_spawn(row: dict, source_dir: Path | None):
         )
     except OSError as exc:
         raise ConnectorError(f"The MCP server could not start: {exc}") from exc
-    lines: queue.Queue = queue.Queue()
+    lines: queue.Queue = queue.Queue(maxsize=8192)  # bounded: a chatty worker cannot OOM the reader
     errs: list[str] = []
 
     def read_out() -> None:

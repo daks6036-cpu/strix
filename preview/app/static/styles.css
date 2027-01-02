@@ -1480,3 +1480,6 @@ html.w18-theme-in body { animation: w18-theme-fade 0.45s ease both; }
 .done-chip.sev-critical { border-color: rgba(248,113,113,.55); }
 .done-chip.sev-high { border-color: rgba(251,146,60,.55); }
 .done-chip.sev-medium { border-color: rgba(250,204,21,.5); }
+
+/* ------------------------------------------------ wave 21: app logo */
+.mark img.brand-logo { width: 100%; height: 100%; border-radius: 10px; display: block; object-fit: cover; }

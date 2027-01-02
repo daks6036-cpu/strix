@@ -1688,7 +1688,7 @@ def run_all() -> None:
     _w13_actor = Actor("wave13-stats")
     _st, _stats13 = _w13_actor.req("GET", "/api/stats")
     check("wave13: /api/stats serves every lane count live",
-          _st == 200 and _stats13.get("rules") == 440 and _stats13.get("legal_checks") == 120
+          _st == 200 and _stats13.get("rules") == 488 and _stats13.get("legal_checks") == 120
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
           and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
@@ -1872,7 +1872,7 @@ def run_all() -> None:
                     "dockerfile-latest-base", "gha-unpinned-branch-action", "tf-open-cidr-ingress",
                     "generic-slack-token", "generic-github-token", "py-cryptography-ecb"}
     check("wave19: rulebook is 440 with the new wave-19 rules present and unique",
-          len(_le13.RULES) == 440 and _w19_new_ids <= set(_rule_ids)
+          len(_le13.RULES) == 488 and _w19_new_ids <= set(_rule_ids)
           and len(_rule_ids) - len(set(_rule_ids)) == 2,
           f"rules={len(_le13.RULES)}")
     _w19_tree = _tmp_tree({
@@ -1968,6 +1968,66 @@ def run_all() -> None:
           ((_tdoc20 or {}).get("agent_run") or {}).get("status") == "completed"
           and ((_st20.get("run") or {}).get("status") == "done"),
           f"pipeline={((_tdoc20 or {}).get('agent_run') or {}).get('status')} swarm={((_st20.get('run') or {}).get('status'))}")
+
+    # ---- wave21: app logo, 10 GB imports, gap rules, other-field lanes --------------
+    section("wave21: logo everywhere, 10 GB upload limit, 48 new rules, lane detectors")
+    _w21_stats = _stats13 if "_stats13" in dir() else {}
+    check("wave21: stats report the 10 GB upload limit",
+          _w21_stats.get("max_upload_bytes") == 10 * 1024 * 1024 * 1024,
+          f"max_upload_bytes={_w21_stats.get('max_upload_bytes')}")
+    def _w21_fetch(path):
+        try:
+            with urllib.request.urlopen(BASE + path, timeout=20) as r:
+                return r.status, r.read()
+        except Exception as err:  # noqa: BLE001
+            return 0, str(err).encode()
+    _ls, _lb = _w21_fetch("/logo.png")
+    _fs, _fb = _w21_fetch("/favicon.png")
+    _ts, _tb = _w21_fetch("/apple-touch-icon.png")
+    check("wave21: app logo + favicon + touch icon are served",
+          _ls == 200 and _fs == 200 and _ts == 200 and _lb[:4] == b"\x89PNG" and _fb[:4] == b"\x89PNG",
+          f"logo={_ls} favicon={_fs} touch={_ts} png={_lb[:4] == bytes([137,80,78,71])}")
+    _is_, _ib = _w21_fetch("/app")
+    _itxt = _ib.decode("utf-8", "replace")
+    check("wave21: app shell uses the logo and says 'up to 10 GB' (no 8 GB remnants)",
+          'src="/logo.png"' in _itxt and "up to 10 GB" in _itxt and "up to 8 GB" not in _itxt,
+          f"logo_ref={'/logo.png' in _itxt} 10GB={'up to 10 GB' in _itxt} 8GB_left={'up to 8 GB' in _itxt}")
+    _lds, _ldb = _w21_fetch("/")
+    _ltxt = _ldb.decode("utf-8", "replace")
+    check("wave21: landing uses the logo (brand mark + og:image)",
+          'src="/logo.png"' in _ltxt and 'property="og:image"' in _ltxt,
+          f"brand={'/logo.png' in _ltxt} og={'og:image' in _ltxt}")
+    import idea_review as _idea21, test_review as _test21
+    from pathlib import Path as _P21
+    _w21dir = _P21(tempfile.mkdtemp(prefix="w21lanes-"))
+    try:
+        (_w21dir / "pitch.py").write_text(
+            "users = 1000000000\nclaim = 'we are 10x better than everyone'\n")
+        (_w21dir / "test_smoke.py").write_text(
+            "def test_nothing():\n    assert True\n\n\ndef test_empty():\n    pass\n")
+        _idea_ids = {c.get("id") for c in (_idea21.review(_w21dir) or {}).get("checks", [])}
+        _test_sigs = {s.get("type") for s in (_test21.review(_w21dir) or {}).get("signals", [])}
+        check("wave21: Spark lane flags unsourced billion figures + superiority claims",
+              "idea-unsourced-billion" in _idea_ids and "idea-superiority-claim" in _idea_ids,
+              f"idea_ids_hit={[i for i in _idea_ids if i and 'unsourced' in str(i) or i and 'superiority' in str(i)]}")
+        check("wave21: Tester lane flags vacuous tests (assert True / empty body)",
+              "vacuous-test" in _test_sigs, f"signals={sorted(s for s in _test_sigs if s)}")
+    finally:
+        shutil.rmtree(_w21dir, ignore_errors=True)
+    _w21py = _P21(tempfile.mkdtemp(prefix="w21rules-"))
+    try:
+        (_w21py / "a.py").write_text(
+            "import subprocess, random, hmac, hashlib\n"
+            "subprocess.getoutput('whoami')\n"
+            "tok = ''.join(random.choice('abc') for _ in range(9))\n"
+            "mac = hmac.new(b'k', b'm', hashlib.sha1)\n"
+            "q = 'DELETE FROM t WHERE id=' + uid\n")
+        _w21_found = {f.get("fix_rule") for f in _le13.rule_scan([_w21py / "a.py"], _w21py)}
+        check("wave21: gap rules fire (getoutput, random.choice token, HMAC-SHA1, SQL concat)",
+              {"py-subprocess-getoutput", "py-random-choice-token", "py-hmac-sha1", "py-sql-text-concat"} <= _w21_found,
+              f"matched={sorted(x for x in _w21_found if x)}")
+    finally:
+        shutil.rmtree(_w21py, ignore_errors=True)
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:
