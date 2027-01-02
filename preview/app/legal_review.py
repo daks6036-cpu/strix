@@ -1235,6 +1235,7 @@ def review(root: str | Path | None) -> dict:
                              _ev(ai_hit)))
 
     checks.extend(_wave13_checks(texts, n_files))
+    checks.extend(_wave23_legal_checks(texts))
 
     summary = dict(zeros)
     for item in checks:
@@ -1416,3 +1417,60 @@ def check_count() -> int:
         with _tf.TemporaryDirectory() as _td:
             _W13_COUNT_CACHE = len(review(Path(_td)).get("checks") or [])
     return _W13_COUNT_CACHE
+
+
+def _wave23_legal_checks(texts):
+    """Wave 23: processors disclosure, AI-use disclosure, terms dating —
+    three user-facing legal facets no existing check covered. Each emits
+    exactly one verdict per review (so check_count stays truthful)."""
+    out = []
+
+    def find(pat):
+        rx = re.compile(pat, re.I)
+        for rel in sorted(texts):
+            txt = texts[rel] or ""
+            m = rx.search(txt)
+            if m:
+                return rel, txt.count("\n", 0, m.start()) + 1
+        return None
+
+    def any_hit(pat):
+        return find(pat) is not None
+
+    tracker = find(r"gtag\s*\(|googletagmanager|connect\.facebook\.net|fbq\s*\(|segment\.(?:com|io)|hotjar|mixpanel|amplitude\.com|matomo|clarity\.ms|fullstory")
+    disclosed = any_hit(r"sub-?processors?|third[- ]party (?:processors|services|providers)|data processors|service providers")
+    if tracker and not disclosed:
+        out.append(_check("legal-processors-undisclosed", "Tracking tools used without a processors disclosure", "issue", "medium",
+            f"Tracking/analytics tooling was found at {tracker[0]}:{tracker[1]}, but nothing in the upload discloses third-party processors/subprocessors. Users cannot tell who else receives their data.",
+            "Name every analytics/advertising vendor in a processors list in the privacy policy.", f"{tracker[0]}:{tracker[1]}"))
+    elif tracker:
+        out.append(_check("legal-processors-undisclosed", "Tracking tools used without a processors disclosure", "pass", "info",
+            "Tracking tooling was found and a processors disclosure exists in the upload.", "", f"{tracker[0]}:{tracker[1]}"))
+    else:
+        out.append(_check("legal-processors-undisclosed", "Tracking tools used without a processors disclosure", "not-applicable", "info",
+            "No tracking/analytics tooling was found in this upload."))
+    doc_hit = find(r"terms of (?:service|use)|privacy policy")
+    dating = any_hit(r"last updated|effective date|last revised")
+    if doc_hit and not dating:
+        out.append(_check("legal-terms-undated", "Legal pages carry no date", "needs-review", "low",
+            f"Legal text was found (first at {doc_hit[0]}:{doc_hit[1]}) but no last-updated/effective date appears anywhere. Users and regulators cannot tell whether the terms they agreed to are current.",
+            "Add a visible last-updated date to the terms and privacy policy and bump it on every change.", f"{doc_hit[0]}:{doc_hit[1]}"))
+    elif doc_hit:
+        out.append(_check("legal-terms-undated", "Legal pages carry no date", "pass", "info",
+            "Legal text was found and a last-updated/effective date exists.", "", f"{doc_hit[0]}:{doc_hit[1]}"))
+    else:
+        out.append(_check("legal-terms-undated", "Legal pages carry no date", "not-applicable", "info",
+            "No terms/privacy text was found in this upload to date."))
+    ai_hit = find(r"openai|anthropic|@google/genai|google\.generativeai|langchain|gpt-4|claude-3|chatbot")
+    ai_disc = any_hit(r"artificial intelligence|ai[- ]generated|automated (?:decision|processing)|powered by ai|chat with (?:our|the) (?:ai|bot)")
+    if ai_hit and not ai_disc:
+        out.append(_check("legal-ai-undisclosed", "AI use is not disclosed to users", "needs-review", "low",
+            f"AI provider/chatbot usage was found at {ai_hit[0]}:{ai_hit[1]}, but nothing tells users an AI system is involved. Transparency duties for AI chatbots and generated content are arriving in several jurisdictions.",
+            "Disclose AI involvement where users interact with it (chat label, AI-content notice) and cover it in the terms.", f"{ai_hit[0]}:{ai_hit[1]}"))
+    elif ai_hit:
+        out.append(_check("legal-ai-undisclosed", "AI use is not disclosed to users", "pass", "info",
+            "AI usage was found and an AI disclosure exists in the upload.", "", f"{ai_hit[0]}:{ai_hit[1]}"))
+    else:
+        out.append(_check("legal-ai-undisclosed", "AI use is not disclosed to users", "not-applicable", "info",
+            "No AI provider or chatbot usage was found in this upload."))
+    return out

@@ -611,6 +611,32 @@ def review(root: str | Path | None) -> dict:
                             "Delete vacuous tests or make them assert on real behaviour (returned data, side effects, error cases).",
                             _w21_first_rel or largest_rel, 1, "", 0))
 
+    # ---- wave 23: retry-masking + snapshot-heavy suites ----
+    _w23_rel = ""
+    _w23_hits = 0
+    for _path23 in _files:
+        try:
+            _rel23 = _path23.relative_to(root).as_posix()
+        except ValueError:
+            _rel23 = _path23.name
+        _nm23 = _path23.name.lower()
+        _is_cfg23 = bool(re.search(r"(jest|vitest|playwright|cypress)", _nm23)) and "config" in _nm23
+        if not _is_test_rel(_rel23) and not _is_cfg23:
+            continue
+        _text23 = local_engine.read_text(_path23)
+        if not _text23:
+            continue
+        _h23 = len(re.findall(r"(?i)\bretries\s*[:=]\s*['\"]?\d*[1-9]\d*|rerunfailures|flaky\s*=\s*true|--retries\b", _text23))
+        if _h23:
+            _w23_hits += _h23
+            _w23_rel = _w23_rel or _rel23
+    if _w23_hits >= 1:
+        signals.append(_sig("retry-masking", "medium",
+                            "Tests are configured to retry failures away",
+                            f"{_w23_hits} retry setting(s) found (first in {_w23_rel}). A suite that re-runs failing tests until they pass trades a red build for silent flakiness — real bugs get retried into hiding.",
+                            "Keep retries at zero in CI; fix the flake (shared state, timing, ordering) instead of masking it.",
+                            _w23_rel or largest_rel, 1, "", 0))
+
     # ---- performance subscore ----
     if code_files == 0:
         perf_score = None

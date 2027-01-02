@@ -301,6 +301,10 @@
               if (fndCounted) el.textContent = Number(v).toLocaleString();
             }
           });
+          document.querySelectorAll("[data-live]").forEach(function (el) {
+            var v = FND[el.getAttribute("data-live")];
+            if (v != null) el.textContent = Number(v).toLocaleString();
+          });
         })
         .catch(function () { /* static counts stand */ });
     }

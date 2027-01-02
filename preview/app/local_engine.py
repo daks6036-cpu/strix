@@ -3079,3 +3079,12 @@ RULES.extend([
     ('js-supabase-service-key-client', 'Supabase service-role key used in client code', 'high', 798, re.compile(r'createClient\s*\([^)]*service_role|SUPABASE_SERVICE(?:_ROLE)?_KEY\s*[:=]'), ('.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'), 'The service-role key bypasses Row Level Security entirely; in browser/bundled code it is public to every visitor.', 'Use the anon key client-side with RLS policies; keep service-role only on your server.'),
     ('dotnet-random-token', 'Security-shaped value drawn from System.Random', 'medium', 338, re.compile(r'(?i)(?:token|secret|session|password)\w*\s*=.*new\s+Random\s*\('), ('.cs',), 'System.Random is a predictable PRNG (seeded from the clock in older runtimes); tokens drawn from it can be reconstructed.', 'Use RandomNumberGenerator for tokens, keys and codes.'),
 ])
+
+
+# Wave 23: Go http.Dir on a non-literal root (every other stack's static-root
+# analogue already has a rule; Go's was missing).
+RULES.append(
+    ('go-http-dir-userroot', 'http.Dir serves a variable-chosen root', 'high', 22,
+     re.compile(r'''http\.Dir\s*\(\s*(?!["'])[a-zA-Z_]'''), ('.go',),
+     'http.Dir(root) serves every file under root; when root comes from a variable or request value, arbitrary directories become web-readable.',
+     'Fix the served root in code and map requests to files under it explicitly (http.FileServerFS with a fixed FS).'))

@@ -292,6 +292,7 @@ def review(root: Path | None) -> dict:
             "Commit a .env.example listing every required variable with placeholder values.", ""))
 
     checks.extend(_wave13_build_checks(texts))
+    checks.extend(_wave23_build_checks(texts))
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -421,3 +422,44 @@ def check_count() -> int:
         with _tf.TemporaryDirectory() as _td:
             _W13_COUNT_CACHE = len(review(Path(_td)).get("checks") or [])
     return _W13_COUNT_CACHE
+
+
+def _wave23_build_checks(texts):
+    """Wave 23: floating dependency versions and Dockerfile layer order."""
+    out = []
+    floating: list[str] = []
+    for rel in sorted(texts):
+        txt = texts[rel] or ""
+        base = rel.split("/")[-1]
+        if base == "package.json":
+            m = re.search(r'"(?:dependencies|devDependencies|peerDependencies)"\s*:\s*\{([^}]*)\}', txt, re.S)
+            if m:
+                for k, v in re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', m.group(1)):
+                    if v.strip() in {"latest", "*", "x"}:
+                        floating.append(f"{k}@{v.strip()}")
+        elif base == "requirements.txt":
+            bare = [ln.strip() for ln in txt.splitlines()
+                    if ln.strip() and not ln.strip().startswith(("#", "-"))
+                    and re.fullmatch(r"[A-Za-z0-9_.\-]+", ln.strip())]
+            if len(bare) >= 3:
+                floating.extend(bare[:5])
+    if floating:
+        out.append(_check(
+            "build-floating-deps", "Dependencies float to unpinned versions", "issue", "low",
+            "Floating/unpinned dependencies found (" + ", ".join(floating[:6]) + "). A lockfile (checked separately) helps, but 'latest', '*' and bare requirements mean any reinstall can silently change what ships.",
+            "Pin versions (exact or tight ranges) and commit the lockfile.", ""))
+    for rel in sorted(texts):
+        if not rel.split("/")[-1].startswith("Dockerfile"):
+            continue
+        lines = (texts[rel] or "").splitlines()
+        copy_idx = next((i for i, ln in enumerate(lines)
+                         if re.match(r"\s*(COPY|ADD)\s+\.\s", ln)), None)
+        inst_idx = next((i for i, ln in enumerate(lines)
+                         if re.search(r"\b(pip3?\s+install|npm\s+(?:ci|install)|yarn\s+install|pnpm\s+install|apt-get\s+install|apk\s+add)\b", ln)), None)
+        if copy_idx is not None and inst_idx is not None and copy_idx < inst_idx:
+            out.append(_check(
+                "build-docker-copy-order", "Full-context COPY before dependency install busts the build cache", "needs-review", "low",
+                f"{rel}:{copy_idx + 1} copies the whole build context before dependencies install at line {inst_idx + 1}. Every source edit invalidates the cached dependency layer, making builds slow and non-reproducible in timing.",
+                "Copy dependency manifests first and install, then copy the rest of the source.", f"{rel}:{copy_idx + 1}"))
+            break
+    return out

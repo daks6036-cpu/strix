@@ -276,6 +276,7 @@ def review(root: Path | None, brief: dict | None = None) -> dict:
     brief_checks, demand = _wave14_idea_brief_checks(texts, brief)
     checks.extend(brief_checks)
     checks.extend(_wave21_idea_checks(texts))
+    checks.extend(_wave23_idea_checks(texts))
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -706,4 +707,31 @@ def _wave21_idea_checks(texts):
                 "Buyers and investors discount these on sight; they also set a bar your own marketing must then meet.",
                 "Replace the claim with the measured comparison (what, against whom, by how much, measured how).", f"{rel}:{line_no}"))
             break
+    return out
+
+
+_W23_PAYMENT_RX = re.compile(r"(?i)stripe|paypal|paddle|lemonsqueezy|braintree|adyen|razorpay|billing\.|checkout\.(?:com|session)")
+_W23_ANALYTICS_RX = re.compile(r"(?i)gtag\s*\(|google-analytics|plausible|posthog|mixpanel|amplitude|segment\.|matomo|umami|fathom|clarity\.ms")
+_W23_MONEY_RX = re.compile(r"(?i)\b(pricing|paid plan|subscription|monetis\w*|revenue|price per|per month|$/mo|£/mo|€/mo)\b")
+
+
+def _wave23_idea_checks(texts):
+    """Wave 23: can the idea be measured, and is the money story wired to a
+    real payment path? Both are invention-stage blind spots."""
+    out = []
+    joined = "\n".join((texts.get(r) or "") for r in sorted(texts))
+    if not _W23_ANALYTICS_RX.search(joined):
+        out.append(_check(
+            "idea-no-analytics", "Nothing measures whether the idea works", "issue", "medium",
+            "No analytics instrumentation (gtag, Plausible, PostHog, Mixpanel, Segment, Matomo…) appears "
+            "anywhere in the upload. Without measurement there is no way to learn whether anyone wants "
+            "this, which feature matters, or when to pivot.",
+            "Add privacy-respecting analytics and define the one metric that would prove (or kill) the idea.", ""))
+    money = _W23_MONEY_RX.search(joined)
+    if money and not _W23_PAYMENT_RX.search(joined):
+        out.append(_check(
+            "idea-monetisation-unbacked", "Money is mentioned but no payment path exists", "needs-review", "low",
+            f"Monetisation language ({money.group(0)!r}) appears, but no payment integration "
+            "(Stripe/PayPal/Paddle/…) was found. Pricing copy without a way to charge is a landing page, not a business.",
+            "Wire a payment provider (even in test mode) or remove pricing claims until checkout exists.", ""))
     return out

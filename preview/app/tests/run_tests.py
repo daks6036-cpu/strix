@@ -1612,7 +1612,7 @@ def run_all() -> None:
           "py-tarfile-extractall", "py-md5-sha1", "js-vm-runincontext"} <= set(_rule_ids),
           f"rules={len(_rule_ids)}")
     check("wave13: every lane gained its 50 checks",
-          _legal13.check_count() == 120 and _build13.check_count() == 58
+          _legal13.check_count() == 123 and _build13.check_count() == 58
           and _idea13.check_count() >= 58 and _slop13.check_count() >= 100
           and _test13.check_count() >= 86,
           f"legal={_legal13.check_count()} build={_build13.check_count()} "
@@ -1688,7 +1688,7 @@ def run_all() -> None:
     _w13_actor = Actor("wave13-stats")
     _st, _stats13 = _w13_actor.req("GET", "/api/stats")
     check("wave13: /api/stats serves every lane count live",
-          _st == 200 and _stats13.get("rules") == 505 and _stats13.get("legal_checks") == 120
+          _st == 200 and _stats13.get("rules") == 506 and _stats13.get("legal_checks") == 123
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
           and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
@@ -1872,7 +1872,7 @@ def run_all() -> None:
                     "dockerfile-latest-base", "gha-unpinned-branch-action", "tf-open-cidr-ingress",
                     "generic-slack-token", "generic-github-token", "py-cryptography-ecb"}
     check("wave19: rulebook is 440 with the new wave-19 rules present and unique",
-          len(_le13.RULES) == 505 and _w19_new_ids <= set(_rule_ids)
+          len(_le13.RULES) == 506 and _w19_new_ids <= set(_rule_ids)
           and len(_rule_ids) - len(set(_rule_ids)) == 2,
           f"rules={len(_le13.RULES)}")
     _w19_tree = _tmp_tree({
@@ -2031,8 +2031,8 @@ def run_all() -> None:
 
     # ---- wave22: speed prefilter, 505 rules, field marks + standalone prompt --------
     section("wave22: prefilter equivalence, field scorecard, fix prompt")
-    check("wave22: stats/report now carry 505 rules",
-          (_stats13.get("rules") == 505), f"rules={_stats13.get('rules')}")
+    check("wave22: stats/report carry the current rule count (506)",
+          (_stats13.get("rules") == 506), f"rules={_stats13.get('rules')}")
     import scorecard as _scmod22
     _synth22 = _scmod22.compute_scores(
         [{"category": "static-analysis", "severity": "critical", "title": "x"}] * 3
@@ -2083,6 +2083,70 @@ def run_all() -> None:
               _fp22s == 200 and "Fix EVERY issue" in _prompt22 and "Field scores" in _prompt22
               and "## Shield" in _prompt22 and "## Legal" in _prompt22 and len(_prompt22) > 400,
               f"status={_fp22s} chars={len(_prompt22)}")
+
+    # ---- wave23: honesty (no fake/stale claims) + other-field gap checks ------------
+    section("wave23: nothing faked — live-bound claims, lane gap checks")
+    import build_review, idea_review, legal_review, test_review, ui_review  # noqa: PLC0415
+    def _w23_fetch(path):
+        try:
+            with urllib.request.urlopen(BASE + path, timeout=20) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except Exception as err:  # noqa: BLE001
+            return 0, str(err)
+    _ls23, _land23 = _w23_fetch("/")
+    _gs23, _guide23 = _w23_fetch("/guide")
+    check("wave23: landing carries no stale/fake capability claims",
+          _ls23 == 200 and "440 rules" not in _land23 and "Boots a sealed copy" not in _land23
+          and "loopback only" not in _land23 and "LIVE CHAOS" not in _land23
+          and "plus their 10,000 subagents" not in _land23,
+          f"440={'440 rules' in _land23} boots={'Boots a sealed copy' in _land23} loop={'loopback only' in _land23}")
+    check("wave23: landing numbers are live-bound to /api/stats (data-live/data-fnd), never frozen",
+          'data-live="rules"' in _land23 and 'data-fnd="rules"' in _land23 and 'data-fnd="subagents"' in _land23,
+          f"live={'data-live' in _land23}")
+    check("wave23: guide carries no fake sandbox-boot claims",
+          _gs23 == 200 and "Boots a sealed copy" not in _guide23 and "loopback only" not in _guide23,
+          f"status={_gs23}")
+    _w23dir = Path(tempfile.mkdtemp(prefix="w23lanes-"))
+    try:
+        (_w23dir / "index.html").write_text(
+            '<html><head><meta name="viewport" content="width=device-width, user-scalable=no"></head>'
+            '<body><h1>Terms of Service</h1><img src="x.png"></body></html>')
+        (_w23dir / "app.js").write_text('gtag("config", "UA-1");\n')
+        (_w23dir / "test_app.py").write_text("def test_x():\n    assert 1 == 1\n")
+        (_w23dir / "jest.config.js").write_text("module.exports = { retries: 2 };\n")
+        (_w23dir / "package.json").write_text('{"dependencies": {"left-pad": "latest"}}')
+        (_w23dir / "Dockerfile").write_text("FROM node:20\nCOPY . .\nRUN npm install\n")
+        _legal23 = {c.get("id"): c.get("status") for c in (legal_review.review(_w23dir) or {}).get("checks", [])}
+        _idea23 = {c.get("id") for c in (idea_review.review(_w23dir) or {}).get("checks", [])}
+        _test23 = {s.get("type") for s in (test_review.review(_w23dir) or {}).get("signals", [])}
+        _build23 = {c.get("id"): c.get("status") for c in (build_review.review(_w23dir) or {}).get("checks", [])}
+        _ui23 = {c.get("id"): c.get("status") for c in (ui_review.review(_w23dir) or {}).get("checks", [])}
+        check("wave23: Legal flags undisclosed processors + undated terms",
+              _legal23.get("legal-processors-undisclosed") == "issue"
+              and _legal23.get("legal-terms-undated") == "needs-review",
+              str({k: _legal23.get(k) for k in ("legal-processors-undisclosed", "legal-terms-undated")}))
+        check("wave23: Testing flags retry-masking configs",
+              "retry-masking" in _test23, f"signals={sorted(s for s in _test23 if s)}")
+        check("wave23: Build flags floating deps + cache-busting COPY order",
+              _build23.get("build-floating-deps") == "issue"
+              and _build23.get("build-docker-copy-order") == "needs-review",
+              str({k: _build23.get(k) for k in ("build-floating-deps", "build-docker-copy-order")}))
+        check("wave23: Pixel flags missing favicon + zoom disabled",
+              _ui23.get("favicon-present") == "needs-review"
+              and _ui23.get("zoom-not-disabled") == "issue",
+              str({k: _ui23.get(k) for k in ("favicon-present", "zoom-not-disabled")}))
+    finally:
+        shutil.rmtree(_w23dir, ignore_errors=True)
+    _g23 = Path(tempfile.mkdtemp(prefix="w23go-"))
+    try:
+        (_g23 / "m.go").write_text(
+            'package main\nimport "net/http"\nfunc h(w http.ResponseWriter, r *http.Request) '
+            '{ http.FileServer(http.Dir(r.URL.Query().Get("d"))).ServeHTTP(w, r) }\n')
+        _g23ids = {f.get("fix_rule") for f in _le13.rule_scan([_g23 / "m.go"], _g23)}
+        check("wave23: Go http.Dir gap rule fires", "go-http-dir-userroot" in _g23ids,
+              f"matched={sorted(x for x in _g23ids if x)[:8]}")
+    finally:
+        shutil.rmtree(_g23, ignore_errors=True)
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

@@ -2174,3 +2174,83 @@ scanned two ways, honestly:
 - Live server restarted on wave-22 code: `/api/stats` 505 rules /
   10 GiB cap; scores endpoint 404s cleanly for unknown chats; verdict
   overlay + scorecard markup served.
+
+---
+
+## Addendum 29 — Wave 23: nothing faked anywhere + other-field gap filling
+
+### The honesty audit (executed, findings fixed)
+User directive: *nothing in the app — scans or anything else — may be
+faked or seeded.* Full audit of the seeded/fake surface:
+- **Seeding: already clean.** `store.ensure_seed` is a retired no-op
+  (starter workspace removed in an earlier wave by request); visitors/
+  visits/ratings/tasks counters are real DB aggregates; the stats
+  endpoint computes rules/lenses/lane counts **live** from the engines
+  (`check_count()` per lane, roster lengths, rule count) — comment in
+  code says so and the code does it. The local source model is a real
+  deterministic analysis (taint spread, duplicated-block shingles,
+  entropy) computed from the upload. Sandbox proofs really execute
+  throwaway programs in subprocesses and report `skipped` when a
+  runtime is missing. Fixer statuses are `manual` (suggestions, never
+  silently “verified”). No testimonials, ratings display, demo
+  accounts, lorem ipsum or placeholder findings exist.
+- **Found fake/stale and fixed:** the landing page still claimed
+  “440 rules” (real: 505→506) in the meta description, hero fallback,
+  three count-up stats and the principles paragraph — frozen numbers
+  that drifted as rules were added. Most counters were already bound
+  to `/api/stats` by JS; the meta/principle text was not. Now: no-JS
+  fallbacks carry today's true values, the meta description is
+  count-free, and the principle sentence uses new `data-live` spans
+  the landing JS fills from `/api/stats` — so the numbers **cannot**
+  silently go stale again. A suite check fetches the live landing and
+  asserts the stale strings are gone.
+- **Capability overclaims corrected:** landing/guide claimed Shield
+  “boots a sealed copy of your app and attacks the running code …
+  on loopback”. Reality: proofs reproduce the dangerous *pattern* in
+  isolated temp subprocesses (no network, no access to the uploaded
+  project), and probe requests only fire against a live URL the user
+  provides. Copy now says exactly that (expert card, sandbox note,
+  FAQ, “proven” → “reproduced”). “10,000 subagents that fan out” →
+  truthful catalogue language (each specialist backed by the
+  10,000-entry subagent catalogue supplying its working lenses — the
+  wave-19 design). “TEST SIGNALS + LIVE CHAOS” → “TEST SIGNALS”
+  (the lane is static signals, not live chaos execution). Timing copy
+  softened to match measured runs (~a second or two on the test app;
+  the run screen always shows the real clock).
+
+### Other-field improvements + gap filling (all verified firing)
+- **Legal (+3 → 123 checks):** `legal-processors-undisclosed`
+  (tracking SDKs present but no processors/subprocessors disclosure),
+  `legal-terms-undated` (terms/privacy text with no last-updated
+  date), `legal-ai-undisclosed` (AI/chatbot usage with no user-facing
+  AI disclosure — distinct from the existing data-minimisation check).
+  Each emits exactly one verdict per review so `check_count()` stays
+  truthful.
+- **Spark/Idea (+2 → 60):** `idea-no-analytics` (no measurement
+  instrumentation anywhere — the idea cannot be validated),
+  `idea-monetisation-unbacked` (pricing/monetisation language with no
+  payment integration).
+- **Testing (+1 → 88):** `retry-masking` signal (jest/vitest/playwright
+  retries, pytest-rerunfailures, flaky flags — failures retried into
+  hiding). A planned snapshot-ratio signal was dropped as a duplicate
+  of the existing `snapshot-heavy-tests`.
+- **Build (+2, catalogue 58):** `build-floating-deps` (`latest`/`*`
+  deps, ≥3 unpinned bare requirements), `build-docker-copy-order`
+  (full-context COPY before dependency install busts layer caching).
+- **Pixel (+2 → 14 UI checks):** `favicon-present`,
+  `zoom-not-disabled` (viewport denies pinch zoom — WCAG failure).
+- **Shield (+1 → 506 rules):** `go-http-dir-userroot` — Go's
+  `http.Dir(variable)` was the one static-root shape without a rule
+  (express/Django/Python analogues already covered).
+
+### Evidence (executed this run)
+- Suites: API **309/309** (8 new wave-23 checks: landing honesty ×3
+  live-fetched, Legal/Testing/Build/Pixel gap checks on planted
+  fixtures, Go rule firing; stale exact-count assertions updated to
+  the measured-live values — rules 506, legal 123). The pre-existing
+  wave-13 exact-count check was the only failure on first run and was
+  updated to the new measured counts (legal 123).
+- Live verification after restart: `/api/stats` rules=506,
+  legal=123, idea=60, test=88, build=58, slop=100, lenses=48,
+  swarm=1500/10000; fetched landing contains zero stale claims and
+  the live-bound spans.

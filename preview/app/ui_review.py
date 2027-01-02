@@ -354,6 +354,37 @@ def review(root: str | Path | None) -> dict:
         add("landmark-regions", "Pages use landmark regions (header/nav/main/footer)", "not-applicable", "info",
             "No full HTML documents were found (component/template files only).")
 
+    # 13. favicon present (wave 23) ---------------------------------------------------------
+    if docs:
+        if any(re.search(r"(?i)rel\s*=\s*[\"'](?:shortcut )?icon[\"']", tx) for tx in markup.values()):
+            add("favicon-present", "Pages ship a favicon", "pass", "info",
+                "A favicon link was found in the markup.")
+        else:
+            add("favicon-present", "Pages ship a favicon", "needs-review", "low",
+                "No <link rel=\"icon\"> was found in any page: browsers fall back to /favicon.ico probes (extra 404s) and bookmarked/shared pages look unfinished.",
+                "Add a favicon link (e.g. /favicon.png) to every page <head>.")
+    else:
+        add("favicon-present", "Pages ship a favicon", "not-applicable", "info",
+            "No full HTML documents were found to check.")
+    # 14. zoom not disabled (wave 23) -------------------------------------------------------
+    zoom_hit = None
+    for rel in sorted(docs):
+        zm = re.search(r"(?i)(user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0+)?\b[^0-9])", docs[rel])
+        if zm:
+            zoom_hit = (rel, docs[rel], zm.start())
+            break
+    if zoom_hit:
+        rel, text, pos = zoom_hit
+        add("zoom-not-disabled", "Pages allow pinch zoom", "issue", "medium",
+            f"The viewport meta at {_ev(rel, text, pos)} disables or caps pinch zoom, blocking low-vision users from magnifying content (a WCAG failure).",
+            "Remove user-scalable=no / maximum-scale=1 from the viewport meta.", _ev(rel, text, pos))
+    elif docs:
+        add("zoom-not-disabled", "Pages allow pinch zoom", "pass", "info",
+            "No zoom-blocking viewport settings were found.")
+    else:
+        add("zoom-not-disabled", "Pages allow pinch zoom", "not-applicable", "info",
+            "No full HTML documents were found to check.")
+
     for chk in checks:
         summary[chk["status"]] = summary.get(chk["status"], 0) + 1
     return {"available": True, "files_examined": files_examined, "checks": checks, "summary": summary}
