@@ -609,6 +609,20 @@
   </div>
 </div>
 
+<!-- test-complete prompt (wave 20) -->
+<div class="modal" id="done-modal" hidden role="dialog" aria-modal="true" aria-labelledby="done-title">
+  <div class="modal-card">
+    <h2 id="done-title">Test complete</h2>
+    <p class="modal-sub" id="done-text">The scan finished.</p>
+    <div class="done-stats" id="done-stats" aria-live="polite"></div>
+    <div class="form-actions" style="margin-top:var(--sp-4)">
+      <button class="btn btn-primary" type="button" id="done-report">Open report</button>
+      <button class="btn btn-ghost" type="button" id="done-export">Download report</button>
+      <button class="btn btn-ghost" type="button" id="done-close">Keep reviewing</button>
+    </div>
+  </div>
+</div>
+
 <!-- report modal -->
 <div class="modal" id="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="report-title">
   <div class="modal-card" style="max-width:760px">

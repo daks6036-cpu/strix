@@ -1944,3 +1944,60 @@ brand-mark bob computes to 1e-05s/1 iteration under reduced motion).
   enable, MCQ show/hide by focus, Start test loads the interface, MCQ
   answers stored on the chat). Screenshots `.shots/w19-home.png`,
   `.shots/w19-landing-brief.png`.
+
+## Addendum 26 — Wave 20: agents+subagents proven together (keyless), completion prompt, honest landing close, guest-leave wipe, server restart
+
+The sandbox wiped `/tmp` between waves (venv + Chromium gone — the
+"expired server"); the app was restarted on the system Python (the whole
+app is stdlib-only) and is serving again on port 3000.
+
+- **Agents + subagents working together during a task** — proven live on
+  one chat with **no API key anywhere**: the 13-agent pipeline completed
+  (49 findings across all lanes), then the swarm ran its keyless pass
+  ("rules + deep analysis across the full roster", model=""): **42 tasks
+  done, 0 errors, all 1,500 agents registered**, findings attributed to
+  agents (rules-pass findings honestly carry agent 0), **34 distinct
+  agents touched files**, 8 recorded findings. Category routing rotates
+  across agents whose prompts carry their two catalogue subagents
+  (`role_lens`), now asserted in the suite. Roster assertion updated
+  478 → 1,500.
+- **Completion prompt**: when a test finishes, the console now prompts —
+  "Test complete", finding count, severity chips, scan seconds — with
+  Open report / Download report / Keep reviewing. Fires once per finished
+  run from both pollers (upload-triggered runs are now watched via
+  `agent_run` in `startPolling`, not only the manual Run-agents path).
+- **Honest landing close**: a final `#honest-final` section before the
+  footer — "A clean scan is not a guarantee": even after the whole app is
+  checked, something can still be wrong; read criticals yourself, keep
+  your own tests/reviews, and the ship decision stays yours.
+- **Guest leave = gone**: guests were already temp/memory-only, but
+  leaving didn't clean up. Now `/api/guest/leave` wipes a guest's chats,
+  uploads, run dirs and activity rows and expires the visitor cookie;
+  the console sends it via `sendBeacon` on `pagehide` (guests only,
+  accounts untouched) and clears the remembered-chat pointers. A 2-hour
+  idle TTL sweep in `contexts.GUESTS` backstops missed beacons. Verified
+  end-to-end over HTTP: guest chat 200 → leave `{guest_wiped: true}` →
+  404 with a fresh identity.
+- **No-API-key everything**: the keyless live run above (pipeline +
+  swarm) plus a suite check (fresh account, no provider ever configured,
+  full Overall completes with findings in ≥4 lanes). Also fixed a latent
+  race found by the suite: Supabase config read-modify-write could be
+  resurrected by a finishing auto-sync after disconnect — now serialized
+  under an RLock in `supabase_backend` (the two disconnect checks are
+  green again).
+
+### Evidence (executed this run)
+- Suites: API **288/288** (8 new wave-20 checks: guest sweep, guest-leave
+  wipe, keyless Overall, swarm togetherness ×5). Browser checks added
+  (completion prompt show/dismiss, guest pagehide wipe, honest section)
+  but **not runnable in this sandbox**: the `/tmp` wipe removed Chromium
+  and the browser download host is outside the egress allowlist
+  (playwright-core installs from npm, the browser binary does not).
+  Those checks will run wherever Chromium exists; everything they can
+  reach server-side is covered by the API suite.
+- Live keyless togetherness run (isolated server): pipeline completed
+  0.37s/49 findings; swarm done, 42 tasks, 0 errors, 1,500 registered,
+  `roster_count=1500`, `subagent_count=10000`.
+- Restarted preview server verified over HTTP: landing honest section
+  present, guest leave wipe 200→`guest_wiped:true`→404, `/api/stats`
+  440 rules / 1,500 / 10,000 / 13.

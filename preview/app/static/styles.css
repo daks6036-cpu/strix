@@ -1472,3 +1472,11 @@ html.w18-theme-in body { animation: w18-theme-fade 0.45s ease both; }
 .mcq-q label:has(input:checked) { border-color: var(--accent, #22d3ee); background: color-mix(in srgb, var(--accent, #22d3ee) 12%, transparent); }
 .mcq-q input { accent-color: var(--accent, #22d3ee); }
 @media (max-width: 640px) { .mcq-q { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------ wave 20: test-complete prompt */
+.done-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.done-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border, rgba(148,163,184,.3)); font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.done-chip b { color: var(--ink, inherit); font-size: 13px; }
+.done-chip.sev-critical { border-color: rgba(248,113,113,.55); }
+.done-chip.sev-high { border-color: rgba(251,146,60,.55); }
+.done-chip.sev-medium { border-color: rgba(250,204,21,.5); }

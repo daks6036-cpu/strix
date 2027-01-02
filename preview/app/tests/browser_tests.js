@@ -144,6 +144,15 @@ async function waitFor(fn, timeoutMs) {
     return !!(c.idea && c.idea.purpose && c.idea.audience);
   }), 30000);
   check("wave-19: MCQ answers are stored on the chat brief", mcqStored, "idea missing purpose/audience");
+  const promptOk20 = await waitFor(async () =>
+    page.evaluate(() => { const m = document.getElementById("done-modal"); return !!m && !m.hidden; }), 180000);
+  check("wave-20: a prompt appears when the test finishes", promptOk20, "completion prompt never showed");
+  if (promptOk20) {
+    await page.locator("#done-close").click();
+    await page.waitForTimeout(300);
+    check("wave-20: completion prompt dismisses",
+      await page.evaluate(() => document.getElementById("done-modal").hidden), "prompt stuck open");
+  }
 
   /* crew cards on top of the agents page */
   await page.locator('.nav-item[data-section="agents"]').click();
@@ -312,6 +321,24 @@ async function waitFor(fn, timeoutMs) {
     return document.documentElement.classList.contains("w18-theme-in") + "|" + getComputedStyle(document.body).animationName;
   });
   check("wave-18: theme switch fades the console", w18theme.startsWith("true") && w18theme.includes("w18-theme-fade"), w18theme);
+  /* wave-20: a guest leaving the app has everything wiped */
+  const gctx20 = await browser.newContext();
+  const gpage20 = await gctx20.newPage();
+  await gpage20.goto(BASE + "/app", { waitUntil: "domcontentloaded" });
+  await gpage20.waitForTimeout(3000);
+  const guestChat20 = await gpage20.evaluate(async () => {
+    const r = await fetch("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "guest wipe probe" }) });
+    const c = await r.json();
+    return c.id || null;
+  });
+  await gpage20.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const wiped20 = await waitFor(async () => gpage20.evaluate(async (cid) => {
+    const r = await fetch("/api/chats/" + cid);
+    return r.status === 404;
+  }, guestChat20), 20000);
+  check("wave-20: guest leaving wipes their data (chat gone)", !!guestChat20 && wiped20, `chat=${guestChat20}`);
+  await gctx20.close();
+
   await ctx.close();
 
   /* ---- landing (wave-11 studio) ---- */
@@ -380,6 +407,12 @@ async function waitFor(fn, timeoutMs) {
   await lpage.locator('input[name="rf-mcq-purpose"]').first().click();
   await lpage.locator('#rf-agents .rf-agent[data-focus="patch"]').click();
   await lpage.waitForTimeout(400);
+  await lpage.evaluate(() => { const el = document.getElementById("honest-final"); if (el) el.scrollIntoView(); });
+  await lpage.waitForTimeout(700);
+  const honestTxt20 = await lpage.locator("#honest-final").textContent().catch(() => "");
+  check("wave-20: landing ends with the honest warning section",
+    honestTxt20.includes("clean scan is not a guarantee") && honestTxt20.includes("something can still be wrong") && honestTxt20.includes("check things yourself"),
+    honestTxt20.slice(0, 120));
   await lpage.setInputFiles("#rf-files", {
     name: "tinyapp.zip",
     mimeType: "application/zip",

@@ -124,14 +124,18 @@ def _settings(user_id: str | None) -> dict:
         return {}
 
 
+_CFG_LOCK = threading.RLock()
+
+
 def _save_settings(user_id: str, cfg: dict) -> None:
     import store  # noqa: PLC0415
-    settings = store.settings_get(user_id) or {}
-    if cfg:
-        settings["supabase"] = cfg
-    else:
-        settings.pop("supabase", None)
-    store.settings_set(user_id, settings)
+    with _CFG_LOCK:
+        settings = store.settings_get(user_id) or {}
+        if cfg:
+            settings["supabase"] = cfg
+        else:
+            settings.pop("supabase", None)
+        store.settings_set(user_id, settings)
 
 
 def _merge_writeback(user_id: str, started_cfg: dict, **updates) -> None:
@@ -143,14 +147,15 @@ def _merge_writeback(user_id: str, started_cfg: dict, **updates) -> None:
     disconnect and bring the URL and key back. So: write only when the stored
     configuration is still the one this operation started with.
     """
-    current = _settings(user_id)
-    if not (current.get("url") and current.get("api_key")):
-        return
-    if started_cfg and (current.get("url") != started_cfg.get("url")
-                        or current.get("api_key") != started_cfg.get("api_key")):
-        return
-    current.update(updates)
-    _save_settings(user_id, current)
+    with _CFG_LOCK:
+        current = _settings(user_id)
+        if not (current.get("url") and current.get("api_key")):
+            return
+        if started_cfg and (current.get("url") != started_cfg.get("url")
+                            or current.get("api_key") != started_cfg.get("api_key")):
+            return
+        current.update(updates)
+        _save_settings(user_id, current)
 
 
 def configured(user_id: str | None) -> bool:

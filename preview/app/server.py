@@ -320,6 +320,23 @@ def _maybe_drop_guest(uid: str | None) -> None:
         pass
 
 
+_GUEST_SWEEP_AT = [0.0]
+GUEST_IDLE_TTL = 7200  # 2h: backstop for guests who leave without a beacon
+
+
+def _sweep_guests() -> None:
+    """Periodically destroy guest sessions idle past the TTL (wave 20).
+    Throttled to once a minute; called from the request path."""
+    now = time.time()
+    if now - _GUEST_SWEEP_AT[0] < 60:
+        return
+    _GUEST_SWEEP_AT[0] = now
+    try:
+        contexts.GUESTS.sweep(GUEST_IDLE_TTL)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def valid_id(chat_id: str) -> bool:
     return bool(re.fullmatch(r"[a-f0-9]{12}", chat_id))
 
@@ -2989,6 +3006,7 @@ class Handler(BaseHTTPRequestHandler):
             contexts.GUESTS.get_or_create(guest["id"])
         except Exception:  # noqa: BLE001
             pass
+        _sweep_guests()
         return guest
 
     def _vid(self) -> str | None:
@@ -4206,6 +4224,42 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/account/password":
                 self._account_password()
+                return
+            if path == "/api/guest/leave":
+                # Wave 20: a guest who leaves (tab pagehide beacon) loses
+                # everything at once — chats, uploads, run dirs, activity
+                # rows — and the visitor cookie is expired so the next
+                # visit starts as a brand-new guest who can see none of it.
+                # Signed-in accounts calling this get a harmless ok.
+                _leave_uid = self._uid()
+                _was_guest = contexts.is_guest_user(_leave_uid)
+                if _was_guest:
+                    for _s in chat_summaries(_leave_uid):
+                        _cid = _s.get("id")
+                        if not _cid:
+                            continue
+                        stop_scan(_cid)
+                        _kill_swarm(_cid)
+                        chat_path(_cid, _leave_uid).unlink(missing_ok=True)
+                        shutil.rmtree(_chat_sources(_cid, _leave_uid), ignore_errors=True)
+                        shutil.rmtree(SWARM_DIR / _cid, ignore_errors=True)
+                        store.init()
+                        with store._LOCK, store.conn() as db:  # noqa: SLF001
+                            for _tbl in ("swarm_runs", "swarm_agents", "swarm_tasks", "swarm_findings"):
+                                db.execute(f"DELETE FROM {_tbl} WHERE chat_id = ?", (_cid,))
+                            db.execute("DELETE FROM activity WHERE chat_id = ?", (_cid,))
+                    try:
+                        with store._LOCK, store.conn() as db:  # noqa: SLF001
+                            db.execute("DELETE FROM activity WHERE user_id = ?", (_leave_uid,))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    _CHAT_SUMMARY_CACHE["at"] = 0.0
+                    contexts.GUESTS.discard(_leave_uid)
+                self._json(
+                    HTTPStatus.OK,
+                    {"ok": True, "guest_wiped": _was_guest},
+                    cookies=[self._cookie_header(VISITOR_COOKIE, "", 0)] if _was_guest else None,
+                )
                 return
             if path == "/api/auth/logout":
                 store.drop_session(self._cookie(SESSION_COOKIE))

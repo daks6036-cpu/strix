@@ -129,6 +129,7 @@ class GuestSession:
         self.chats = self.root / "chats"
         self.sources = self.root / "sources"
         self.created = time.time()
+        self.last_seen = time.time()
         self.chats.mkdir(parents=True, exist_ok=True)
         self.sources.mkdir(parents=True, exist_ok=True)
         set_guest_dirs(user_id, str(self.chats), str(self.sources))
@@ -152,6 +153,7 @@ class GuestStore:
         with self._lock:
             session = self._sessions.get(user_id)
             if session is not None:
+                session.last_seen = time.time()
                 return session
             import tempfile
 
@@ -167,6 +169,21 @@ class GuestStore:
             session = self._sessions.pop(user_id, None)
         if session is not None:
             session.close()
+
+    def sweep(self, max_idle_seconds: float) -> int:
+        """Destroy guest sessions idle longer than the limit (backstop for
+        guests who left without the beacon — closed tab, dead battery).
+        Returns how many sessions were closed."""
+        now = time.time()
+        stale = []
+        with self._lock:
+            for uid, session in list(self._sessions.items()):
+                seen = getattr(session, "last_seen", session.created)
+                if now - seen > max_idle_seconds:
+                    stale.append(uid)
+        for uid in stale:
+            self.discard(uid)
+        return len(stale)
 
     def is_guest(self, user_id: str | None) -> bool:
         if not user_id:

@@ -1068,10 +1068,16 @@ function startPolling() {
     const running = ((S.chat.run || {}).status === "running");
     const agentRunning = S.agentLive && S.agentLive.status === "running";
     const swarmRunning = !!(S.chat.swarm && S.chat.swarm.run && S.chat.swarm.run.status === "running");
-    if (!running && !agentRunning && !swarmRunning) return;
+    /* Wave 20: upload-triggered pipeline runs live in agent_run, which only
+       pollAgentRun watched when started manually — watch it here too so the
+       thread (and the completion prompt) stay live either way. */
+    const agentRunRunning = ((S.chat.agent_run || {}).status === "running");
+    if (!running && !agentRunning && !swarmRunning && !agentRunRunning) return;
     await refreshOpenChat();
     renderThread();
-    if (!running && ((S.chat.run || {}).status !== "running")) {
+    const arNow = ((S.chat.agent_run || {}).status === "running");
+    if (!running && !arNow && ((S.chat.run || {}).status !== "running")) {
+      promptTestDone(S.chat);
       bootstrap();
     }
   }, 2500);
@@ -1091,6 +1097,34 @@ async function runAgentsOn(chatId) {
   } catch (err) { toast(err.message, "err"); }
 }
 
+/* Wave 20: when a test finishes, prompt the user with the short version
+   and one-tap actions (report / download / keep reviewing). Shown once per
+   finished run in this page session; the pollers only call it on the
+   running -> finished transition. */
+function promptTestDone(chat) {
+  if (!chat || !chat.id) return;
+  const ar = chat.agent_run || {};
+  if (ar.status !== "completed") return;
+  const key = `${chat.id}:${ar.started_at || ""}:${ar.finished_at || ar.seconds || ""}:${(chat.findings || []).length}`;
+  S.donePrompted = S.donePrompted || new Set();
+  if (S.donePrompted.has(key)) return;
+  S.donePrompted.add(key);
+  const modal = $("#done-modal");
+  if (!modal) return;
+  const fs = chat.findings || [];
+  const sev = {};
+  fs.forEach((f) => { sev[f.severity] = (sev[f.severity] || 0) + 1; });
+  const bits = ["critical", "high", "medium", "low", "info"]
+    .filter((s) => sev[s]).map((s) => `<span class="done-chip sev-${s}"><b>${sev[s]}</b>${s}</span>`);
+  if (ar.seconds) bits.push(`<span class="done-chip"><b>${Math.round(Number(ar.seconds))}s</b>scan time</span>`);
+  $("#done-text").textContent = `The test finished for "${chat.title || "this assessment"}" — ${fs.length} finding(s) recorded. The report has the evidence behind every one.`;
+  $("#done-stats").innerHTML = bits.join("");
+  modal.hidden = false;
+  $("#done-report").onclick = () => { modal.hidden = true; openReport(chat.id); };
+  $("#done-export").onclick = () => { window.open(`/api/report/${chat.id}/md`, "_blank"); };
+  $("#done-close").onclick = () => { modal.hidden = true; };
+}
+
 async function pollAgentRun(chatId) {
   if (S.agentTimer) clearInterval(S.agentTimer);
   S.agentTimer = setInterval(async () => {
@@ -1106,6 +1140,7 @@ async function pollAgentRun(chatId) {
         clearInterval(S.agentTimer); S.agentTimer = null;
         S.agentLive = null;
         if (S.chat && S.chat.id === chatId) { await refreshOpenChat(); renderThread(); }
+        promptTestDone(S.chat && S.chat.id === chatId ? S.chat : null);
         bootstrap();
       }
     } catch (err) { clearInterval(S.agentTimer); S.agentTimer = null; }
@@ -1952,6 +1987,20 @@ async function handleGlobalDrop(files) {
 /* -------------------------------------------------------------------- wire */
 
 function wire() {
+  /* Wave 20: a guest who leaves the console (closes/navigates away) has
+     everything wiped server-side — the beacon deletes their temp chats,
+     uploads and activity, and the server expires the visitor cookie, so
+     nothing of theirs is saved or reachable afterwards. Accounts are
+     untouched. pagehide (not visibilitychange) so switching tabs or
+     minimising keeps the guest session alive while they work. */
+  window.addEventListener("pagehide", () => {
+    if (!S.identity || !S.identity.is_guest) return;
+    try { localStorage.removeItem("smarto_last_chat"); } catch (e) { /* private mode */ }
+    try { sessionStorage.removeItem("smarto_pending_chat"); } catch (e) { /* private mode */ }
+    try {
+      navigator.sendBeacon("/api/guest/leave", new Blob(["{}"], { type: "text/plain" }));
+    } catch (e) { /* server-side TTL sweep is the backstop */ }
+  });
   /* nav */
   $$(".nav-item[data-section]").forEach((b) => {
     b.addEventListener("click", () => setSection(b.dataset.section));

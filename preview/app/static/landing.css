@@ -488,3 +488,13 @@ section.about-section { background: transparent; }
 .rf-mcq-q label:has(input:checked) { border-color: var(--accent); background: rgba(167,139,250,.16); }
 .rf-mcq-q input { accent-color: var(--accent); }
 @media (max-width: 640px) { .rf-mcq-q { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------ wave 20: honest-final section */
+.honest-final { padding: 72px 0 84px; }
+.honest-final h2 { font-size: clamp(28px, 4vw, 40px); margin: 10px 0 14px; letter-spacing: -0.02em; }
+.honest-lede { max-width: 640px; color: var(--muted); font-size: 16px; line-height: 1.6; margin: 0 0 28px; }
+.honest-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.honest-card { border: 1px solid rgba(196,181,253,.28); border-radius: 16px; padding: 20px; background: rgba(76,29,149,.08); }
+.honest-card h3 { font-size: 16px; margin: 0 0 8px; }
+.honest-card p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
+@media (max-width: 860px) { .honest-grid { grid-template-columns: 1fr; } }

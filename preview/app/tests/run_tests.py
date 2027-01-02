@@ -631,7 +631,7 @@ def run_all() -> None:
     check("swarm deep pass completes (specialists working with subagents)",
           run.get("status") == "done" and int(tasks.get("done") or 0) >= 1 and int(tasks.get("error") or 0) == 0,
           f"run={run.get('status')} tasks={tasks}")
-    check("full swarm roster registered alongside the pass", len(st.get("agents") or []) >= 478,
+    check("full swarm roster registered alongside the pass", len(st.get("agents") or []) >= 1500,
           str(len(st.get("agents") or [])))
     check("swarm produced real findings", len(st.get("findings") or []) >= 1,
           str(len(st.get("findings") or [])))
@@ -1895,6 +1895,79 @@ def run_all() -> None:
           {"py-flask-run-debug", "py-django-secret-key-literal", "js-exec-template-shell",
            "tf-open-cidr-ingress"} <= _w19_hits,
           str(sorted(h for h in _w19_hits if h))[:220])
+
+    # ---- wave 20: agents+subagents together, guest wipe, keyless everything ----------
+    section("wave20: swarm togetherness, guest leave wipe, no-key operation")
+    import contexts as _ctx20
+    _g20 = _ctx20.GUESTS.get_or_create("w20-probe-guest")
+    _g20_root = _g20.root
+    (_g20.chats / "probe.json").write_text("{}", encoding="utf-8")
+    _g20.created = time.time() - 10000
+    _g20.last_seen = time.time() - 10000
+    _closed20 = _ctx20.GUESTS.sweep(3600)
+    check("wave20: idle guest sessions are swept (temp tree destroyed)",
+          _closed20 >= 1 and not _g20_root.exists() and not _ctx20.is_guest_user("w20-probe-guest"),
+          f"closed={_closed20} root_exists={_g20_root.exists()}")
+    _guest20 = Actor("guestleave20")  # fresh jar: a true guest, no account
+    _, _gleave_chat = _guest20.post("/api/chats", {"title": "Guest leave probe"})
+    _gleave_id = chat_id_of(_gleave_chat)
+    if _gleave_id:
+        _guest20.upload(_gleave_id, "guest-evidence.zip", make_zip({"a.py": "x = 1\n"}))
+    _gst20, _gdoc20 = _guest20.get(f"/api/chats/{_gleave_id}") if _gleave_id else (0, {})
+    _gst20b, _gres20 = _guest20.post("/api/guest/leave", {})
+    _gst20c, _ = _guest20.get(f"/api/chats/{_gleave_id}") if _gleave_id else (0, {})
+    check("wave20: leaving wipes the guest's chats (nothing saved, nothing readable)",
+          _gst20 == 200 and _gst20b == 200 and (_gres20 or {}).get("guest_wiped") is True and _gst20c == 404,
+          f"before={_gst20} leave={_gst20b} after={_gst20c} wiped={(_gres20 or {}).get('guest_wiped')}")
+    _wanda20 = Actor("wanda20")
+    anon.post("/api/auth/register", {"name": "Wanda Twenty", "email": "wanda20@test.local", "password": "s3cure-pass-E!", "age": 33})
+    _wanda20.post("/api/auth/login", {"email": "wanda20@test.local", "password": "s3cure-pass-E!"})
+    _, _wchat20 = _wanda20.post("/api/chats", {"title": "Wave20 keyless", "idea": {"purpose": "Sell products or services online", "audience": "Everyday consumers", "monetisation": "Not monetised yet", "priority": "Trust and security first"}})
+    _wid20 = chat_id_of(_wchat20)
+    _wfiles20 = {
+        "app.py": "import sqlite3\ndef find(q):\n    return sqlite3.connect('x.db').execute(\"SELECT * FROM t WHERE n='\" + q + \"'\").fetchall()\nSECRET = 'supersecretpassword123'\n",
+        "index.html": "<html><head><script src='https://connect.facebook.net/en_US/fbevents.js'></script></head><body><h1>🚀 Supercharge your synergy</h1><img src='x.png'><p>Lorem ipsum dolor sit amet</p></body></html>",
+        "Dockerfile": "FROM python:latest\nUSER root\n",
+    }
+    if _wid20:
+        _wanda20.upload(_wid20, "keyless.zip", make_zip(_wfiles20))
+    _wdoc20 = wait_pipeline(_wanda20, _wid20, limit=240.0) if _wid20 else None
+    _wcats20 = {(f.get("category") or "") for f in ((_wdoc20 or {}).get("findings") or [])}
+    check("wave20: a full Overall run completes with NO api key configured",
+          ((_wdoc20 or {}).get("agent_run") or {}).get("status") == "completed"
+          and len((_wdoc20 or {}).get("findings") or []) >= 5
+          and len(_wcats20 & {"static-analysis", "legal", "build-quality", "ai-slop", "idea-validation", "secrets"}) >= 4,
+          f"status={((_wdoc20 or {}).get('agent_run') or {}).get('status')} cats={sorted(_wcats20)[:10]}")
+    _st20 = swarm_state_now()
+    _sagents20 = _st20.get("agents") or []
+    _sfinds20 = _st20.get("findings") or []
+    _sids20 = {a.get("id") for a in _sagents20}
+    check("wave20: swarm registered the full 1,500-agent roster for the task",
+          len(_sagents20) >= 1500, f"registered={len(_sagents20)}")
+    check("wave20: swarm findings are agent-attributed or honestly rules-pass (agent=0)",
+          bool(_sfinds20) and all((f.get("agent") or 0) == 0 or f.get("agent") in _sids20 for f in _sfinds20),
+          f"findings={len(_sfinds20)} by={sorted({f.get('agent') for f in _sfinds20})[:6]}")
+    check("wave20: agents share the work (files touched across >=2 agents)",
+          sum(1 for a in _sagents20 if int(a.get("files") or 0) > 0) >= 2,
+          f"active={sum(1 for a in _sagents20 if int(a.get('files') or 0) > 0)}")
+    _swarm13.AGENT_ROLE_BY_ID.update({i: a for i, a in enumerate(_swarm13.AGENT_ROSTER, start=1)})
+    _catnames20 = {s.get("name") for s in _swarm13.SUBAGENTS}
+    _sids_rot20, _rot_ok20 = set(), True
+    for _cat20 in _vl19.category_keys():
+        for _pick20 in range(3):
+            _aid20, _arole20 = _swarm13.next_agent_for("w20-probe", _cat20)
+            _sids_rot20.add(_aid20)
+            if not all(s.get("name") in _catnames20 for s in (_arole20.get("subagents") or [])):
+                _rot_ok20 = False
+    _lens20 = _swarm13.role_lens(next(iter(_sids_rot20)))
+    check("wave20: category routing rotates across many agents, each carrying catalogue subagents",
+          len(_sids_rot20) >= 20 and _rot_ok20 and "Subagent " in _lens20,
+          f"distinct={len(_sids_rot20)} subs_ok={_rot_ok20} lens_has_sub={('Subagent ' in _lens20)}")
+    _, _tdoc20 = carol.get(f"/api/chats/{together_chat}")
+    check("wave20: pipeline and swarm both completed on the same chat (worked together)",
+          ((_tdoc20 or {}).get("agent_run") or {}).get("status") == "completed"
+          and ((_st20.get("run") or {}).get("status") == "done"),
+          f"pipeline={((_tdoc20 or {}).get('agent_run') or {}).get('status')} swarm={((_st20.get('run') or {}).get('status'))}")
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:
