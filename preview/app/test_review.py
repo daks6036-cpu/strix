@@ -637,6 +637,30 @@ def review(root: str | Path | None) -> dict:
                             "Keep retries at zero in CI; fix the flake (shared state, timing, ordering) instead of masking it.",
                             _w23_rel or largest_rel, 1, "", 0))
 
+    # ---- wave 24: mega test files ----
+    _w24_mega_rel = ""
+    _w24_mega_lines = 0
+    for _path24 in _files:
+        try:
+            _rel24 = _path24.relative_to(root).as_posix()
+        except ValueError:
+            _rel24 = _path24.name
+        if not _is_test_rel(_rel24):
+            continue
+        _text24 = local_engine.read_text(_path24)
+        if not _text24:
+            continue
+        _lines24 = _text24.count("\n") + 1
+        if _lines24 > _w24_mega_lines:
+            _w24_mega_lines = _lines24
+            _w24_mega_rel = _rel24
+    if _w24_mega_lines > 800:
+        signals.append(_sig("mega-test-file", "low",
+                            "One giant test file carries the suite",
+                            f"{_w24_mega_rel} runs past 800 lines ({_w24_mega_lines}). Mega-files slow every edit, hide ordering coupling and make failures hard to locate.",
+                            "Split by behaviour/unit under test; share builders via fixtures instead of copying setup.",
+                            _w24_mega_rel or largest_rel, 1, "", 0))
+
     # ---- performance subscore ----
     if code_files == 0:
         perf_score = None

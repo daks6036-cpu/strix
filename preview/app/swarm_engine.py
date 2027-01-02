@@ -2757,6 +2757,7 @@ def plan(chat: str, source: Path, keyless: bool = True) -> int:
         }
     known_paths = {path for path, _chunk, _kind in known}
     rows: list[tuple] = []
+    research_seen: dict[str, str] = {}  # wave 24: category -> first file that uses it
     for path in text_files(source):
         try:
             rel = str(path.relative_to(source))
@@ -2769,7 +2770,10 @@ def plan(chat: str, source: Path, keyless: bool = True) -> int:
             continue
         parts = chunks(text)
         if keyless and vuln_lenses is not None:
-            cats = vuln_lenses.categories_for_file(rel, text)[:LENS_TASKS_PER_CHUNK]
+            _full_cats = vuln_lenses.categories_for_file(rel, text)
+            for _cat in _full_cats:
+                research_seen.setdefault(_cat, rel)
+            cats = _full_cats[:LENS_TASKS_PER_CHUNK]
         else:
             cats = []
         for index, (_first_line, _body) in enumerate(parts):
@@ -2781,6 +2785,18 @@ def plan(chat: str, source: Path, keyless: bool = True) -> int:
                 if len(known) + len(rows) >= MAX_TASKS:
                     break
                 rows.append((chat, rel, index, len(parts), kind, "new", now))
+    # Wave 24: one cross-tree research task per lens category present in the
+    # upload. The per-chunk tasks above are capped per file, so categories
+    # beyond that cap would otherwise never be swept; a research task makes
+    # a specialist agent sweep every file the category covers.
+    if keyless:
+        for _cat, _rep in sorted(research_seen.items()):
+            _kind = f"research:{_cat}"
+            if (_rep, 0, _kind) in known:
+                continue
+            if len(known) + len(rows) >= MAX_TASKS:
+                break
+            rows.append((chat, _rep, 0, 1, _kind, "new", now))
     if rows:
         with store._LOCK, store.conn() as db:  # noqa: SLF001
             db.executemany(
@@ -3470,6 +3486,65 @@ def run_task(agent: int, chat: str, source: Path, task, model, key, base, extra)
     cat_title = vuln_lenses.category_title(category) if vuln_lenses else category
     note("working", f"{path} part {index + 1}/{total} — {cat_title}")
     lens = role_lens(acting)
+    if not model and kind.startswith("research:") and vuln_lenses is not None:
+        # Wave 24: cross-tree research. The acting specialist sweeps every
+        # file this category covers (not just one chunk), so categories the
+        # per-chunk cap pushed out still get the full roster's attention.
+        # save_finding dedupes by path+line, so sweeps never double-report.
+        made = 0
+        swept = 0
+        cap = max(12, int(POWER.get("max_findings") or 12) * 5)
+        truncated = False
+        for fpath in text_files(source):
+            if made >= cap:
+                truncated = True
+                break
+            try:
+                frel = str(fpath.relative_to(source))
+                ftext = fpath.read_text(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                continue
+            if not ftext.strip():
+                continue
+            if category not in vuln_lenses.categories_for_file(frel, ftext):
+                continue
+            swept += 1
+            flines = ftext.splitlines()
+            for ffirst, fbody in chunks(ftext):
+                for raw in vuln_lenses.review(frel, fbody, ffirst, category):
+                    if made >= cap:
+                        truncated = True
+                        break
+                    line = int(raw.get("line") or 0)
+                    old_text = _finding_old_line(raw)
+                    if old_text:
+                        line = resolve_line(flines, line, old_text)
+                    if line < 1 or line > len(flines):
+                        continue
+                    item = {
+                        "path": frel,
+                        "line": line,
+                        "severity": str(raw.get("severity") or "medium").lower(),
+                        "title": str(raw.get("title") or "").strip()[:200],
+                        "why": why_text(raw),
+                        "fix": str(raw.get("fix") or "").strip()[:800],
+                        "status": "found",
+                        "source": "research",
+                        "old_text": old_text,
+                    }
+                    if item["severity"] not in SEVERITIES:
+                        item["severity"] = "medium"
+                    save_finding(chat, acting, item)
+                    made += 1
+                if truncated:
+                    break
+        say(f"{acting_role['name']} (agent {acting}, research {cat_title}): swept {swept} file(s) -> {made} finding(s)"
+            + (" (capped)" if truncated else ""))
+        finish_task(chat, task["id"], "done",
+                    f"research: {made} finding(s) across {swept} file(s)" + (" (capped)" if truncated else ""))
+        bump(acting, files=swept, findings=made, patches=0)
+        note("done", f"Research {cat_title}: {made} finding(s)")
+        return
     if not model:
         # Keyless mode: the acting agent runs its own lens checks on this
         # part, then one of its subagents adds its own focus checks. No API

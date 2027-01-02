@@ -3088,3 +3088,18 @@ RULES.append(
      re.compile(r'''http\.Dir\s*\(\s*(?!["'])[a-zA-Z_]'''), ('.go',),
      'http.Dir(root) serves every file under root; when root comes from a variable or request value, arbitrary directories become web-readable.',
      'Fix the served root in code and map requests to files under it explicitly (http.FileServerFS with a fixed FS).'))
+
+# Wave 24: eight verified-absent Shield shapes (Flask-WTF CSRF off, Django
+# CORS allow-all, aiohttp ssl=False, credentialed DB URIs, JPA native-query
+# concatenation, PDO exec of a variable, Rails interpolated SQL, EF
+# FromSqlRaw interpolation).
+RULES.extend([
+    ('py-wtf-csrf-off', 'Flask-WTF CSRF protection switched off', 'high', 352, re.compile(r'WTF_CSRF_ENABLED\s*=\s*False'), ('.py',), 'Disabling Flask-WTF CSRF globally unprotects every form in the app from cross-site request forgery.', 'Leave WTF_CSRF_ENABLED on; exempt single endpoints explicitly only where a token header is checked instead.'),
+    ('py-django-cors-allow-all', 'Django CORS allows every origin', 'medium', 942, re.compile(r'CORS_ALLOW_ALL_ORIGINS\s*=\s*True|CORS_ORIGIN_ALLOW_ALL\s*=\s*True'), ('.py',), 'CORS_ALLOW_ALL_ORIGINS lets any website call your API from a browser with the visitor\u2019s ambient credentials where cookies are involved.', 'Allowlist the origins that should call the API.'),
+    ('py-aiohttp-ssl-off', 'aiohttp TLS verification disabled', 'high', 295, re.compile(r'TCPConnector\s*\([^)]*ssl\s*=\s*False'), ('.py',), 'ssl=False on the aiohttp connector disables certificate verification for every request through it — a silent MITM window.', 'Remove ssl=False; fix the trust store if a private CA is involved.'),
+    ('generic-db-uri-password', 'Database connection URI with embedded password', 'medium', 798, re.compile(r'(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^/\s:\'"]+:[^/\s@\'"]+@'), None, 'A credentialed connection URI in source is a published database password — including in docs and examples that get copied into real config.', 'Load URIs from the environment/secret store; rotate any password that was ever committed.'),
+    ('java-jpa-native-concat', 'JPA native query built by concatenation', 'high', 89, re.compile(r'createNativeQuery\s*\([^)]*\+'), ('.java',), 'A native SQL string with + spliced values is injectable SQL, bypassing every ORM safeguard.', 'Use createNativeQuery with setParameter() bind variables only.'),
+    ('php-pdo-exec-var', 'PDO exec/query called with a variable', 'medium', 89, re.compile(r'(?:->exec|->query)\s*\(\s*\$'), ('.php',), 'PDO exec()/query() with a variable runs whatever string the variable holds — and PDO::query cannot bind parameters, so this pattern is injection-prone by construction.', 'Use prepared statements (prepare + execute with bindings) for anything containing external values.'),
+    ('rb-ar-interp-sql', 'ActiveRecord query string interpolates Ruby', 'high', 89, re.compile(r'(?:\.where|\.order|find_by_sql|\.having)\s*\(?\s*["\'][^"\']*#\{'), ('.rb',), 'A double-quoted SQL fragment with #{…} splices Ruby values straight into the query text — classic SQL injection.', 'Use bind parameters: where("col = ?", value) and sanitized order clauses.'),
+    ('cs-ef-fromsqlraw-interp', 'EF Core raw SQL built by interpolation', 'high', 89, re.compile(r'FromSqlRaw\s*\(\s*\$["\']|FromSql\s*\(\s*\$["\']'), ('.cs',), 'FromSqlRaw with an interpolated ($) string concatenates values into SQL instead of binding them.', 'Use FromSqlInterpolated (which parameterizes) or explicit SqlParameter values.'),
+])

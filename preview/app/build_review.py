@@ -293,6 +293,7 @@ def review(root: Path | None) -> dict:
 
     checks.extend(_wave13_build_checks(texts))
     checks.extend(_wave23_build_checks(texts))
+    checks.extend(_wave24_build_checks(texts))
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -461,5 +462,27 @@ def _wave23_build_checks(texts):
                 "build-docker-copy-order", "Full-context COPY before dependency install busts the build cache", "needs-review", "low",
                 f"{rel}:{copy_idx + 1} copies the whole build context before dependencies install at line {inst_idx + 1}. Every source edit invalidates the cached dependency layer, making builds slow and non-reproducible in timing.",
                 "Copy dependency manifests first and install, then copy the rest of the source.", f"{rel}:{copy_idx + 1}"))
+            break
+    return out
+
+
+def _wave24_build_checks(texts):
+    """Wave 24: TypeScript without a tsconfig silently skips type checking;
+    a Dockerfile without HEALTHCHECK leaves orchestrators blind."""
+    out = []
+    has_ts = any(r.lower().endswith((".ts", ".tsx")) for r in texts)
+    has_tsconfig = any(r.split("/")[-1].startswith("tsconfig") and r.lower().endswith(".json") for r in texts)
+    if has_ts and not has_tsconfig:
+        out.append(_check(
+            "build-no-typecheck", "TypeScript project has no tsconfig", "issue", "low",
+            "TypeScript sources are present but no tsconfig.json was found. Depending on the toolchain this means transpile-only builds with no type checking in the default path.",
+            "Add a tsconfig.json and run tsc --noEmit in CI.", ""))
+    for rel in sorted(texts):
+        if rel.split("/")[-1].startswith("Dockerfile"):
+            if not re.search(r"(?im)^\s*HEALTHCHECK\b", texts[rel] or ""):
+                out.append(_check(
+                    "build-docker-no-healthcheck", "Docker image has no HEALTHCHECK", "needs-review", "low",
+                    f"{rel} defines no HEALTHCHECK, so orchestrators and Docker itself cannot tell a hung process from a healthy one.",
+                    "Add a HEALTHCHECK that probes the app's health endpoint.", rel))
             break
     return out

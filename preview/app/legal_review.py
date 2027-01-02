@@ -1236,6 +1236,7 @@ def review(root: str | Path | None) -> dict:
 
     checks.extend(_wave13_checks(texts, n_files))
     checks.extend(_wave23_legal_checks(texts))
+    checks.extend(_wave24_legal_checks(texts))
 
     summary = dict(zeros)
     for item in checks:
@@ -1473,4 +1474,44 @@ def _wave23_legal_checks(texts):
     else:
         out.append(_check("legal-ai-undisclosed", "AI use is not disclosed to users", "not-applicable", "info",
             "No AI provider or chatbot usage was found in this upload."))
+    return out
+
+
+def _wave24_legal_checks(texts):
+    """Wave 24: retention period + user-rights channel. Exactly one verdict
+    each per review so check_count() stays truthful."""
+    out = []
+
+    def find(pat):
+        rx = re.compile(pat, re.I)
+        for rel in sorted(texts):
+            txt = texts[rel] or ""
+            m = rx.search(txt)
+            if m:
+                return rel, txt.count("\n", 0, m.start()) + 1
+        return None
+
+    personal = find(r"sign[ -]?up|create (?:an )?account|register|newsletter|upload your|contact form|subscribe")
+    retention = find(r"retention|delete(?:d)? after|keep(?:ing)? (?:your|the) data for|stored for|erase after|retained for")
+    if not personal:
+        out.append(_check("legal-retention-period", "A data retention period is stated", "not-applicable", "info",
+            "No personal-data collection was found in this upload."))
+    elif retention:
+        out.append(_check("legal-retention-period", "A data retention period is stated", "pass", "info",
+            f"A retention/deletion period is mentioned (first at {retention[0]}:{retention[1]}).", "", f"{retention[0]}:{retention[1]}"))
+    else:
+        out.append(_check("legal-retention-period", "A data retention period is stated", "issue", "medium",
+            f"Personal data is collected (first signal at {personal[0]}:{personal[1]}) but no retention period or deletion timeframe is stated anywhere. Keeping data indefinitely is a compliance risk and a trust problem.",
+            "State how long each category of personal data is kept and when it is deleted.", f"{personal[0]}:{personal[1]}"))
+    rights = find(r"your rights|right to access|request (?:deletion|erasure|access)|delete your (?:data|account)|export your data|data portability|exercise your")
+    if not personal:
+        out.append(_check("legal-rights-channel", "Users can exercise their data rights", "not-applicable", "info",
+            "No personal-data collection was found in this upload."))
+    elif rights:
+        out.append(_check("legal-rights-channel", "Users can exercise their data rights", "pass", "info",
+            f"A route for exercising data rights is described (first at {rights[0]}:{rights[1]}).", "", f"{rights[0]}:{rights[1]}"))
+    else:
+        out.append(_check("legal-rights-channel", "Users can exercise their data rights", "needs-review", "low",
+            f"Personal data is collected (first signal at {personal[0]}:{personal[1]}) but no access/deletion/export route for users was found. Privacy law expects a usable channel, not just a policy paragraph.",
+            "Describe how users request access, correction, export and deletion — and honour it.", f"{personal[0]}:{personal[1]}"))
     return out

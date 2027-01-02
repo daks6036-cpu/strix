@@ -2773,6 +2773,10 @@ def _delete_account_data(uid: str) -> None:
     _CHAT_SUMMARY_CACHE["at"] = 0.0
 
 
+# Wave 24: release marker surfaced on /healthz and /api/stats.
+APP_VERSION = "1.0.0"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Smartoai"
     sys_version = ""
@@ -3120,15 +3124,9 @@ class Handler(BaseHTTPRequestHandler):
         the operator), so Get Started drops straight into a working app and
         no two visitors share data.
         """
+        # Wave 24: _serve records the visit (guests included) and sets the
+        # visitor cookie, so counting lives in exactly one place.
         cookies: list[str] = []
-        vid = self._cookie(VISITOR_COOKIE)
-        if vid is None or path in {"/", "/welcome"}:
-            if self._cookie(SESSION_COOKIE) or (vid and vid in store.operator_vids()):
-                vid = store.note_visit(vid, path)
-            else:
-                # Guest visit: mint/keep the cookie, record nothing.
-                vid = vid or uuid.uuid4().hex
-            cookies.append(self._cookie_header(VISITOR_COOKIE, vid))
         if path == "/app":
             self._serve("index.html", cookies)
             return
@@ -3141,6 +3139,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": f"{name} is not there"})
             return
         etag, raw, packed, ctype = entry
+        # Wave 24: every HTML page view counts — guests included. The vid
+        # cookie keeps one browser = one visitor, so the landing counter
+        # shows real totals. A cookie already in the list (or clearing
+        # _pending_vid) stops _with_vid from recording a second count.
+        cookies = list(cookies or [])
+        try:
+            _vid = self._cookie(VISITOR_COOKIE) or uuid.uuid4().hex
+            if not any(c.startswith(VISITOR_COOKIE + "=") for c in cookies):
+                cookies.append(self._cookie_header(VISITOR_COOKIE, _vid))
+            store.note_visit(_vid, urlsplit(self.path).path)
+            self._pending_vid = None
+        except Exception:  # noqa: BLE001 - counting must never break serving
+            pass
         same = self.headers.get("If-None-Match") == etag
         gzip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(raw) > 1024
         body = b"" if same else (packed if gzip_ok else raw)
@@ -3896,7 +3907,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/healthz":
                 self._json(HTTPStatus.OK, {
-                    "ok": True, "time": time.time(), "db": store.DB_PATH.is_file(),
+                    "ok": True, "version": APP_VERSION, "time": time.time(), "db": store.DB_PATH.is_file(),
                     "autopilot": autopilot_alive(), "cloud": cloud.configured(),
                     "swarm_cap": swarm_cap(),
                 })
@@ -3987,6 +3998,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload["swarm_agents"] = 0
                     payload["swarm_subagents"] = 0
                 payload["max_upload_bytes"] = MAX_UPLOAD
+                payload["version"] = APP_VERSION
                 self._json(HTTPStatus.OK, payload)
                 return
             if path == "/api/agents":
@@ -5021,11 +5033,27 @@ class Handler(BaseHTTPRequestHandler):
         etag, raw, packed, ctype = entry
         # Answer 304 on a repeat visit, so a second load sends no body at all.
         html = (ctype or "").startswith("text/html")
+        # Wave 24: HTML documents count as page visits (assets do not);
+        # pages always revalidate, other static assets cache for an hour.
+        _cache = "no-cache" if html else "public, max-age=3600"
+        _minted_vid = None
+        if html:
+            try:
+                _vid_now = self._cookie(VISITOR_COOKIE)
+                if not _vid_now:
+                    _vid_now = uuid.uuid4().hex
+                    _minted_vid = _vid_now
+                store.note_visit(_vid_now, path)
+                self._pending_vid = None  # already counted; stop _with_vid double-count
+            except Exception:  # noqa: BLE001 - counting must never break serving
+                _minted_vid = None
         if self.headers.get("If-None-Match") == etag:
             self.send_response(HTTPStatus.NOT_MODIFIED)
             self._security_headers(html=html)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", _cache)
+            if _minted_vid:
+                self.send_header("Set-Cookie", self._cookie_header(VISITOR_COOKIE, _minted_vid))
             self.end_headers()
             return
         gzip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(raw) > 1024
@@ -5034,7 +5062,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self._security_headers(html=html)
         self.send_header("ETag", etag)
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", _cache)
+        if _minted_vid:
+            self.send_header("Set-Cookie", self._cookie_header(VISITOR_COOKIE, _minted_vid))
         if gzip_ok:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")

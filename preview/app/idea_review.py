@@ -277,6 +277,7 @@ def review(root: Path | None, brief: dict | None = None) -> dict:
     checks.extend(brief_checks)
     checks.extend(_wave21_idea_checks(texts))
     checks.extend(_wave23_idea_checks(texts))
+    checks.extend(_wave24_idea_checks(texts))
 
     summary = {"pass": 0, "issue": 0, "needs-review": 0, "not-applicable": 0}
     for chk in checks:
@@ -734,4 +735,29 @@ def _wave23_idea_checks(texts):
             f"Monetisation language ({money.group(0)!r}) appears, but no payment integration "
             "(Stripe/PayPal/Paddle/…) was found. Pricing copy without a way to charge is a landing page, not a business.",
             "Wire a payment provider (even in test mode) or remove pricing claims until checkout exists.", ""))
+    return out
+
+
+_W24_FEEDBACK_RX = re.compile(r"(?i)support@|contact@|help@|feedback|intercom|crisp\.chat|zendesk|freshdesk|discord\.gg|community|help ?desk")
+_W24_ALT_RX = re.compile(r"(?i)alternative to|competitors?|\bversus\b|\bvs\.?\b|instead of")
+_W24_DIFF_RX = re.compile(r"(?i)unlike|different(?:ent)? (?:like|from|because)|our (?:edge|advantage|differentiator)|why (?:choose|us)|differentiat\w+")
+
+
+def _wave24_idea_checks(texts):
+    """Wave 24: is there a feedback loop, and is differentiation evidenced?"""
+    out = []
+    joined = "\n".join((texts.get(r) or "") for r in sorted(texts))
+    if not _W24_FEEDBACK_RX.search(joined):
+        out.append(_check(
+            "idea-no-feedback-channel", "No way for users to reach you", "issue", "low",
+            "No support/feedback channel (support address, help desk, chat widget, community) appears "
+            "anywhere in the upload. Early users who hit problems silently churn instead of telling you why.",
+            "Publish a monitored support/feedback channel before launch and answer it personally at first.", ""))
+    alt = _W24_ALT_RX.search(joined)
+    if alt and not _W24_DIFF_RX.search(joined):
+        out.append(_check(
+            "idea-competitor-parity", "Competitors named, differentiation not evidenced", "needs-review", "low",
+            f"Competitor/alternative language ({alt.group(0)!r}) appears, but no concrete differentiation "
+            "(what is unlike, better or different, and why) was found. 'Me too, but newer' is not a wedge.",
+            "Name the one thing that is materially different and prove it (speed, price, workflow, integration).", ""))
     return out

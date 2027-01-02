@@ -293,7 +293,7 @@
             var strip = statRules.closest(".hero-index");
             if (strip) strip.setAttribute("aria-label", "Seven agents, " + rules + " security rules, one launch verdict");
           }
-          var FND = { agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules, legal_checks: d.legal_checks, slop_checks: d.slop_checks, test_checks: d.test_checks, build_checks: d.build_checks, idea_checks: d.idea_checks, poc_rules: d.poc_rules, redteam_probes: d.redteam_probes };
+          var FND = { visits: d.visits, visitors: d.visitors, agents: d.agents, swarm: d.swarm_agents, subagents: d.swarm_subagents, lenses: d.lenses, rules: d.rules, legal_checks: d.legal_checks, slop_checks: d.slop_checks, test_checks: d.test_checks, build_checks: d.build_checks, idea_checks: d.idea_checks, poc_rules: d.poc_rules, redteam_probes: d.redteam_probes };
           document.querySelectorAll("[data-fnd]").forEach(function (el) {
             var v = FND[el.getAttribute("data-fnd")];
             if (v != null) {

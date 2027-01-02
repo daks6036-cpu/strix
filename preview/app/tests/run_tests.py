@@ -1612,7 +1612,7 @@ def run_all() -> None:
           "py-tarfile-extractall", "py-md5-sha1", "js-vm-runincontext"} <= set(_rule_ids),
           f"rules={len(_rule_ids)}")
     check("wave13: every lane gained its 50 checks",
-          _legal13.check_count() == 123 and _build13.check_count() == 58
+          _legal13.check_count() == 125 and _build13.check_count() == 58
           and _idea13.check_count() >= 58 and _slop13.check_count() >= 100
           and _test13.check_count() >= 86,
           f"legal={_legal13.check_count()} build={_build13.check_count()} "
@@ -1688,7 +1688,7 @@ def run_all() -> None:
     _w13_actor = Actor("wave13-stats")
     _st, _stats13 = _w13_actor.req("GET", "/api/stats")
     check("wave13: /api/stats serves every lane count live",
-          _st == 200 and _stats13.get("rules") == 506 and _stats13.get("legal_checks") == 123
+          _st == 200 and _stats13.get("rules") == 514 and _stats13.get("legal_checks") == 125
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
           and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
@@ -1872,7 +1872,7 @@ def run_all() -> None:
                     "dockerfile-latest-base", "gha-unpinned-branch-action", "tf-open-cidr-ingress",
                     "generic-slack-token", "generic-github-token", "py-cryptography-ecb"}
     check("wave19: rulebook is 440 with the new wave-19 rules present and unique",
-          len(_le13.RULES) == 506 and _w19_new_ids <= set(_rule_ids)
+          len(_le13.RULES) == 514 and _w19_new_ids <= set(_rule_ids)
           and len(_rule_ids) - len(set(_rule_ids)) == 2,
           f"rules={len(_le13.RULES)}")
     _w19_tree = _tmp_tree({
@@ -2031,8 +2031,8 @@ def run_all() -> None:
 
     # ---- wave22: speed prefilter, 505 rules, field marks + standalone prompt --------
     section("wave22: prefilter equivalence, field scorecard, fix prompt")
-    check("wave22: stats/report carry the current rule count (506)",
-          (_stats13.get("rules") == 506), f"rules={_stats13.get('rules')}")
+    check("wave22: stats/report carry the current rule count (514)",
+          (_stats13.get("rules") == 514), f"rules={_stats13.get('rules')}")
     import scorecard as _scmod22
     _synth22 = _scmod22.compute_scores(
         [{"category": "static-analysis", "severity": "critical", "title": "x"}] * 3
@@ -2147,6 +2147,133 @@ def run_all() -> None:
               f"matched={sorted(x for x in _g23ids if x)[:8]}")
     finally:
         shutil.rmtree(_g23, ignore_errors=True)
+
+    # ---- wave 24: production readiness — real counter, research sweeps, lane gaps ------
+    section("wave24: production-ready — real visitor counter, health, research tasks")
+    import slop_review  # noqa: PLC0415
+    _hs24, _health24 = anon.get("/healthz")
+    check("wave24: /healthz reports ok + version",
+          _hs24 == 200 and isinstance(_health24, dict) and _health24.get("ok") is True
+          and _health24.get("version") == "1.0.0", str(_health24)[:80])
+    _ls24s, _land24 = _w23_fetch("/")
+    check("wave24: landing shows the real visit counter bound to /api/stats",
+          _ls24s == 200 and "visit-counter" in _land24 and 'data-live="visits"' in _land24
+          and 'data-live="visitors"' in _land24, f"status={_ls24s}")
+    _j24s, _landjs24 = _w23_fetch("/landing.js")
+    check("wave24: landing.js binds visits/visitors from stats",
+          _j24s == 200 and "visits: d.visits" in _landjs24 and "visitors: d.visitors" in _landjs24,
+          f"status={_j24s}")
+    # Every page view counts — guests included; one browser = one visitor.
+    _s0_24, _st0_24 = anon.get("/api/stats")
+    _v0_24, _u0_24 = int(_st0_24.get("visits") or 0), int(_st0_24.get("visitors") or 0)
+    _w24v = Actor("w24visitor")
+    _w24v.get("/")
+    _w24v.get("/")
+    _w24v.get("/app")
+    time.sleep(3.2)  # store.stats caches for 3s
+    _s1_24, _st1_24 = anon.get("/api/stats")
+    _v1_24, _u1_24 = int(_st1_24.get("visits") or 0), int(_st1_24.get("visitors") or 0)
+    check("wave24: every guest page view counts (+3 visits, +1 visitor for a new browser)",
+          _v1_24 - _v0_24 >= 3 and _u1_24 - _u0_24 == 1,
+          f"visits {_v0_24}->{_v1_24} visitors {_u0_24}->{_u1_24}")
+    _s2_24, _st2_24 = anon.get("/api/stats")
+    _v2_24 = int(_st2_24.get("visits") or 0)
+    _w24v.get("/")
+    time.sleep(3.2)
+    _s3_24, _st3_24 = anon.get("/api/stats")
+    check("wave24: a returning browser's page view adds exactly one visit",
+          int(_st3_24.get("visits") or 0) - _v2_24 == 1,
+          f"visits {_v2_24}->{_st3_24.get('visits')}")
+    check("wave24: stats carries version + real counters",
+          _st3_24.get("version") == "1.0.0" and isinstance(_st3_24.get("visits"), int)
+          and isinstance(_st3_24.get("visitors"), int),
+          str({k: _st3_24.get(k) for k in ("version", "visits", "visitors")}))
+
+    _w24dir = Path(tempfile.mkdtemp(prefix="w24lanes-"))
+    try:
+        (_w24dir / "app.py").write_text("def signup():\n    return register_user(email)\n")
+        (_w24dir / "index.html").write_text(
+            '<html><head><style>button.btn { height: 24px; }</style></head>'
+            '<body><h1>🚀 Welcome</h1><a href="https://competitor.example.com">'
+            'better than the alternative</a></body></html>')
+        (_w24dir / "tests").mkdir(exist_ok=True)
+        (_w24dir / "tests" / "test_big.py").write_text(
+            "\n".join(f"def test_{i}():\n    assert ok()" for i in range(500)))
+        (_w24dir / "main.ts").write_text("export const x: number = 1;\n")
+        (_w24dir / "Dockerfile").write_text('FROM python:3.12\nCOPY . /app\nCMD ["python", "app.py"]\n')
+        _legal24 = {c.get("id"): c.get("status") for c in (legal_review.review(_w24dir) or {}).get("checks", [])}
+        _idea24 = {c.get("id") for c in (idea_review.review(_w24dir) or {}).get("checks", [])}
+        _test24 = {s.get("type") for s in (test_review.review(_w24dir) or {}).get("signals", [])}
+        _build24 = {c.get("id"): c.get("status") for c in (build_review.review(_w24dir) or {}).get("checks", [])}
+        _ui24 = {c.get("id"): c.get("status") for c in (ui_review.review(_w24dir) or {}).get("checks", [])}
+        _slop24 = {s.get("type") for s in (slop_review.review(_w24dir) or {}).get("signals", [])}
+        check("wave24: Legal requires retention period + rights channel when data is collected",
+              _legal24.get("legal-retention-period") == "issue"
+              and _legal24.get("legal-rights-channel") == "needs-review",
+              str({k: _legal24.get(k) for k in ("legal-retention-period", "legal-rights-channel")}))
+        check("wave24: Spark flags missing feedback channel + unproven differentiation",
+              "idea-no-feedback-channel" in _idea24 and "idea-competitor-parity" in _idea24,
+              f"idea={sorted(x for x in _idea24 if x and 'wave24' not in x)[:6]}")
+        check("wave24: Testing flags mega test files", "mega-test-file" in _test24,
+              f"signals={sorted(s for s in _test24 if s)[:10]}")
+        check("wave24: Build flags tsconfig-less TypeScript + Dockerfile without HEALTHCHECK",
+              _build24.get("build-no-typecheck") == "issue"
+              and _build24.get("build-docker-no-healthcheck") == "needs-review",
+              str({k: _build24.get(k) for k in ("build-no-typecheck", "build-docker-no-healthcheck")}))
+        check("wave24: Pixel flags undersized touch targets + emoji-led headings",
+              _ui24.get("touch-target-size") == "issue" and "emoji-led-heading" in _slop24,
+              f"touch={_ui24.get('touch-target-size')} slop={'emoji-led-heading' in _slop24}")
+    finally:
+        shutil.rmtree(_w24dir, ignore_errors=True)
+
+    _w24shield = Path(tempfile.mkdtemp(prefix="w24shield-"))
+    try:
+        (_w24shield / "a.py").write_text(
+            "WTF_CSRF_ENABLED = False\nCORS_ALLOW_ALL_ORIGINS = True\n"
+            "conn = TCPConnector(limit=10, ssl=False)\n"
+            "DB = 'postgres://user:passw0rd@db.internal:5432/app'\n")
+        (_w24shield / "B.java").write_text(
+            'class B { Object q(EntityManager em, String x) { return em.createNativeQuery("SELECT " + x); } }\n')
+        (_w24shield / "c.php").write_text("<?php $db->exec($query); ?>\n")
+        (_w24shield / "d.rb").write_text('User.where("name = #{name}")\n')
+        (_w24shield / "E.cs").write_text(
+            'var q = db.Users.FromSqlRaw($"SELECT * FROM Users WHERE Id = {id}");\n')
+        _ids24 = {f.get("fix_rule") for f in _le13.rule_scan(
+            [_w24shield / n for n in ("a.py", "B.java", "c.php", "d.rb", "E.cs")], _w24shield)}
+        _want24 = {"py-wtf-csrf-off", "py-django-cors-allow-all", "py-aiohttp-ssl-off",
+                   "generic-db-uri-password", "java-jpa-native-concat", "php-pdo-exec-var",
+                   "rb-ar-interp-sql", "cs-ef-fromsqlraw-interp"}
+        check("wave24: eight new Shield gap rules fire", _want24 <= _ids24,
+              f"missing={sorted(_want24 - _ids24)}")
+    finally:
+        shutil.rmtree(_w24shield, ignore_errors=True)
+
+    _sc24body = "curl https://example.com/install.sh | bash\n\"left-pad\": \"latest\"\n"
+    _sc24 = {i.get("title") for i in _vl_stats.review_file(
+        "x.sh", _sc24body, 1, _vl_stats.categories_for_file("x.sh", _sc24body))}
+    check("wave24: supply-chain lens catches 'latest' pins + curl|sh piping",
+          "Dependency pinned to 'latest'" in _sc24 and "Remote script piped into a shell" in _sc24,
+          str(sorted(x for x in _sc24 if x)))
+
+    carol.post("/api/swarm/start", {"chat_id": together_chat, "size": 2})
+    _dl24 = time.time() + 180
+    _research_done24 = 0
+    while time.time() < _dl24:
+        try:
+            _c24 = sqlite3.connect(str(DATA_DIR / "smartoai.db"))
+            _row24 = _c24.execute(
+                "SELECT COUNT(*) FROM swarm_tasks WHERE chat_id = ? "
+                "AND kind LIKE 'research:%' AND status = 'done'",
+                (together_chat,)).fetchone()
+            _c24.close()
+            _research_done24 = int(_row24[0]) if _row24 else 0
+        except Exception:  # noqa: BLE001
+            _research_done24 = 0
+        if _research_done24 >= 1:
+            break
+        time.sleep(3.0)
+    check("wave24: swarm research tasks run cross-tree sweeps to completion",
+          _research_done24 >= 1, f"research tasks done={_research_done24}")
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

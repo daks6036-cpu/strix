@@ -692,3 +692,13 @@ def check_count() -> int:
     except OSError:
         pass
     return len(types)
+
+
+# Wave 24: emoji-led marketing headings — another generated-draft tell
+# for the slop lens (placeholder images already have their own signal).
+_TEXT_SIGNALS += [
+    (r"<h[12][^>]*>\s*(?:🚀|✨|🔥|💡|🎯|⚡|🌟)", "emoji-led-heading", 6, 2, "low",
+     "Emoji-led marketing headings (generated-copy tell)",
+     "Headings that open with a rocket/sparkle emoji are a classic untouched generated-draft marker: the copy was produced and pasted without an editorial pass.",
+     "Rewrite headings in the product's own voice; keep at most one deliberate emoji where it earns its place."),
+]

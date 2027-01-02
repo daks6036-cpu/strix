@@ -1525,6 +1525,20 @@ _LENS_KEYWORDS: list[tuple[str, str]] = [
     (r"(?i)idor|bola|object-level|ownership check|owner scoping|cross-account access|row-level author", "idor-ownership"),
 ]
 
+# Wave 24: two more supply-chain checks appended to the existing category.
+# (curl|sh piping and :latest images are already covered in cloud-config.)
+CATEGORIES["supply-chain"]["checks"].extend([
+    _c(r'"[^"]+"\s*:\s*"latest"', "Dependency pinned to 'latest'", "medium", "CWE-1357",
+       "A 'latest' dependency version means every install can silently pull different "
+       "code than the code you reviewed.",
+       "Pin the dependency to an exact version and commit the lockfile."),
+    _c(r"git\+https://\S+@(?!\d+\.\d+\.\d+|[0-9a-f]{40})", "Dependency fetched from a moving git ref", "medium", "CWE-1357",
+       "Installing from a git branch or short ref lets the upstream repository change "
+       "your build inputs at any time.",
+       "Pin git dependencies to a full commit SHA or a released version."),
+])
+
+
 _ALL_KEYS = list(CATEGORIES.keys())
 
 

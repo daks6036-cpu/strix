@@ -2254,3 +2254,105 @@ faked or seeded.* Full audit of the seeded/fake surface:
   legal=123, idea=60, test=88, build=58, slop=100, lenses=48,
   swarm=1500/10000; fetched landing contains zero stale claims and
   the live-bound spans.
+
+---
+
+## Addendum 30 — Wave 24: production-ready publish pass
+
+Final wave. Goal: make the app publishable — a real visitor counter on the
+landing page that counts *every* visit, stronger scanners in every lane,
+research-capable swarm agents, and a repository README that describes this
+app instead of the upstream project it was built on.
+
+### The landing counter is real, and now complete
+
+The `visitors`/`visits` tables and `/api/stats` were already database-backed;
+the gap was recording: guest page views were explicitly *not* recorded, `/app`
+was excluded from the counting condition, and `/guide`/`/privacy`/`/terms`
+bypassed counting routes entirely. Fixes:
+
+- `_serve()` — the single funnel for every HTML page (landing, console,
+  guide, privacy, terms) — now records one visit per page view, guests
+  included, minting the visitor cookie when absent. Clearing
+  `_pending_vid` (and pre-seeding the cookie list) prevents `_with_vid`
+  from recording a second count for signed-in users.
+- `_static()` counts HTML documents served directly (but not assets) and
+  now returns `Cache-Control: public, max-age=3600` for non-HTML assets
+  while pages keep `no-cache` revalidation. ETag/304 behaviour unchanged;
+  a minted visitor cookie is still set on 304 responses.
+- Landing footer shows `Page visits recorded: N · Browsers seen: M` from
+  `/api/stats` (`data-live` spans + `landing.js` binding) — the same
+  live-bound pattern wave 23 established for every other number.
+- `APP_VERSION = "1.0.0"` surfaced on `/api/stats` and in the existing
+  `/healthz` payload; `static/robots.txt` allows crawling but discloses
+  no API surface (`Disallow: /api/`).
+
+Live-verified against the running server: a fresh cookie jar viewing
+`/`, `/`, `/app`, `/guide`, `/privacy` moved the counters by exactly
++5 visits / +1 visitor; a repeat view +1/+0; a CSS asset +0/+0.
+
+### Every lane gained checks (each fixture-verified firing)
+
+- **Legal (+2 → 125):** `legal-retention-period` (issue when personal
+  data is collected but no retention/deletion period is stated),
+  `legal-rights-channel` (needs-review when no access/deletion/export
+  route for users is described). Exactly one verdict each per review.
+- **Spark/Idea (+1 → 61):** `idea-no-feedback-channel` (issue; no
+  support/feedback route anywhere), `idea-competitor-parity`
+  (needs-review; competitors named but no differentiation evidenced).
+  (Wave 23's `idea-no-analytics`/`idea-monetisation-unbacked` remain.)
+- **Testing (+1 → 89):** `mega-test-file` (>800-line test file). A
+  planned time-bomb-dates signal was dropped: it duplicated the existing
+  `hardcoded-dates-without-freeze`.
+- **Build (+2 catalogue, empty-tree count stays 58):**
+  `build-no-typecheck` (TypeScript sources, no tsconfig) and
+  `build-docker-no-healthcheck` (Dockerfile without HEALTHCHECK).
+- **Pixel (+1 → 15 UI checks; slop → 101):** `touch-target-size`
+  (interactive elements sized under 40px) and the slop lens's new
+  `emoji-led-heading` signal. A planned placeholder-image signal was
+  dropped as a duplicate of the existing `placeholder-images`.
+- **Shield (+8 → 514 rules):** `py-wtf-csrf-off`,
+  `py-django-cors-allow-all`, `py-aiohttp-ssl-off`,
+  `generic-db-uri-password`, `java-jpa-native-concat`,
+  `php-pdo-exec-var`, `rb-ar-interp-sql`, `cs-ef-fromsqlraw-interp`.
+  Verified zero hits from the new rules on the app's own code.
+- **Swarm lenses:** two new `supply-chain` checks — dependencies pinned
+  to `"latest"` and git dependencies fetched from moving refs. (A
+  curl|sh check turned out to duplicate the existing cloud-config lens
+  and was removed; the original four supply-chain checks are intact —
+  an early patch attempt overwrote them and was repaired before commit.)
+
+### Swarm research tasks
+
+`plan()` now queues one `research:<category>` task per lens category
+present anywhere in the upload (keyless mode). Per-chunk tasks are
+capped per file (`LENS_TASKS_PER_CHUNK`), so categories beyond the cap
+previously never ran on some files; a research task makes the acting
+specialist sweep *every* file the category covers, chunk by chunk, in
+`run_task()`. `save_finding` dedupes by chat+path+line, so sweeps never
+double-report; sweeps are capped at 5× the per-task finding cap and
+report truncation honestly in the task note.
+
+### Repository presentation
+
+Root `README.md` rewritten: it previously was the upstream Strix
+project's README (strix.ai branding, PyPI/Discord badges). The new
+README documents this app — quick start (stdlib-only, nothing to
+install), the six lanes with live counts, swarm + research tasks,
+configuration env vars, production notes (HTTPS proxy, `/healthz`,
+counter behaviour), tests, and layout — and notes the upstream codebase
+the project was built on.
+
+### Evidence (executed this run)
+
+- Suites: API **323/323** (14 new wave-24 checks: exact visitor-count
+  deltas for a fresh guest browser, `/healthz` version, landing counter
+  markup + JS binding, all lane fixtures above, the eight Shield rules,
+  supply-chain lens checks, and swarm research tasks completing —
+  verified in the `swarm_tasks` table; stale exact-count assertions
+  updated rules 506→514, legal 123→125). Browser tests remain
+  written-but-unrun (no Chromium in this sandbox).
+- Live verification after restart: `/healthz` returns
+  `{"ok": true, "version": "1.0.0", ...}`; `/api/stats` rules=514,
+  legal=125, idea=61, test=89, build=58, slop=101, lenses=48,
+  swarm=1500/10000; visitor deltas exactly as described above.

@@ -354,6 +354,26 @@ def review(root: str | Path | None) -> dict:
         add("landmark-regions", "Pages use landmark regions (header/nav/main/footer)", "not-applicable", "info",
             "No full HTML documents were found (component/template files only).")
 
+    # 13b. touch target sizes (wave 24) -----------------------------------------------------
+    _tt_hit = None
+    _tt_rx = re.compile(r"(?i)(?:button|\.btn|input|select|textarea|\ba\b)[^{}]*\{[^}]*?(?:min-height|height)\s*:\s*(\d+)\s*px")
+    for rel in sorted(style_texts):
+        tm = _tt_rx.search(style_texts[rel])
+        if tm and int(tm.group(1)) < 40:
+            _tt_hit = (rel, style_texts[rel], tm.start(), tm.group(1))
+            break
+    if _tt_hit:
+        rel, text, pos, _px = _tt_hit
+        add("touch-target-size", "Interactive targets are at least ~40px", "issue", "low",
+            f"Styles at {_ev(rel, text, pos)} size interactive elements to {_px}px — below the ~40px comfortable touch-target floor, which makes controls easy to mistap.",
+            "Raise interactive element height to at least 40px (44px is the common guideline).", _ev(rel, text, pos))
+    elif style_texts:
+        add("touch-target-size", "Interactive targets are at least ~40px", "pass", "info",
+            "No undersized interactive targets were found in the styles.")
+    else:
+        add("touch-target-size", "Interactive targets are at least ~40px", "not-applicable", "info",
+            "No stylesheets or <style> blocks were found to check.")
+
     # 13. favicon present (wave 23) ---------------------------------------------------------
     if docs:
         if any(re.search(r"(?i)rel\s*=\s*[\"'](?:shortcut )?icon[\"']", tx) for tx in markup.values()):
