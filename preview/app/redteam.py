@@ -128,6 +128,11 @@ def attack_surface(root: Path) -> dict:
         if suffix == ".py" and name in {"app.py", "main.py", "server.py", "wsgi.py", "run.py", "application.py"}:
             if re.search(r"Flask\(|FastAPI\(|def application|application\s*=|app\s*=\s*Flask|wsgi_app", text):
                 py_entries.append(rel)
+        if suffix == ".py" and name == "__init__.py":
+            # app-factory packages (e.g. Flask's tutorial flaskr): the
+            # package itself is the entrypoint, boot() calls create_app().
+            if re.search(r"def create_app\s*\(", text):
+                py_entries.append(rel)
         if suffix in {".js", ".mjs", ".cjs"} and name in {"server.js", "index.js", "app.js", "main.js"}:
             if "listen(" in text:
                 node_entries.append(rel)
@@ -181,10 +186,19 @@ req = None
 
 def boot():
     global req, KIND
-    import importlib
+    import importlib, os
     sys.path.insert(0, ".")
     errors = []
-    for modname in surface.get("python_modules", []):
+    cands = surface.get("python_candidates") or []
+    if cands:
+        items = [(c.get("path") or "", c.get("module") or "") for c in cands]
+    else:
+        items = [("", m) for m in surface.get("python_modules", [])]
+    for prefix, modname in items:
+        if prefix:
+            pref = os.path.join(".", prefix)
+            if pref not in sys.path:
+                sys.path.insert(0, pref)
         try:
             mod = importlib.import_module(modname)
         except Exception as exc:
@@ -281,7 +295,7 @@ def boot():
                 return captured.get("status", 0), captured.get("headers", {}), text
             req = wreq
             return True
-    finish({"boot_error": "; ".join(errors) or "no importable app object found"})
+    finish({"boot_error": "; ".join(errors)[:400] or "no importable app object found"})
     return False
 
 SQL_ERR = ("sql syntax", "sqlite3.", "operationalerror", "you have an error in your sql",
@@ -745,14 +759,55 @@ def _env(sandbox: Path) -> dict:
     }
 
 
+def _entry_candidates(entry_rel: str) -> list[tuple[str, str]]:
+    """(sys.path prefix, dotted module) candidates for one entrypoint file.
+
+    Real apps nest their entrypoint (backend/app/main.py, src/pkg/app.py,
+    examples/tutorial/flaskr/__init__.py); importing the bare file stem only
+    works for apps that live at the repo root, so derive a candidate per
+    ancestor directory and let the harness try each until one yields an
+    app object. Shallowest module names first.
+    """
+    p = Path(entry_rel)
+    prefixes = [Path(".")] + [Path(*p.parts[:i]) for i in range(1, len(p.parts))]
+    is_pkg = p.name == "__init__.py"
+    out: list[tuple[str, str]] = []
+    for prefix in prefixes:
+        try:
+            rel = p if str(prefix) == "." else p.relative_to(prefix)
+        except ValueError:
+            continue
+        parts = list(rel.parts)
+        mod_parts = parts[:-1] if is_pkg else parts[:-1] + [Path(parts[-1]).stem]
+        if not mod_parts or not all(re.fullmatch(r"[A-Za-z_]\w*", seg) for seg in mod_parts):
+            continue
+        out.append(("" if str(prefix) == "." else prefix.as_posix(), ".".join(mod_parts)))
+    out.sort(key=lambda t: (t[1].count("."), t[0]))
+    return out
+
+
 def _attack_python(copy_dir: Path, surface: dict, timeout: float) -> dict:
     (copy_dir / "surface.json").write_text(json.dumps(surface), encoding="utf-8")
     script = copy_dir / ".redteam_probe.py"
     script.write_text(_PY_PROBE, encoding="utf-8")
     modules = sorted({Path(p).stem for p in surface.get("python_entries") or []} |
                      {Path(p).stem for p in copy_dir.glob("*.py")})
+    candidates: list[dict] = []
+    seen_c: set[tuple[str, str]] = set()
+    for entry in surface.get("python_entries") or []:
+        for prefix, modname in _entry_candidates(entry):
+            if (prefix, modname) in seen_c:
+                continue
+            seen_c.add((prefix, modname))
+            candidates.append({"path": prefix, "module": modname})
+            if len(candidates) >= 48:
+                break
+        if len(candidates) >= 48:
+            break
     (copy_dir / "surface.json").write_text(
-        json.dumps({**surface, "python_modules": [m for m in modules if re.fullmatch(r"[A-Za-z_]\w*", m)]}),
+        json.dumps({**surface,
+                    "python_modules": [m for m in modules if re.fullmatch(r"[A-Za-z_]\w*", m)],
+                    "python_candidates": candidates}),
         encoding="utf-8")
     started = time.time()
     try:

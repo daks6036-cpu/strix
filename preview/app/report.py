@@ -388,7 +388,8 @@ def _test_review_for(chat_id: str, chat: dict) -> dict:
                 "subscores": {}, "signals": []}
 
 
-def build_report(chat_id: str, user_id: str | None = None) -> dict:
+def build_report(chat_id: str, user_id: str | None = None,
+                 reviews: dict | None = None) -> dict:
     """Build the structured report from recorded results. Deterministic."""
     chat = _read_chat(chat_id)
     if chat is None:
@@ -404,17 +405,40 @@ def build_report(chat_id: str, user_id: str | None = None) -> dict:
         _focus = None
     _full = _focus in (None, "merge")
     _na = {"available": False, "files_examined": 0, "summary": {}, "checks": []}
-    legal = _legal_review_for(chat_id, chat) if (_full or _focus == "clause") else dict(_na)
-    ui = _ui_review_for(chat_id, chat) if (_full or _focus == "pixel") else dict(_na)
-    slop = _slop_review_for(chat_id, chat) if (_full or _focus == "pixel") else {
-        "available": False, "files_examined": 0, "lines": 0, "points": 0, "score": None, "signals": []}
-    testrev = _test_review_for(chat_id, chat) if (_full or _focus == "loop") else {
-        "available": False, "files_examined": 0, "code_files": 0, "test_files": 0,
-        "test_cases": 0, "lines": 0, "score": None, "subscores": {}, "signals": []}
-    localm = _local_model_for(chat_id, chat) if _full else {
-        "available": False, "files_examined": 0, "findings": [], "by_feature": {}}
-    buildrev = _build_review_for(chat_id, chat) if _focus == "patch" else dict(_na)
-    idearev = _idea_review_for(chat_id, chat) if _focus == "spark" else dict(_na)
+    # The pipeline hands over the review outputs its own stages just computed
+    # (`reviews`); reuse them instead of scanning the tree a second time.
+    # The focus gating below is unchanged: a cached review is only used where
+    # this build would have computed that review anyway.
+    _cache = reviews if isinstance(reviews, dict) else {}
+
+    def _review(key: str, allowed: bool, make, fallback: dict) -> dict:
+        if not allowed:
+            return fallback
+        cached = _cache.get(key)
+        if isinstance(cached, dict) and cached:
+            return cached
+        return make()
+
+    legal = _review("legal", (_full or _focus == "clause"),
+                    lambda: _legal_review_for(chat_id, chat), dict(_na))
+    ui = _review("ui", (_full or _focus == "pixel"),
+                 lambda: _ui_review_for(chat_id, chat), dict(_na))
+    slop = _review("slop", (_full or _focus == "pixel"),
+                   lambda: _slop_review_for(chat_id, chat),
+                   {"available": False, "files_examined": 0, "lines": 0, "points": 0,
+                    "score": None, "signals": []})
+    testrev = _review("test", (_full or _focus == "loop"),
+                      lambda: _test_review_for(chat_id, chat),
+                      {"available": False, "files_examined": 0, "code_files": 0,
+                       "test_files": 0, "test_cases": 0, "lines": 0, "score": None,
+                       "subscores": {}, "signals": []})
+    localm = _review("local_model", _full,
+                     lambda: _local_model_for(chat_id, chat),
+                     {"available": False, "files_examined": 0, "findings": [], "by_feature": {}})
+    buildrev = _review("patch", _focus == "patch",
+                       lambda: _build_review_for(chat_id, chat), dict(_na))
+    idearev = _review("spark", _focus == "spark",
+                      lambda: _idea_review_for(chat_id, chat), dict(_na))
     sev = _severity_counts(visible)
     states = _status_counts(findings + swarm_items)
     source = chat.get("source") or {}

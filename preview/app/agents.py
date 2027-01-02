@@ -406,7 +406,7 @@ def _engine_finding_to_chat(item: dict, agent: dict, number: int) -> dict:
         "verification": "unverified",
         "verification_note": "Not verified yet.",
         "proof": item.get("proof") or None,
-        "source": item.get("_source") or "agent",
+        "source": item.get("_source") or item.get("source") or "agent",
         "run_at": _iso(),
     }
     return out
@@ -430,6 +430,21 @@ def _merge_findings(chat_id: str, agent: dict, engine_items: list[dict]) -> tupl
             key = _finding_key(shaped)
             existing = index.get(key)
             if existing is not None:
+                # Findings first recorded by the generic engine pass carry no
+                # provenance fields; backfill them from the claiming agent's
+                # shaped copy so every stored finding is fully attributed.
+                existing.setdefault("source", shaped["source"])
+                existing.setdefault("confidence", shaped["confidence"])
+                existing.setdefault("technical_analysis", shaped["technical_analysis"])
+                _locs = item.get("code_locations")
+                if not _locs and shaped.get("endpoint"):
+                    _fp, _, _lp = str(shaped["endpoint"]).rpartition(":")
+                    _locs = [{"file": _fp or str(shaped["endpoint"]),
+                              "start_line": int(_lp) if _lp.isdigit() else 1,
+                              "snippet": ""}]
+                existing.setdefault("code_locations", _locs or [])
+                existing.setdefault("proof", shaped["proof"])
+                existing.setdefault("run_at", shaped["run_at"])
                 if not existing.get("agent_id"):
                     existing["agent_id"] = agent["id"]
                     existing["agent_name"] = agent["name"]
@@ -751,13 +766,16 @@ def _line_of(text: str, needle: str) -> int:
 
 # ------------------------------------------------------------------ verifier
 
-def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dict:
+def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str,
+                        reviews: dict | None = None) -> dict:
     """Test & performance review, then re-check every finding against the source."""
     test_stats: dict = {}
     if root is not None:
         try:
             import test_review  # noqa: PLC0415
             tout = test_review.review(root)
+            if isinstance(reviews, dict):
+                reviews["test"] = tout
             if tout.get("available"):
                 titems = [{
                     "title": s.get("title") or "Test/performance signal",
@@ -886,9 +904,10 @@ def _run_verification(ctx: AgentContext, root: Path | None, chat_id: str) -> dic
 
 # ----------------------------------------------------------------- the report
 
-def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None) -> dict:
+def _run_report(ctx: AgentContext, chat_id: str, user_id: str | None,
+                reviews: dict | None = None) -> dict:
     import report as report_mod  # noqa: PLC0415
-    built = report_mod.build_report(chat_id, user_id=user_id)
+    built = report_mod.build_report(chat_id, user_id=user_id, reviews=reviews)
     # Persist this scan's quality meters on the chat so the dashboard can
     # aggregate per-app meters without re-reading every source tree.
     try:
@@ -1028,7 +1047,8 @@ def start_pipeline(chat_id: str, user_id: str | None = None) -> dict:
 
 def _run_focused_review(chat_id: str, run_id: str, agent: dict, engine, root,
                         category: str, source: str, label: str,
-                        brief: dict | None = None, persona_line: str = "") -> dict:
+                        brief: dict | None = None, persona_line: str = "",
+                        cache: dict | None = None) -> dict:
     """Run one checklist-style engine (Patch/Spark) as a focused stage."""
     ctx = AgentContext(chat_id, agent, run_id)
     ctx.start(f"chat={chat_id} focus={agent['id']}")
@@ -1045,6 +1065,8 @@ def _run_focused_review(chat_id: str, run_id: str, agent: dict, engine, root,
                 out = engine.review(root)
         else:
             out = engine.review(root)
+        if isinstance(cache, dict):
+            cache[agent["id"]] = out
         items: list[dict] = []
         for chk in out.get("checks") or []:
             if chk.get("status") != "issue":
@@ -1113,6 +1135,12 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
     # Shield's red team and Loop's chaos tester attack the SAME booted
     # sandbox copy; run it once per pipeline and share the journal.
     _rt_cache: dict = {}
+
+    # Full review outputs produced by this run's own stages, handed to the
+    # report stage so build_report does not re-scan the whole tree a second
+    # time. On a 7k-file repo that duplicate pass cost ~90s (wave 17).
+    # Standalone report builds (no cache) still compute the reviews.
+    _reviews: dict = {}
 
     def _redteam_once() -> dict:
         if "result" not in _rt_cache:
@@ -1185,6 +1213,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     else:
                         import slop_review  # noqa: PLC0415
                         slop_out = slop_review.review(root)
+                        _reviews["slop"] = slop_out
                         slop_items = [{
                             "title": s.get("title") or "AI-slop signal",
                             "severity": s.get("severity") or "low",
@@ -1206,6 +1235,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                                  f"{len(slop_items)} signal finding(s) recorded.")
                         import local_model  # noqa: PLC0415
                         lm_out = local_model.review(root)
+                        _reviews["local_model"] = lm_out
                         lm_items = []
                         for s in (lm_out.get("findings") or []):
                             _dim = s.get("dimension") or "security"
@@ -1317,6 +1347,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     results["static-analysis"] = {"available": False}
                 else:
                     slop_out = slop_review.review(root)
+                    _reviews["slop"] = slop_out
                     slop_items = [{
                         "title": s.get("title") or "AI-slop signal",
                         "severity": s.get("severity") or "low",
@@ -1359,7 +1390,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
             results["patch"] = _run_focused_review(
                 chat_id, run_id, PSEUDO_AGENTS["patch"], build_review, root,
                 "build-quality", "build-quality", "Patch build-quality",
-                persona_line="Patch, engineer mode: checking how this is actually built — CI, lockfiles, Docker pins, scripts — the way a senior engineer reviews a PR before merge.")
+                persona_line="Patch, engineer mode: checking how this is actually built — CI, lockfiles, Docker pins, scripts — the way a senior engineer reviews a PR before merge.", cache=_reviews)
             total_added += (results.get("patch") or {}).get("new_findings") or 0
         else:
             _skip_pseudo("patch")
@@ -1369,7 +1400,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                 chat_id, run_id, PSEUDO_AGENTS["spark"], idea_review, root,
                 "idea-validation", "idea-validation", "Spark idea-validation", brief=_idea_brief,
                 persona_line="Spark, researcher mode: does this idea have demand? Checking the pitch, who it's for, how it makes money, who already competes — and simulating the market from the signals in the repo."
-                + ("" if _idea_brief else " No idea brief was supplied, so Spark judges from the README/repo alone — sharper with a brief (problem, audience, monetisation)."))
+                + ("" if _idea_brief else " No idea brief was supplied, so Spark judges from the README/repo alone — sharper with a brief (problem, audience, monetisation)."), cache=_reviews)
             total_added += (results.get("spark") or {}).get("new_findings") or 0
         else:
             _skip_pseudo("spark")
@@ -1391,6 +1422,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     results["legal-compliance"] = {"available": False}
                 else:
                     legal_out = legal_review.review(root)
+                    _reviews["legal"] = legal_out
                     items: list[dict] = []
                     for chk in legal_out.get("checks") or []:
                         if chk.get("status") != "issue":
@@ -1443,6 +1475,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
                     results["ui-review"] = {"available": False}
                 else:
                     ui_out = ui_review.review(root)
+                    _reviews["ui"] = ui_out
                     if not ui_out.get("available"):
                         ctx.inactive(ui_out.get("note") or "no frontend files in this upload")
                         results["ui-review"] = {"available": False}
@@ -1547,7 +1580,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
             ctx = AgentContext(chat_id, AGENT_BY_ID["verification"], run_id)
             ctx.start(f"chat={chat_id}")
             try:
-                vstats = _run_verification(ctx, root, chat_id)
+                vstats = _run_verification(ctx, root, chat_id, reviews=_reviews)
                 chaos_added = 0
                 if root is not None:
                     # Loop, chaos mode: "what happens if we do THIS?" — throw
@@ -1596,7 +1629,7 @@ def _pipeline(chat_id: str, user_id: str | None, run_id: str) -> None:
         ctx = AgentContext(chat_id, AGENT_BY_ID["report-generation"], run_id)
         ctx.start(f"chat={chat_id}")
         try:
-            rstats = _run_report(ctx, chat_id, user_id)
+            rstats = _run_report(ctx, chat_id, user_id, reviews=_reviews)
             ctx.finish("done", rstats)
             results["report-generation"] = rstats
         except Exception as exc:  # noqa: BLE001

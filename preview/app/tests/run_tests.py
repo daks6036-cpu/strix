@@ -1804,6 +1804,32 @@ def run_all() -> None:
           and (_dashe15.get("run_stats") or {}).get("runs") == 0,
           str({k: _dashe15.get(k) for k in ("total", "hot", "by_category", "files_total", "run_stats")})[:200])
 
+    # ---- wave 17: nested entrypoints resolve (real-big-app test fallout) ---------------
+    section("wave17: nested python entrypoints resolve to importable candidates")
+    _cands17 = _rt14._entry_candidates("backend/app/main.py")
+    check("wave17: nested main.py yields importable module candidates",
+          ("backend", "app.main") in _cands17 and ("backend/app", "main") in _cands17
+          and ("", "backend.app.main") in _cands17, str(_cands17))
+    _cands17b = _rt14._entry_candidates("examples/tutorial/flaskr/__init__.py")
+    check("wave17: app-factory package yields the package module",
+          ("examples/tutorial", "flaskr") in _cands17b and ("src", "flask.app") not in _cands17b,
+          str(_cands17b))
+    check("wave17: root-level app.py candidate unchanged",
+          _rt14._entry_candidates("app.py") == [("", "app")],
+          str(_rt14._entry_candidates("app.py")))
+    import shutil as _sh17
+    import tempfile as _tf17
+    _tmp17 = Path(_tf17.mkdtemp())
+    (_tmp17 / "pkg").mkdir()
+    (_tmp17 / "pkg" / "__init__.py").write_text("def create_app():\n    pass\n")
+    (_tmp17 / "deep").mkdir()
+    (_tmp17 / "deep" / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n")
+    _surf17 = _rt14.attack_surface(_tmp17)
+    check("wave17: create_app factory package is detected as an entrypoint",
+          "pkg/__init__.py" in _surf17["python_entries"] and "deep/main.py" in _surf17["python_entries"],
+          str(_surf17["python_entries"]))
+    _sh17.rmtree(_tmp17, ignore_errors=True)
+
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:
         section("browser: navigation, themes, responsive")

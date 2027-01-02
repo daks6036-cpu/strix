@@ -1772,3 +1772,72 @@ across both surfaces, all gated for reduced-motion and touch.
   not by relaxing the check). One concurrent-suite run crashed the
   browser harness on a networkidle timeout under CPU contention; rerun
   alone it is clean — the suites should not be run simultaneously.
+
+## Addendum 23 — Wave 17: tested end-to-end on real, big codebases
+
+The whole app was run, unmodified, against three real public repositories:
+pallets/flask (236 files), tiangolo/full-stack-fastapi-template (252 files)
+and django/django (7,135 files, 46.7MB unpacked). Upload, generic engine
+pass, the 13-agent pipeline, sandbox red team / chaos shelling, report
+generation and the dashboard were all exercised for real. Three honest
+defects surfaced and were fixed; everything else behaved as designed.
+
+- **Sandbox boot could not find nested apps (fixed).** The red-team harness
+  imported entrypoints by bare file stem, which only works at a repo root.
+  Flask's tutorial `flaskr` (an app-factory package) and the template's
+  `backend/app/main.py` both failed with `ModuleNotFoundError`. Entrypoints
+  now resolve to per-ancestor `(sys.path prefix, dotted module)` candidates
+  (`redteam._entry_candidates`), `__init__.py` files defining `create_app()`
+  count as entrypoints, and the harness tries each candidate until one
+  yields an app object. Result: Flask's tutorial app now **boots in the
+  sandbox** — 8 probes journalled, 3 exploits proved, 2 suspected, plus 3
+  chaos hits, all recorded as live evidence findings. The FastAPI template
+  still cannot boot in this sandbox: it uses Python 3.14's parenthese-less
+  multi-exception `except A, B:` syntax and the sandbox interpreter is 3.11
+  (`SyntaxError`, reported honestly in the stage log). Django is framework
+  code with no bootable app entrypoint, also reported honestly.
+- **Report generation re-scanned the whole tree (fixed).** `build_report`
+  re-ran the legal, UI, AI-slop, local-model and test reviews that the
+  pipeline stages had just computed. On Django that duplicate pass cost
+  92.13s of the 254s run. The pipeline now hands its review outputs to the
+  report stage (`reviews=`), with focus gating unchanged; standalone report
+  builds still compute everything themselves. Django re-run: report stage
+  **92.13s → 0.1s**, meters identical (security 0 · legal 60 · ai_slop 5 ·
+  test 53 · overall 42).
+- **Findings first recorded by the generic engine pass carried no
+  provenance (fixed).** When a pipeline agent claimed such a finding,
+  attribution set agent/category but left `source`, `confidence`,
+  `code_locations`, `proof` and `run_at` missing (521 of Django's 826
+  findings). `_merge_findings` now backfills those fields from the claiming
+  agent's shaped copy, and `_engine_finding_to_chat` honours an engine's own
+  `source` (`rule`, `lens`, …) instead of always flattening to `agent`.
+  Django after re-run: 24 of 826 still source-less — generic findings no
+  agent ever claimed, still verified like the rest.
+
+### What the big-app scans actually found (first run, before fixes)
+- **Flask** — 222 findings in 16.1s: 3 critical, 23 high. Dashboard must
+  always read clean; secrets-in-upload and template-injection leads are
+  real signals in example code.
+- **FastAPI template** — 264 findings in 16.1s: 5 critical, 72 high,
+  including a shipped `.env` with secrets and plaintext password comparison.
+- **Django** — 826 findings in 254s (215s on re-run with the report fix):
+  56 critical, 295 high — mostly framework/test-fixture patterns and CI
+  script-injection warnings. That is the honest static-analysis answer for
+  a 7k-file framework repo: useful leads, plenty of noise in test code.
+- **Security meter = 0 and overall score = 0 on all three** is the formula
+  working as specified (100 minus weighted open findings: critical 12,
+  high 7, medium 3, low 1), not a bug: any codebase with ≥9 criticals or a
+  few dozen highs floors at 0. The dashboard donut showed 1,317 findings,
+  882 open, 454 critical/high — all live counts (screenshot
+  `.shots/w17-dash-big.png`, `.shots/w17-dash-donut.png`).
+
+### Evidence (executed this run)
+- Suites: API **270/270** (266 + 4 new wave-17 checks for entrypoint
+  candidates and factory-package detection); integrated run with the
+  browser suite **350/350**. The browser section is load-sensitive (two
+  earlier integrated attempts timed out at its 600s cap while autopilot
+  passes from suite chats competed for CPU; a fresh-server run passed
+  80/80 cleanly, and the final integrated run passed 350/350).
+- Live verification on Django: report-generation 92.13s → 0.1s with
+  identical meters; source-less findings 521 → 24; Flask sandbox boot
+  `booted=True kind=flask probes=8 proved=3 suspected=2`, chaos_hits=3.
