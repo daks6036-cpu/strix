@@ -304,12 +304,17 @@ def _wave14_idea_brief_checks(texts: dict[str, str], brief: dict | None) -> tupl
         return str(brief.get(key) or "").strip()
 
     name = _f("name")
-    problem = _f("problem")
+    # Wave 19: the pre-start MCQ answers ride along in the brief — "purpose"
+    # (what the app mainly does) stands in for the problem statement when no
+    # free-text problem was typed, and "priority" states the launch priority.
+    problem = _f("problem") or _f("purpose")
+    purpose = _f("purpose")
+    priority = _f("priority")
     audience = _f("audience")
     money = _f("monetisation") or _f("monetization")
     rivals = _f("competitors")
     edge = _f("differentiation")
-    if not any([name, problem, audience, money, rivals, edge]):
+    if not any([name, problem, audience, money, rivals, edge, purpose, priority]):
         out.append(_check(
             "idea-brief-missing", "An idea brief was supplied for the demand check",
             "needs-review", "medium",
@@ -323,7 +328,7 @@ def _wave14_idea_brief_checks(texts: dict[str, str], brief: dict | None) -> tupl
                      "note": "no brief supplied — repo-only read"}
 
     corpus = ("\n".join(texts.values())[:400_000] + "\n" +
-              " ".join([name, problem, audience, money, rivals, edge])).lower()
+              " ".join([name, problem, audience, money, rivals, edge, purpose, priority])).lower()
     signals: list[str] = []
 
     if name:
@@ -414,6 +419,14 @@ def _wave14_idea_brief_checks(texts: dict[str, str], brief: dict | None) -> tupl
             "idea-brief-differentiation", "The brief states the edge", "needs-review", "low",
             "No differentiation stated — 'AI-powered' alone does not survive contact with an incumbent.",
             "Say the one thing this does that the named alternatives don't (or do 10x cheaper/faster).", ""))
+
+    if priority:
+        out.append(_check(
+            "idea-brief-priority", "The brief states the launch priority", "pass", "low",
+            f"Launch priority stated ('{priority[:80]}') — Spark weighs the rest of "
+            "the read against what the team says matters most.",
+            "", ""))
+        signals.append("launch priority stated")
 
     traction_hits = re.findall(
         r"\b(waitlist|[\d][\d,.]*\s*(users|customers|signups|downloads|subscribers)|"

@@ -4392,7 +4392,8 @@ class Handler(BaseHTTPRequestHandler):
                 _idea = {k: str(_idea_raw.get(k) or "").strip()[:limit]
                          for k, limit in (("name", 60), ("problem", 400), ("audience", 240),
                                           ("monetisation", 240), ("competitors", 300),
-                                          ("differentiation", 300))}
+                                          ("differentiation", 300), ("purpose", 300),
+                                          ("priority", 300))}
                 _idea = {k: v for k, v in _idea.items() if v} or None
                 chat = new_chat(title=title, owner_id=uid, focus=_focus, idea=_idea)
                 store.activity_add(uid, chat["id"], "chat", "New scan chat created.")

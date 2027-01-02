@@ -59,12 +59,12 @@
   /* ------------------------------------------------- reviewfloor start */
   var FOCUS = {
     clause: { label: "Clause — Legal", note: "Clause the lawyer reads it like a case file: only the 120 legal & compliance checks run, hunting issues you could actually win with." },
-    shield: { label: "Shield — Security", note: "Shield the hacker boots your app in a sealed sandbox and attacks the running code — SQLi, XSS, traversal, login bypass — journaling every probe. Plus the 392-rule sweep." },
+    shield: { label: "Shield — Security", note: "Shield the hacker boots your app in a sealed sandbox and attacks the running code — SQLi, XSS, traversal, login bypass — journaling every probe. Plus the 440-rule sweep." },
     spark:  { label: "Spark — Idea validation", note: "Spark the researcher checks the pitch, audience, money and competition — add the idea brief below and it simulates demand against your repo." },
     loop:   { label: "Loop — Functional testing", note: "Loop the chaos tester asks “what happens if we do THIS?” — huge inputs, malformed JSON, missing fields, boundary ids, shelled against the running app." },
     patch:  { label: "Patch — Build quality", note: "Patch the engineer reviews how it's actually built — CI, lockfiles, Docker pins, scripts — like a senior engineer reviewing a PR." },
     pixel:  { label: "Pixel — Look & AI slop", note: "Pixel the artist judges the app as art: AI-slop signals and a design-token audit, painter's eye on." },
-    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 941-agent swarm behind it, live hack and chaos shelling included. The clock is on screen the whole way." },
+    merge:  { label: "Merge — Overall", note: "the full crew runs — the 13-agent pipeline with the 1,500-agent swarm behind it, live hack and chaos shelling included. The clock is on screen the whole way." },
   };
   var NAME_TO_FOCUS = {
     Clause: "clause", Shield: "shield", Spark: "spark", Loop: "loop",
@@ -102,6 +102,9 @@
       /* Overall and Spark ask about the idea — Spark simulates demand from it. */
       var ideaBox = document.getElementById("rf-idea");
       if (ideaBox) ideaBox.hidden = !(id === "spark" || id === "merge");
+      /* Wave 19: the MCQ quick questions ride along for Overall and Spark. */
+      var mcqBox = document.getElementById("rf-mcq");
+      if (mcqBox) mcqBox.hidden = !(id === "spark" || id === "merge");
       var runName = document.getElementById("rf-run-name");
       if (runName) runName.textContent = FOCUS[id].label.split(" — ")[0];
     }
@@ -358,6 +361,16 @@
             var v = el && el.value ? el.value.trim() : "";
             if (v) idea[pair[0]] = v;
           });
+        /* Wave 19: MCQ answers fill the brief (typed text wins over taps). */
+        var mcqBox2 = document.getElementById("rf-mcq");
+        if (mcqBox2 && !mcqBox2.hidden) {
+          [["purpose", "rf-mcq-purpose", false], ["audience", "rf-mcq-audience", true],
+           ["monetisation", "rf-mcq-monetisation", true], ["priority", "rf-mcq-priority", false]]
+            .forEach(function (spec) {
+              var sel = document.querySelector('input[name="' + spec[1] + '"]:checked');
+              if (sel && sel.value && !(spec[2] && idea[spec[0]])) idea[spec[0]] = sel.value;
+            });
+        }
         if (Object.keys(idea).length) body.idea = idea;
       }
       apiJson("POST", "/api/chats", body)

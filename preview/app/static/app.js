@@ -435,6 +435,13 @@ function renderDashboard() {
     const swarmN = (S.stats || {}).swarm_agents;
     agentsFoot.textContent = swarmN ? `${S.counts.agents || 13} core · ${Number(swarmN).toLocaleString()} swarm specialists` : "real agents, real work";
   }
+  /* Wave 19: live catalogue counts on the homepage workspace. */
+  const homeCounts = $("#home-ws-counts");
+  if (homeCounts) {
+    const st = S.stats || {};
+    const chip = (n, label) => n ? `<span class="home-ws-chip"><b>${Number(n).toLocaleString()}</b>${label}</span>` : "";
+    homeCounts.innerHTML = chip(st.rules, "rules") + chip(st.swarm_agents, "swarm agents") + chip(st.swarm_subagents, "subagents") + chip(st.lenses, "lenses");
+  }
 
   const scoreWrap = $("#dash-score-wrap");
   if (d.score !== null && d.score !== undefined && total > 0) {
@@ -581,7 +588,7 @@ function renderDashboard() {
 
   /* tools */
   const tools = [
-    ["Rule engine", true, `${(S.stats || {}).rules ?? S.counts.rules ?? 392} rules`],
+    ["Rule engine", true, `${(S.stats || {}).rules ?? S.counts.rules ?? 440} rules`],
     ["Sandbox red team", true, `${(S.stats || {}).redteam_probes ?? 22} live probes`],
     ["Chaos tester", true, "strange-input shelling"],
     ["Lens engine", true, `${S.counts.lenses || 48} categories`],
@@ -1122,6 +1129,12 @@ async function createScanChat() {
         const v = el && el.value ? el.value.trim() : "";
         if (v) idea[k] = v;
       });
+    /* Wave 19 MCQ: taps fill the brief; typed text wins for audience/money. */
+    const mcq = readMcqAnswers("mcq");
+    if (mcq.purpose) idea.purpose = mcq.purpose;
+    if (mcq.priority) idea.priority = mcq.priority;
+    if (mcq.audience && !idea.audience) idea.audience = mcq.audience;
+    if (mcq.monetisation && !idea.monetisation) idea.monetisation = mcq.monetisation;
     if (Object.keys(idea).length) body.idea = idea;
   }
   const chat = await api("/api/chats", { method: "POST", body });
@@ -1204,6 +1217,70 @@ async function uploadFilesToChat(chatId, files, auto) {
   return true;
 }
 
+/* ------------------------------------------------------- homepage workspace */
+/* Wave 19: the dashboard leads with one simple workspace — pick an agent,
+   stage files, answer the MCQ (Overall/Spark), then Start test loads the
+   test interface (assistant view) with the scan running. */
+
+function homeStageFiles(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return;
+  S.homeFiles = (S.homeFiles || []).concat(list);
+  renderHomeFiles();
+}
+
+function renderHomeFiles() {
+  const ul = $("#home-file-list");
+  if (!ul) return;
+  const files = S.homeFiles || [];
+  ul.innerHTML = files.map((f, i) =>
+    `<li><span>${esc(f.webkitRelativePath || f.name)}</span><small>${bytes(f.size)}</small>` +
+    `<button type="button" class="btn btn-ghost btn-sm" data-home-rm="${i}" aria-label="Remove ${esc(f.name)}">✕</button></li>`).join("");
+  const start = $("#home-start");
+  if (start) start.disabled = !files.length || !!S.homeBusy;
+  const note = $("#home-start-note");
+  if (note) note.textContent = files.length
+    ? `${files.length} file(s) staged — press Start test when you're set.`
+    : "Drop files to enable Start.";
+}
+
+function homeTitleFromFiles() {
+  const files = S.homeFiles || [];
+  if (!files.length) return "New scan";
+  const rel = files[0].webkitRelativePath || files[0].name || "";
+  const first = rel.split("/")[0].replace(/\.(zip|tar\.gz|tgz|tar)$/i, "");
+  return (first || "New scan").slice(0, 80);
+}
+
+async function createHomeChat() {
+  const body = { title: homeTitleFromFiles() };
+  if (S.focusAgent && S.focusAgent !== "merge") body.focus = S.focusAgent;
+  const mcqBox = $("#home-mcq");
+  if (mcqBox && !mcqBox.hidden) {
+    const idea = readMcqAnswers("home-mcq");
+    if (Object.keys(idea).length) body.idea = idea;
+  }
+  return api("/api/chats", { method: "POST", body });
+}
+
+async function homeStartTest() {
+  if (S.homeBusy) return;
+  if (!(S.homeFiles || []).length) { toast("Drop your code first, then press Start test.", "err"); return; }
+  S.homeBusy = true;
+  renderHomeFiles();
+  try {
+    const chat = await createHomeChat();
+    setSection("assistant", { keepEmpty: true });
+    S.chat = chat;
+    renderThread();
+    const ok = await uploadFilesToChat(chat.id, S.homeFiles, true);
+    S.homeFiles = [];
+    renderHomeFiles();
+    await openChat(chat.id, { toast: ok ? "Upload received — the test is running." : "Upload hit a problem — the test interface shows what happened." });
+  } catch (err) { toast(err.message, "err"); }
+  finally { S.homeBusy = false; renderHomeFiles(); }
+}
+
 /* ------------------------------------------------------------------ agents */
 
 async function loadAgents() {
@@ -1238,16 +1315,42 @@ const APP_FOCUS_NOTES = {
 function selectFocusAgent(id) {
   if (!APP_FOCUS_NOTES[id]) id = "merge";
   S.focusAgent = id;
-  document.querySelectorAll("#focus-picks .focus-pick").forEach((b) => {
+  /* Both pickers (homepage workspace + new-scan view) stay in sync. */
+  document.querySelectorAll(".focus-pick").forEach((b) => {
     const on = b.dataset.focus === id;
     b.classList.toggle("on", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
   });
   const note = $("#focus-note");
   if (note) note.textContent = APP_FOCUS_NOTES[id];
+  const homeNote = $("#home-focus-note");
+  if (homeNote) homeNote.textContent = APP_FOCUS_NOTES[id];
   /* Overall and Spark ask about the idea: Spark simulates demand from it. */
   const ideaCard = $("#idea-brief-card");
   if (ideaCard) ideaCard.hidden = !(id === "spark" || id === "merge");
+  /* Wave 19: the MCQ quick questions show for Overall and Spark only. */
+  const mcqCard = $("#mcq-card");
+  if (mcqCard) mcqCard.hidden = !(id === "spark" || id === "merge");
+  const homeMcq = $("#home-mcq");
+  if (homeMcq) homeMcq.hidden = !(id === "spark" || id === "merge");
+}
+
+/* Wave 19: read a set of MCQ answers by field name prefix. */
+function readMcqAnswers(prefix) {
+  const out = {};
+  const grab = (name) => {
+    const el = document.querySelector(`input[name="${prefix}-${name}"]:checked`);
+    return el ? el.value : "";
+  };
+  const purpose = grab("purpose");
+  const audience = grab("audience");
+  const money = grab("monetisation");
+  const priority = grab("priority");
+  if (purpose) out.purpose = purpose;
+  if (audience) out.audience = audience;
+  if (money) out.monetisation = money;
+  if (priority) out.priority = priority;
+  return out;
 }
 
 function renderAgents() {
@@ -1255,7 +1358,7 @@ function renderAgents() {
   const agents = info.agents || [];
   const live = info.live;
   const counts = info.counts || {};
-  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity, and a Deep Review agent that follows request data beyond the rules into authenticated surfaces when you save a target sign-in — backed by ${counts.lenses || 48} detection lenses and ${counts.rules || 392} static rules, plus a sandbox red team that boots the app and attacks the running code, and a chaos tester that shells it with strange inputs. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
+  $("#agents-sub").textContent = `${counts.agents || 13} agents that genuinely execute — including a Legal & Compliance agent that checks policies, consent, account deletion and billing clarity, and a Deep Review agent that follows request data beyond the rules into authenticated surfaces when you save a target sign-in — backed by ${counts.lenses || 48} detection lenses and ${counts.rules || 440} static rules, plus a sandbox red team that boots the app and attacks the running code, and a chaos tester that shells it with strange inputs. Each has a real responsibility, real tools in this codebase and a visible execution log. When one cannot run, it says so instead of pretending.`;
 
   const liveByid = {};
   if (live) (live.agents || []).forEach((a) => { liveByid[a.id] = a; });
@@ -1273,12 +1376,12 @@ function renderAgents() {
   /* crew — the seven starter agents sit on top of the full roster */
   const CREW = [
     { id: "clause", name: "Clause", role: "Legal review", desc: "Privacy, policy and licensing questions worth taking to counsel.", meta: `${counts.legal_checks || 120} legal checks` },
-    { id: "shield", name: "Shield", role: "Cybersecurity", desc: "The full security sweep: static rules, detection lenses and specialists.", meta: `${counts.rules || 392} rules \u00b7 ${counts.lenses || 48} lenses` },
+    { id: "shield", name: "Shield", role: "Cybersecurity", desc: "The full security sweep: static rules, detection lenses and specialists.", meta: `${counts.rules || 440} rules \u00b7 ${counts.lenses || 48} lenses` },
     { id: "spark", name: "Spark", role: "Idea validation", desc: "Does the idea read clearly \u2014 audience, features, setup and license?", meta: `${counts.idea_checks || 58} idea checks` },
     { id: "loop", name: "Loop", role: "Testing", desc: "Test coverage and quality signals from your test suite.", meta: "test review" },
     { id: "patch", name: "Patch", role: "Build quality", desc: "CI, pinned actions, lockfiles, Docker base images and env hygiene.", meta: `${counts.build_checks || 58} build checks` },
     { id: "pixel", name: "Pixel", role: "Look & AI slop", desc: "How the app looks \u2014 plus generated-filler signals.", meta: `${counts.slop_checks || 100} design signals + UI review` },
-    { id: "merge", name: "Merge", role: "Overall verdict", desc: "Every agent runs; the overall meter arbitrates your launch score.", meta: `${counts.agents || 13} agents \u00b7 ${counts.swarm_agents || 941} swarm` },
+    { id: "merge", name: "Merge", role: "Overall verdict", desc: "Every agent runs; the overall meter arbitrates your launch score.", meta: `${counts.agents || 13} agents \u00b7 ${counts.swarm_agents || 1500} swarm` },
   ];
   const crewGrid = $("#crew-grid");
   if (crewGrid) {
@@ -2077,6 +2180,40 @@ function wire() {
       selectFocusAgent(btn.dataset.focus || "merge");
     });
   }
+  /* homepage workspace (wave 19) */
+  const homePicks = $("#home-focus-picks");
+  if (homePicks) {
+    homePicks.addEventListener("click", (e) => {
+      const btn = e.target.closest ? e.target.closest(".focus-pick") : null;
+      if (!btn) return;
+      selectFocusAgent(btn.dataset.focus || "merge");
+    });
+  }
+  const homeDz = $("#home-drop-zone");
+  if (homeDz) {
+    $("#home-pick-files").addEventListener("click", (e) => { e.stopPropagation(); $("#home-file-input").click(); });
+    $("#home-pick-folder").addEventListener("click", (e) => { e.stopPropagation(); $("#home-folder-input").click(); });
+    homeDz.addEventListener("click", () => $("#home-file-input").click());
+    homeDz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#home-file-input").click(); } });
+    ["dragenter", "dragover"].forEach((ev) => homeDz.addEventListener(ev, (e) => { e.preventDefault(); homeDz.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((ev) => homeDz.addEventListener(ev, (e) => { e.preventDefault(); homeDz.classList.remove("over"); }));
+    homeDz.addEventListener("drop", (e) => { e.preventDefault(); homeStageFiles(e.dataTransfer.files); });
+  }
+  const hfi = $("#home-file-input");
+  if (hfi) hfi.addEventListener("change", (e) => { const picked = Array.from(e.target.files || []); e.target.value = ""; homeStageFiles(picked); });
+  const hfo = $("#home-folder-input");
+  if (hfo) hfo.addEventListener("change", (e) => { const picked = Array.from(e.target.files || []); e.target.value = ""; homeStageFiles(picked); });
+  const hfl = $("#home-file-list");
+  if (hfl) hfl.addEventListener("click", (e) => {
+    const b = e.target.closest ? e.target.closest("[data-home-rm]") : null;
+    if (!b) return;
+    (S.homeFiles || []).splice(Number(b.dataset.homeRm), 1);
+    renderHomeFiles();
+  });
+  const hstart = $("#home-start");
+  if (hstart) hstart.addEventListener("click", homeStartTest);
+  renderHomeFiles();
+
   const dz = $("#drop-zone");
   $("#dz-zip").addEventListener("click", (e) => { e.stopPropagation(); $("#file-input").click(); });
   $("#dz-folder").addEventListener("click", (e) => { e.stopPropagation(); $("#folder-input").click(); });
@@ -2106,6 +2243,8 @@ function wire() {
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => {
     e.preventDefault(); dragDepth = 0; $("#drop-overlay").hidden = true;
+    /* The homepage dropzone stages files for the Start test button. */
+    if (e.target && e.target.closest && e.target.closest("#home-drop-zone")) return;
     handleGlobalDrop(e.dataTransfer.files);
   });
 

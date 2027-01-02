@@ -477,3 +477,14 @@ section.about-section { background: transparent; }
     animation: none !important;
   }
 }
+
+/* ------------------------------------------------ wave 19: MCQ quick questions */
+.rf-mcq { margin: 14px 0 16px; border: 1px dashed rgba(196,181,253,.45); border-radius: 14px; padding: 14px 16px; background: rgba(76,29,149,.10); }
+.rf-mcq h3 { font-size: 14px; margin: 0 0 10px; }
+.rf-mcq h3 span { font-weight: 400; font-size: 12px; opacity: .7; }
+.rf-mcq-q { border: 0; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.rf-mcq-q legend { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.rf-mcq-q label { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line-strong, rgba(196,181,253,.35)); background: var(--card, transparent); cursor: pointer; }
+.rf-mcq-q label:has(input:checked) { border-color: var(--accent); background: rgba(167,139,250,.16); }
+.rf-mcq-q input { accent-color: var(--accent); }
+@media (max-width: 640px) { .rf-mcq-q { grid-template-columns: 1fr; } }

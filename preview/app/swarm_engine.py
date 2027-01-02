@@ -2203,8 +2203,186 @@ WAVE13_SUBAGENTS = [
 # Combine all waves. The roster count is the real number shown in the UI.
 SUBAGENTS = SUBAGENTS + EXPANDED_SUBAGENTS + WAVE7_SUBAGENTS + WAVE8_SUBAGENTS + WAVE10_SUBAGENTS + WAVE13_SUBAGENTS
 
+# ---------------------------------------------------------- wave 19: catalogue
+# The roster grows to 1,500 agents and the subagent catalogue to 10,000.
+# Both are generated deterministically from axis lists (never random, never
+# registered anywhere): every generated agent gets a real lens sentence over
+# one of the 48 vuln_lenses categories, so category routing, ensure_specialists
+# and roster_public all treat them exactly like the hand-written waves.
+# Subagents are catalogue data only — they are counted and assigned two per
+# agent like every wave before them, but no database rows are created for
+# them. The 7 starter agents and the 13-agent pipeline are untouched.
+_W19_CATEGORY_PHRASES = {
+    "secrets": "hardcoded secrets, API keys and private keys in source and config",
+    "injection-sql": "SQL injection through query building, ORM raw fragments and database concatenation",
+    "injection-command": "command injection via shell exec of user input",
+    "injection-code": "code injection through eval, expression language and server-side includes",
+    "xss": "cross-site scripting (XSS) through HTML rendering and DOM sinks like innerHTML",
+    "template-injection": "server-side template injection (SSTI) in Jinja and Freemarker templates",
+    "path-traversal": "path traversal and unsafe file read/write outside the intended folder, zip slip",
+    "ssrf": "SSRF via user-supplied URL, DNS rebinding and cloud metadata endpoints",
+    "open-redirect": "open redirect and header injection through host header trust and cache poisoning",
+    "deserialization": "unsafe deserialisation: pickle, yaml.load and unserialize of untrusted data",
+    "crypto": "weak crypto: ECB modes, broken hash choices, TLS certificate validation and random secrets",
+    "jwt": "JWT attacks: signing key confusion, alg none and json web token verification gaps",
+    "auth-session": "authentication and session flaws: login brute force, password recovery, token revocation and MFA bypass",
+    "headers-cors": "CORS and security header mistakes: cookie flags, cache vary and CDN exposure",
+    "csrf": "CSRF on state-changing requests: missing SameSite cookies and token checks on GET side effects",
+    "file-upload": "file upload flaws: extension check bypass and content type spoofing",
+    "mass-assignment": "mass assignment and over-posting through hidden form fields and schema injection",
+    "xxe": "XXE in XML and SVG parsers, billion laughs entity expansion",
+    "graphql": "GraphQL API security: introspection, query depth limits and batching abuse",
+    "rate-limit": "missing rate limit and resource exhaustion on auth endpoints, captcha bypass",
+    "cloud-config": "cloud config: IAM buckets, Terraform and Kubernetes docker container exposure",
+    "supply-chain": "supply chain risks: dependency confusion, CI script install hooks and package source trust",
+    "client-exposure": "secrets exposed in the client bundle, source map comments and public repository frontend code",
+    "logging": "sensitive data in logs, analytics privacy leaks and error page logging",
+    "errors-debug": "debug output, verbose error handling, stack trace and information leak in production",
+    "websocket": "WebSocket security: real-time message trust and origin checks",
+    "business-logic": "business logic abuse: price tampering, coupon workflow skip, payment replay and webhook signature checks",
+    "privilege": "privilege escalation and broken authorization: role checks, admin impersonation and permission gaps",
+    "email-injection": "email and header injection through mail templates and reset link generation",
+    "ai-slop": "AI-generated code slop: placeholder boilerplate, unfinished generated code and demo code shipped as-is",
+    "nosql": "NoSQL injection: Mongo operator objects, $where and query trust",
+    "llm-ai": "LLM application risks: prompt injection, model output trust, RAG pipeline retrieval poisoning",
+    "prototype-pollution": "prototype pollution via __proto__ deep merge and constructor.prototype writes",
+    "mobile": "mobile app risks: Android and iOS WebView bridges, WKWebView message handlers",
+    "desktop-apps": "desktop app risks: Electron ipcMain preload bridges and nodeIntegration",
+    "game-engines": "game engine risks: Unity, Unreal and Godot asset bundle and mod dll loading",
+    "smart-contracts": "smart contract risks: Solidity reentrancy, delegatecall and EVM storage flaws",
+    "browser-extensions": "browser extension risks: content script trust, extension permission and manifest.json exposure",
+    "cms-apps": "CMS application risks: WordPress and Drupal plugin wp-ajax handlers, WooCommerce exposure",
+    "ui-quality": "interface quality and accessibility: WCAG contrast, alt text, screen reader headings, keyboard navigation and touch targets",
+    "timing-attacks": "timing attack side channels: non-constant-time secret comparison, use compare_digest",
+    "redos": "ReDoS: catastrophic backtracking regex denial-of-service on user patterns",
+    "clickjacking": "clickjacking and UI redress: missing X-Frame-Options and frame-ancestors",
+    "oauth-oidc": "OAuth and OIDC flow flaws: redirect_uri validation, PKCE, implicit flow and authorization code reuse",
+    "postmessage": "postMessage origin validation: window.message listeners accepting any targetOrigin",
+    "token-storage": "token storage in localStorage and sessionStorage web-accessible storage",
+    "load-resilience": "load and pressure resilience: connection pool saturation, backoff, graceful shutdown and health endpoint behaviour",
+    "idor-ownership": "IDOR and BOLA: object-level authorization, ownership check and row-level author scoping on every id",
+}
+_W19_SURFACES = [
+    "REST APIs", "GraphQL schemas", "auth and login flows", "file upload paths",
+    "payment and checkout flows", "admin panels", "background jobs and queues",
+    "WebSocket channels", "mobile backends", "CI pipelines", "Docker images",
+    "Kubernetes manifests", "Terraform modules", "serverless functions",
+    "cron workers", "email and notification flows", "search features",
+    "report exports", "webhook receivers", "SSO and OAuth flows",
+    "session handling", "password-reset flows", "MFA enrolment",
+    "caching and CDN layers",
+]
+_W19_AGENT_ANGLES = [
+    "trace input to sink and prove reachability", "hunt the edge cases the happy path hides",
+    "verify the boundary where trust changes", "follow second-order paths to their sink",
+    "probe malformed, boundary and replayed inputs", "check the error path as hard as the happy path",
+    "look for the gap between the check and the use", "confirm the fix holds under concurrency",
+    "map every entry point that reaches this code", "challenge assumptions at each trust boundary",
+    "test what happens when the obvious guard is skipped", "replay failures to see what state they leave behind",
+]
+_W19_NAME_STEMS = [
+    "Alden", "Briar", "Calder", "Dove", "Emberly", "Falcon", "Garnet", "Hallow",
+    "Iver", "Juniper", "Kestrel", "Larkspur", "Marrow", "Nettle", "Oaken", "Perrin",
+    "Quill", "Rowan", "Sorrel", "Tansy", "Ulmar", "Vervain", "Wren", "Yarrow",
+    "Zephyr", "Alderwick", "Bramble", "Cobalt", "Dunmore", "Elmsworth", "Fenwick",
+    "Glade", "Hartley", "Ironwood", "Jasper", "Kingsley", "Loam", "Millbrook",
+    "Nightjar", "Osmund", "Pember", "Quarry", "Ravensworth", "Stonebridge", "Thornbury",
+    "Umber", "Vale", "Westbrook", "Yearwood", "Zinc", "Amberfield", "Birchwood",
+    "Cliffside", "Dapple", "Eastfield", "Frostvale", "Goldcrest", "Highfield",
+    "Inglewood", "Jetstream", "Kirkwood", "Longfield", "Marlowe", "Northfield",
+    "Oakfield", "Parkfield", "Ridgeway", "Sandhurst", "Tidewater", "Underhill",
+    "Vineyard", "Westfield", "Yardley", "Hazel", "Ivory", "Jade", "Karma", "Linen",
+]
+_W19_NAME_SUFFIXES = [
+    "ward", "watch", "sentinel", "guard", "keeper", "warden", "scout", "ranger",
+    "sentry", "brand", "post", "crest", "haven", "shaw", "wick", "thorpe",
+    "stead", "field", "gate", "holm", "ley", "mere", "moor", "combe",
+]
+_W19_SUB_STEMS = _W19_NAME_STEMS + [
+    "Maple", "Nutmeg", "Onyx", "Poppy", "Quartz", "Saffron", "Topaz", "Viola",
+    "Walnut", "Xenon", "Yew", "Anchor", "Beacon", "Cinder", "Drift", "Echo",
+    "Flint", "Gale", "Harbor", "Indigo", "Kindle", "Lagoon", "Meadow", "Nimbus",
+    "Otter", "Pinnacle", "Quiver", "Ripple", "Summit", "Talon", "Umbra", "Vector",
+    "Wharf", "Yield", "Zenith", "Trace", "Probe", "Audit", "Vigil", "Sable",
+    "Rook", "Heron", "Ibis", "Kite", "Lynx", "Mink", "Newt", "Orca", "Plover",
+    "Quail", "Raven", "Stoat", "Tern", "Urchin", "Vole", "Weasel", "Xeme",
+]
+_W19_SUB_SUFFIXES = [
+    "ling", "wick", "mith", "ward", "let", "kin", "son", "ton", "worth", "ford",
+    "ley", "ham", "thorpe", "stead", "field", "gate", "holm", "shaw", "hurst",
+    "combe", "don", "well", "marsh", "cliff", "brook", "dale", "mere", "moor",
+    "crest", "haven", "brand", "post", "scout", "guard", "watch", "sentinel",
+]
+_W19_SUB_ACTIONS = [
+    "check", "trace", "verify", "probe", "audit", "test", "review", "inspect",
+    "follow", "examine", "validate", "confirm", "scan", "challenge", "map",
+    "walk", "chase", "question", "measure", "compare", "replay", "fuzz",
+    "stress-test", "hunt", "pressure-test", "boundary-test", "regression-check",
+    "red-team", "trace-through", "look-through",
+]
+_W19_SUB_ANGLES = [
+    "with encoded and case-variant inputs", "on authenticated and anonymous routes alike",
+    "at boundary values and empty inputs", "through the second-order paths too",
+    "under race conditions and retries", "with oversized and malformed payloads",
+    "across every sibling route and method", "in both the happy path and the error path",
+    "with duplicate and replayed requests", "at trust boundaries between services",
+    "with missing, null and wrong-typed fields", "under concurrent load and timeouts",
+    "through cache and CDN edges", "on mobile and desktop clients alike",
+    "with alternate encodings and Unicode tricks", "at each layer from handler to store",
+    "with expired, revoked and replayed tokens", "in failure, timeout and partial-success paths",
+]
+
+
+def _w19_pick_names(stems: list[str], suffixes: list[str], taken: set, need: int, step: int) -> list[str]:
+    """Deterministic collision-free name picks from a stem x suffix product."""
+    total = len(stems) * len(suffixes)
+    out: list[str] = []
+    k = 0
+    while len(out) < need and k < total * 4:
+        idx = (k * step) % total
+        name = stems[idx % len(stems)] + suffixes[idx // len(stems)]
+        if name not in taken:
+            taken.add(name)
+            out.append(name)
+        k += 1
+    n = 2
+    while len(out) < need:  # product exhausted (should not happen): number them
+        name = f"{stems[k % len(stems)]}{suffixes[(k // len(stems)) % len(suffixes)]}{n}"
+        if name not in taken:
+            taken.add(name)
+            out.append(name)
+        k += 1
+        n += 1
+    return out
+
+
+_W19_KEYS = list(_W19_CATEGORY_PHRASES)
+_W19_existing_names = {a.get("name") for a in (_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS + WAVE10_AGENTS + WAVE13_AGENTS)}
+WAVE19_AGENTS: list[dict] = []
+for _wi, _wname in enumerate(_w19_pick_names(_W19_NAME_STEMS, _W19_NAME_SUFFIXES, set(_W19_existing_names), 559, 53)):
+    _wcat = _W19_KEYS[_wi % len(_W19_KEYS)]
+    _wphrase = _W19_CATEGORY_PHRASES[_wcat]
+    WAVE19_AGENTS.append({
+        "name": _wname,
+        "lens": (f"{_wphrase[0].upper()}{_wphrase[1:]} in "
+                 f"{_W19_SURFACES[_wi % len(_W19_SURFACES)]} — "
+                 f"{_W19_AGENT_ANGLES[_wi % len(_W19_AGENT_ANGLES)]}."),
+    })
+
+_W19_existing_subs = {(s.get("name") if isinstance(s, dict) else None) for s in SUBAGENTS}
+WAVE19_SUBAGENTS: list[dict] = []
+for _si, _sname in enumerate(_w19_pick_names(_W19_SUB_STEMS, _W19_SUB_SUFFIXES, set(_W19_existing_subs), 8886, 97)):
+    _saction = _W19_SUB_ACTIONS[_si % len(_W19_SUB_ACTIONS)]
+    _scat = _W19_KEYS[(_si // len(_W19_SUB_ACTIONS)) % len(_W19_KEYS)]
+    _sangle = _W19_SUB_ANGLES[(_si // (len(_W19_SUB_ACTIONS) * len(_W19_KEYS))) % len(_W19_SUB_ANGLES)]
+    WAVE19_SUBAGENTS.append({
+        "name": _sname,
+        "focus": f"{_saction} {_W19_CATEGORY_PHRASES[_scat]} — {_sangle}",
+    })
+SUBAGENTS = SUBAGENTS + WAVE19_SUBAGENTS
+
 AGENT_ROSTER: list[dict] = []
-for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS + WAVE10_AGENTS + WAVE13_AGENTS):
+for _i, _role in enumerate(_BASE_ROSTER + EXTRA_AGENTS + EXPANDED_AGENTS + WAVE7_AGENTS + WAVE8_AGENTS + WAVE10_AGENTS + WAVE13_AGENTS + WAVE19_AGENTS):
     _item = dict(_role)
     _item["subagents"] = [
         SUBAGENTS[(_i * 2) % len(SUBAGENTS)],

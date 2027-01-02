@@ -90,6 +90,61 @@ async function waitFor(fn, timeoutMs) {
     (await page.locator("#focus-note").textContent()).includes("Shield"),
     await page.locator("#focus-note").textContent());
 
+  /* wave-19: simplified homepage workspace — agent, drop, MCQ, Start test */
+  await page.locator('.nav-item[data-section="dashboard"]').click();
+  await page.waitForTimeout(600);
+  check("wave-19: homepage leads with the start-a-test workspace",
+    await page.locator("#home-workspace, .home-workspace").count().then((n) => n >= 1) &&
+    (await page.locator("#home-focus-picks .focus-pick").count()) === 7,
+    String(await page.locator("#home-focus-picks .focus-pick").count()));
+  const countsOk = await waitFor(async () =>
+    (await page.locator("#home-ws-counts").textContent().catch(() => "")).replace(/,/g, "").includes("10000"), 20000);
+  check("wave-19: workspace shows live catalogue counts (1,500 / 10,000)", countsOk,
+    await page.locator("#home-ws-counts").textContent().catch(() => ""));
+  check("wave-19: Start test is disabled before any file is staged",
+    await page.locator("#home-start").isDisabled(), "start enabled with no files");
+  await page.setInputFiles("#home-file-input", {
+    name: "tinyapp.zip", mimeType: "application/zip", buffer: Buffer.from(TINY_ZIP_B64, "base64"),
+  });
+  await page.waitForTimeout(400);
+  check("wave-19: staging a file lists it and enables Start test",
+    (await page.locator("#home-file-list li").count()) === 1 &&
+    !(await page.locator("#home-start").isDisabled()), "file not staged");
+  await page.locator("#home-file-list [data-home-rm]").click();
+  await page.waitForTimeout(300);
+  check("wave-19: removing the staged file disables Start again",
+    (await page.locator("#home-file-list li").count()) === 0 &&
+    (await page.locator("#home-start").isDisabled()), "start still enabled");
+  await page.setInputFiles("#home-file-input", {
+    name: "tinyapp.zip", mimeType: "application/zip", buffer: Buffer.from(TINY_ZIP_B64, "base64"),
+  });
+  await page.waitForTimeout(400);
+  await page.locator('#home-focus-picks .focus-pick[data-focus="merge"]').click();
+  await page.waitForTimeout(300);
+  check("wave-19: MCQ shows for Overall",
+    await page.evaluate(() => !document.getElementById("home-mcq").hidden), "mcq hidden for merge");
+  await page.locator('#home-focus-picks .focus-pick[data-focus="shield"]').click();
+  await page.waitForTimeout(300);
+  check("wave-19: MCQ hides for a single-lane agent (Shield)",
+    await page.evaluate(() => document.getElementById("home-mcq").hidden), "mcq visible for shield");
+  await page.locator('#home-focus-picks .focus-pick[data-focus="merge"]').click();
+  await page.waitForTimeout(300);
+  await page.locator('input[name="home-mcq-purpose"]').first().click();
+  await page.locator('input[name="home-mcq-audience"]').first().click();
+  await page.locator("#home-start").click();
+  const ifaceOk = await waitFor(async () =>
+    (await page.locator("#view-assistant").getAttribute("class").catch(() => "")).includes("active") &&
+    (await page.locator("#page-title").textContent().catch(() => "")).includes("tinyapp"), 90000);
+  check("wave-19: Start test loads the test interface", ifaceOk, await page.locator("#page-title").textContent().catch(() => ""));
+  const mcqStored = await waitFor(async () => page.evaluate(async () => {
+    const id = localStorage.getItem("smarto_last_chat");
+    if (!id) return false;
+    const r = await fetch("/api/chats/" + id);
+    const c = await r.json();
+    return !!(c.idea && c.idea.purpose && c.idea.audience);
+  }), 30000);
+  check("wave-19: MCQ answers are stored on the chat brief", mcqStored, "idea missing purpose/audience");
+
   /* crew cards on top of the agents page */
   await page.locator('.nav-item[data-section="agents"]').click();
   const crewReady = await waitFor(async () => (await page.locator("#crew-grid .crew-card").count()) === 7, 15000);
@@ -272,7 +327,7 @@ async function waitFor(fn, timeoutMs) {
     (await lpage.evaluate(() => document.documentElement.dataset.theme)) === "ultraviolet",
     await lpage.evaluate(() => document.documentElement.dataset.theme || "none"));
   const rulesOk = await waitFor(async () =>
-    (await lpage.locator("#rf-stat-rules").textContent().catch(() => "")) === "392", 10000);
+    (await lpage.locator("#rf-stat-rules").textContent().catch(() => "")) === "440", 10000);
   check("landing states the true rule count", rulesOk,
     await lpage.locator("#rf-stat-rules").textContent().catch(() => "missing"));
   check("guest entry leads straight into the app",
@@ -312,6 +367,19 @@ async function waitFor(fn, timeoutMs) {
   const stickyNote = await lpage.locator("#rf-focus-note").textContent();
   check("dialog agent pick sticks (tour sync cannot override it)",
     stickyNote.includes("Patch"), stickyNote.trim());
+  check("wave-19: landing MCQ hides for a single-lane agent (Patch)",
+    await lpage.evaluate(() => document.getElementById("rf-mcq").hidden), "mcq visible for patch");
+  await lpage.locator('#rf-agents .rf-agent[data-focus="spark"]').click();
+  await lpage.waitForTimeout(400);
+  check("wave-19: landing MCQ shows for Spark",
+    await lpage.evaluate(() => !document.getElementById("rf-mcq").hidden), "mcq hidden for spark");
+  await lpage.locator('#rf-agents .rf-agent[data-focus="merge"]').click();
+  await lpage.waitForTimeout(400);
+  check("wave-19: landing MCQ shows for Overall",
+    await lpage.evaluate(() => !document.getElementById("rf-mcq").hidden), "mcq hidden for merge");
+  await lpage.locator('input[name="rf-mcq-purpose"]').first().click();
+  await lpage.locator('#rf-agents .rf-agent[data-focus="patch"]').click();
+  await lpage.waitForTimeout(400);
   await lpage.setInputFiles("#rf-files", {
     name: "tinyapp.zip",
     mimeType: "application/zip",
@@ -344,7 +412,7 @@ async function waitFor(fn, timeoutMs) {
     fndNums = await lpage.evaluate(() =>
       [...document.querySelectorAll("#foundation .fnd-stats .fnd-num")].map((e) => e.textContent.trim().replace(/,/g, "")).join("|"));
     const parts = fndNums.split("|");
-    return parts.includes("1114") && parts.includes("392") && parts.includes("48") && parts.includes("120");
+    return parts.includes("10000") && parts.includes("440") && parts.includes("48") && parts.includes("120");
   }, 30000);
   check("wave-12: foundation counts the swarm, subagents and rules live",
     fndOk,

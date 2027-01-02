@@ -1608,7 +1608,7 @@ def run_all() -> None:
 
     _rule_ids = [r[0] for r in _le13.RULES]
     check("wave13: shield rulebook grew by 50 (342 -> 392)",
-          len(_rule_ids) >= 392 and {"py-os-system", "js-objectassign-recursive",
+          len(_rule_ids) >= 440 and {"py-os-system", "js-objectassign-recursive",
           "py-tarfile-extractall", "py-md5-sha1", "js-vm-runincontext"} <= set(_rule_ids),
           f"rules={len(_rule_ids)}")
     check("wave13: every lane gained its 50 checks",
@@ -1619,7 +1619,7 @@ def run_all() -> None:
           f"idea={_idea13.check_count()} slop={_slop13.check_count()} test={_test13.check_count()}")
     _swarm13.ensure_specialists()
     check("wave13: swarm grew by 36 agents and 216 subagents",
-          len(_swarm13.AGENT_ROSTER) >= 941 and len(_swarm13.SUBAGENTS) == 1114
+          len(_swarm13.AGENT_ROSTER) >= 1500 and len(_swarm13.SUBAGENTS) == 10000
           and any(a["name"] == "Pocweaver" for a in _swarm13.AGENT_ROSTER),
           f"roster={len(_swarm13.AGENT_ROSTER)} subs={len(_swarm13.SUBAGENTS)}")
 
@@ -1688,11 +1688,11 @@ def run_all() -> None:
     _w13_actor = Actor("wave13-stats")
     _st, _stats13 = _w13_actor.req("GET", "/api/stats")
     check("wave13: /api/stats serves every lane count live",
-          _st == 200 and _stats13.get("rules") == 392 and _stats13.get("legal_checks") == 120
+          _st == 200 and _stats13.get("rules") == 440 and _stats13.get("legal_checks") == 120
           and _stats13.get("slop_checks") == _slop13.check_count()
           and _stats13.get("test_checks") == _test13.check_count()
           and _stats13.get("build_checks") == 58 and _stats13.get("idea_checks") == _idea13.check_count()
-          and _stats13.get("swarm_agents", 0) >= 941 and _stats13.get("swarm_subagents") == 1114
+          and _stats13.get("swarm_agents", 0) == 1500 and _stats13.get("swarm_subagents") == 10000
           and _stats13.get("poc_rules", 0) >= 20,
           str({k: _stats13.get(k) for k in ("rules", "legal_checks", "slop_checks", "test_checks",
                                             "build_checks", "idea_checks", "swarm_agents",
@@ -1829,6 +1829,72 @@ def run_all() -> None:
           "pkg/__init__.py" in _surf17["python_entries"] and "deep/main.py" in _surf17["python_entries"],
           str(_surf17["python_entries"]))
     _sh17.rmtree(_tmp17, ignore_errors=True)
+
+    # ---- wave 19: 1,500-agent / 10,000-subagent catalogue + 48 new rules --------------
+    section("wave19: catalogue counts, category cover, core crew and new rules")
+    import vuln_lenses as _vl19
+    _w19_gen_agents = _swarm13.WAVE19_AGENTS
+    _w19_gen_subs = _swarm13.WAVE19_SUBAGENTS
+    _w19_base = [a for a in _swarm13.AGENT_ROSTER if not a.get("spawned")]
+    check("wave19: roster is exactly 1,500 and the subagent catalogue exactly 10,000",
+          len(_w19_base) == 1500 and len(_swarm13.SUBAGENTS) == 10000
+          and len(_w19_gen_agents) == 559 and len(_w19_gen_subs) == 8886,
+          f"roster={len(_w19_base)} (+{len(_swarm13.AGENT_ROSTER) - len(_w19_base)} suite-spawned) subs={len(_swarm13.SUBAGENTS)}")
+    _w19_names = [a["name"] for a in _w19_gen_agents]
+    check("wave19: generated agent names are unique and complete",
+          len(set(_w19_names)) == len(_w19_names)
+          and all((a.get("name") or "").strip() and (a.get("lens") or "").strip() for a in _swarm13.AGENT_ROSTER),
+          f"unique={len(set(_w19_names))}/{len(_w19_names)}")
+    check("wave19: every subagent carries a name and a focus (data-only catalogue)",
+          all((x.get("name") or "").strip() and (x.get("focus") or "").strip() for x in _swarm13.SUBAGENTS)
+          and len({x["focus"] for x in _w19_gen_subs}) == len(_w19_gen_subs),
+          f"subs={len(_swarm13.SUBAGENTS)}")
+    _swarm13.build_category_agents({i: i for i in range(1, len(_swarm13.AGENT_ROSTER) + 1)})
+    check("wave19: all 48 lens categories have a specialist pool",
+          all(_swarm13._CAT_AGENT_IDS.get(k) for k in _vl19.category_keys())
+          and min(len(_swarm13._CAT_AGENT_IDS[k]) for k in _vl19.category_keys()) >= 2,
+          f"min_pool={min(len(_swarm13._CAT_AGENT_IDS[k]) for k in _vl19.category_keys())}")
+    check("wave19: every generated lens classifies into its intended category",
+          all(_W19K in _vl19.classify_lens(_W19P) for _W19K, _W19P in _swarm13._W19_CATEGORY_PHRASES.items()),
+          "phrase table vs vuln_lenses.classify_lens")
+    _w19_pub = _swarm13.roster_public()
+    check("wave19: roster_public serves all 1,500 with subagent names",
+          len([a for a in _w19_pub if not a.get("spawned")]) == 1500
+          and all(len(a.get("subagents") or []) == 2 for a in _w19_pub if not a.get("spawned")),
+          f"public={len(_w19_pub)}")
+    import agents as _ap19
+    check("wave19: the seven core agents are all present and selectable",
+          {"clause", "shield", "spark", "loop", "patch", "pixel", "merge"} <= set(_ap19.FOCUS_AGENTS),
+          str(sorted(_ap19.FOCUS_AGENTS)))
+    _w19_new_ids = {"py-popen-shell-true", "py-urllib-user-url", "py-flask-run-debug",
+                    "py-sqlalchemy-text-interp", "js-exec-template-shell", "js-postmessage-star-origin",
+                    "go-exec-sh-c", "java-objectinputstream", "php-include-superglobal-path",
+                    "dockerfile-latest-base", "gha-unpinned-branch-action", "tf-open-cidr-ingress",
+                    "generic-slack-token", "generic-github-token", "py-cryptography-ecb"}
+    check("wave19: rulebook is 440 with the new wave-19 rules present and unique",
+          len(_le13.RULES) == 440 and _w19_new_ids <= set(_rule_ids)
+          and len(_rule_ids) - len(set(_rule_ids)) == 2,
+          f"rules={len(_le13.RULES)}")
+    _w19_tree = _tmp_tree({
+        "app.py": "app.run(debug=True)\nSECRET_KEY = \"django-insecure-abc123\"\n",
+        "srv.js": "exec(`ls ${d}`)\n",
+        "main.tf": 'cidr_blocks = ["0.0.0.0/0"]\n',
+    })
+    _w19_hits = {f.get("fix_rule") for f in _le13.rule_scan([q for q in sorted(_w19_tree.rglob("*")) if q.is_file()], _w19_tree)}
+    _, _mcqchat19 = carol.post("/api/chats", {"title": "Wave19 MCQ",
+        "idea": {"purpose": "Sell products or services online",
+                 "audience": "Everyday consumers",
+                 "monetisation": "Subscriptions (monthly or yearly plans)",
+                 "priority": "Trust and security first"}})
+    _mcqid19 = chat_id_of(_mcqchat19)
+    check("wave19: MCQ answers are accepted and stored on the chat",
+          bool(_mcqid19) and ((_mcqchat19.get("idea") or {}).get("purpose") == "Sell products or services online")
+          and ((_mcqchat19.get("idea") or {}).get("priority") == "Trust and security first"),
+          str(_mcqchat19.get("idea"))[:200])
+    check("wave19: new rules fire in rule_scan (flask debug, secret key, exec template, tf cidr)",
+          {"py-flask-run-debug", "py-django-secret-key-literal", "js-exec-template-shell",
+           "tf-open-cidr-ingress"} <= _w19_hits,
+          str(sorted(h for h in _w19_hits if h))[:220])
 
     # ---- responsive layouts, theme switching (browser) --------------------------------
     if "--browser" in sys.argv:

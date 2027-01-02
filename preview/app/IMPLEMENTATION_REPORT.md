@@ -1886,3 +1886,61 @@ brand-mark bob computes to 1e-05s/1 iteration under reduced motion).
 - Screenshots: `.shots/w18-dash.png` (mid-animation: stat flash, rows
   entering, probe toasts settled), `.shots/w18-findings.png`,
   `.shots/w18-landing.png`.
+
+## Addendum 25 — Wave 19: 1,500 agents, 10,000 subagents, 48 new rules, pre-start MCQ, simple homepage
+
+- **Catalogue**: the swarm roster is now exactly **1,500 agents** (941
+  hand-written + 559 generated) and the subagent catalogue exactly
+  **10,000** (1,114 + 8,886 generated), following the established wave-list
+  pattern in `swarm_engine.py`. Generation is deterministic (stem × suffix
+  name products with collision checks against the existing pool; lens
+  sentences built from a 48-entry category-phrase table so every generated
+  agent classifies into its intended `vuln_lenses` category, plus surface
+  and angle axes). Subagents are data only — counted and assigned two per
+  agent as before, but no database rows are created for them. The 7 starter
+  agents and the 13-agent pipeline are untouched; `/api/stats` serves the
+  new counts live and `ensure_specialists` spawns nothing (min category
+  pool is 17).
+- **Rules**: 48 new Shield rules in `local_engine.py` (392 → **440**):
+  subprocess/urllib/debug-flag sinks, ORM and template SQL sinks, token
+  handling (Math.random, random module, short session secrets), Go/Java/
+  PHP/Ruby sinks, Dockerfile/Kubernetes/GitHub-Actions/Terraform
+  misconfiguration, and more live-secret shapes (Slack, GitHub, SendGrid,
+  DB connection strings). Every pattern was verified to fire on a
+  representative snippet.
+- **Pre-start MCQ**: for Overall (Merge) and Spark scans only, four tap-one
+  questions (what the app does, who it's for, how it makes money, launch
+  priority) now appear before Start — on the landing brief panel, the
+  new-scan view, and the homepage workspace. Answers ride in the idea
+  brief (`purpose`/`priority` are new stored keys; audience/monetisation
+  fill the brief when left untyped), and Spark consumes `purpose` as the
+  problem statement with its own priority check. Single-lane agents hide
+  the questions entirely.
+- **Homepage**: the dashboard now leads with one big, simple workspace —
+  the landing page's agent picker upgraded (live catalogue chips: rules,
+  swarm agents, subagents, lenses), a staging dropzone (files list with
+  remove buttons; nothing uploads until Start), the MCQ step, and a single
+  **Start test** button that creates the scan and loads the test interface
+  (assistant view) with the run going. The two pickers (homepage +
+  new-scan) stay in sync.
+- **Overall re-test (timed)**: a deliberately flawed 8-file app (SQLi/XSS/
+  eval/MD5/hardcoded secrets, missing privacy/terms/consent + tracking
+  pixel, no tests worth the name, `python:latest` root Dockerfile +
+  unpinned deps + branch-pinned CI, gradient/emoji/lorem design slop, and
+  a brief with no competitors or differentiation) scanned in Overall mode
+  with MCQ answers: **156 findings in 2.1s wall-clock** (0.63s pipeline)
+  on this sandbox, with every lane firing — Shield: static + 10 red-team
+  findings (several proved live against the booted app); Clause: 11 legal;
+  Spark: 44 idea-validation; Loop: 3 chaos crashes + test-performance;
+  Patch: 33 build-quality; Pixel: 11 AI-slop + 4 UI-review. (Timing scales
+  with app size; the wave-17 Flask template app took ~16s.)
+
+### Evidence (executed this run)
+- Catalogue probe: 1,500/10,000 exact, generated names collision-free,
+  every category phrase classifies to its intended category, all 48
+  category pools non-empty, `roster_public()` serves 1,500.
+- Suites: API **280/280** (10 new wave-19 checks); browser **98/98**
+  (12 new: landing MCQ visibility per agent, homepage staging/remove/
+  enable, MCQ show/hide by focus, Start test loads the interface, MCQ
+  answers stored on the chat). Screenshots `.shots/w19-home.png`,
+  `.shots/w19-landing-brief.png`.
